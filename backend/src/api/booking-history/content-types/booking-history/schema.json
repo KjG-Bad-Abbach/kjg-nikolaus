@@ -17,7 +17,7 @@
     },
     "booking": {
       "type": "relation",
-      "relation": "oneToOne",
+      "relation": "manyToOne",
       "target": "api::booking.booking"
     },
     "state": {

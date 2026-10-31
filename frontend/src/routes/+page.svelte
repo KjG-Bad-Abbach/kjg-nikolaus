@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { PageData } from './$types';
   import { SvelteDate } from 'svelte/reactivity';
   import DeadlineBanner from '$lib/components/DeadlineBanner.svelte';
   import IntroSection from '$lib/components/IntroSection.svelte';
@@ -48,6 +49,8 @@
    * Business logic extracted to utility and handler modules for better testability
    */
 
+  let { data }: { data: PageData } = $props();
+
   // Create store context for handlers
   const storeContext = {
     uiStore,
@@ -64,7 +67,7 @@
       () => derivedStores.setCurrentTime(Date.now()),
       clockInterval_ms,
     );
-    void initializeBooking(storeContext);
+    void initializeBooking(storeContext, data.publicConfig);
     return () => clearInterval(clockInterval);
   });
 
@@ -308,6 +311,6 @@
     error={uiStore.error}
     askToReload={uiStore.askToReload}
     onClose={() => uiStore.closeError()}
-    onRetry={() => initializeBooking(storeContext)}
+    onRetry={() => initializeBooking(storeContext, data.publicConfig)}
   />
 </div>

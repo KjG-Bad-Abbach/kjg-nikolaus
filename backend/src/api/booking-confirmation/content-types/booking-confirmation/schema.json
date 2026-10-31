@@ -19,7 +19,7 @@
     },
     "assigned_time_slot": {
       "type": "relation",
-      "relation": "oneToOne",
+      "relation": "manyToOne",
       "target": "api::time-slot.time-slot"
     },
     "assigned_time_slot_overwrite": {

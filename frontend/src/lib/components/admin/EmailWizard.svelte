@@ -1,0 +1,934 @@
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { beforeNavigate } from '$app/navigation';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import type { AdminBooking } from '$lib/types/admin';
+  import type {
+    BookingCustomization,
+    EmailSendResult,
+    SavedCustomization,
+    ReconciledSentStatus,
+  } from '$lib/stores/emailSelectionStore.svelte';
+  import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
+  import BookingSelector from './BookingSelector.svelte';
+  import EmailCustomizer from './EmailCustomizer.svelte';
+  import EmailPreview, { type PreviewEmail } from './EmailPreview.svelte';
+  import SendConfirmation from './SendConfirmation.svelte';
+  import ResultsSummary from './ResultsSummary.svelte';
+  import AutoSaveIndicator from './AutoSaveIndicator.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import { createAutoSave } from '$lib/utils/autoSave.svelte';
+  import { registerBeforeUnload } from '$lib/utils/beforeUnloadWarning.svelte';
+  import { needsConfirmationWarning } from '$lib/utils/confirmationWarning.svelte';
+  import { getBookingName } from '$lib/utils/bookingName';
+  import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
+  import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
+  import { useAdminPendingWork } from '$lib/utils/adminPendingWork';
+  import { projectEmailSendResults, projectReconciledSentStatuses } from '$lib/utils/emailDelivery';
+  import {
+    readCustomizationDraftOwner,
+    readCustomizationDrafts,
+    writeCustomizationDraft,
+    acknowledgeCustomizationDraft,
+    type CustomizationFieldEdits,
+  } from '$lib/utils/customizationDrafts';
+
+  interface Props {
+    userId: number;
+    allBookings: AdminBooking[];
+    visibleBookings: AdminBooking[];
+    maxTimeSlots: number;
+    routePlanningDeadline: string | null | undefined;
+    onSaveCustomization: (
+      bookingId: string,
+      patch: BookingCustomization,
+    ) => Promise<SavedCustomization>;
+    onPreviewEmail: PreviewEmail;
+    onReconcileSentStatus: (bookingIds: string[]) => Promise<Record<string, ReconciledSentStatus>>;
+    onSendEmails?: (
+      bookingIds: string[],
+      customizations: Record<string, BookingCustomization>,
+      timeZone: string,
+    ) => Promise<Map<string, EmailSendResult>>;
+  }
+
+  let {
+    userId,
+    allBookings = $bindable(),
+    visibleBookings,
+    maxTimeSlots,
+    routePlanningDeadline,
+    onSaveCustomization,
+    onPreviewEmail,
+    onReconcileSentStatus,
+    onSendEmails,
+  }: Props = $props();
+
+  let currentStep = $state(1);
+  let isConfirmDialogOpen = $state(false);
+  let isSending = $state(false);
+  let isCheckingStatus = $state(false);
+  let isResendDialogOpen = $state(false);
+  let sendResults = $state<Map<string, EmailSendResult> | null>(null);
+  let sendError = $state<string | null>(null);
+  let reviewedTimeZone = $state<string | null>(null);
+  const emailSelectionStore = useEmailSelectionStore();
+  const draftOwnerId = untrack(() => userId);
+  const clock = useAdminDeadlineClock();
+  const canEdit = $derived(canAdminAssignSlots(routePlanningDeadline, clock.timestamp_ms));
+  const approvedBookings = new SvelteSet<string>();
+  const loadingBookings = new SvelteSet<string>();
+  const saveErrors = new SvelteMap<string, string>();
+  const saveError = $derived([...saveErrors.values()].join(' ') || null);
+  let showSaveSuccess = $state(false);
+  let isFlushing = $state(false);
+  type FieldEdits = CustomizationFieldEdits;
+  // Field identities describe unsynced patches; only the scheduler owns pending/drain state.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Edit identities are metadata, not reactive UI state.
+  const fieldEdits = new Map<string, FieldEdits>();
+  const deferredRecoveryIds = new SvelteSet<string>();
+  // Successful network acknowledgments awaiting local cleanup are not scheduler work.
+  const cleanupDebt = new SvelteMap<string, FieldEdits>();
+  let recoveryReady = $state(false);
+  let recoveryError = $state<string | null>(null);
+  let backupError = $state<string | null>(null);
+  let cleanupError = $state<string | null>(null);
+  let recoveryNotice = $state(false);
+  let disposed = false;
+  const draftStorageError =
+    'Die Entwurfssicherung ist nicht verfügbar. Erlaube den Browserspeicher oder entferne ungültige Arbeitsentwürfe und versuche es erneut. Lass diese Seite geöffnet; ungespeicherte Änderungen sind nicht sicher gesichert.';
+  const draftCleanupError =
+    'Die Änderungen sind auf dem Server gespeichert, aber das Entfernen der Browserentwürfe ist fehlgeschlagen. Versuche erneut, die Entwürfe zu entfernen, bevor du diese Seite verlässt.';
+  let approval = $state<{
+    bookingId: string;
+    edits: FieldEdits;
+  } | null>(null);
+
+  const autoSave = createAutoSave(async (bookingId: string, attempted: FieldEdits) => {
+    if (disposed) return;
+    const current = fieldEdits.get(bookingId)!;
+    const sentEdits: FieldEdits = Object.fromEntries(
+      Object.entries(attempted).filter(
+        ([field]) => current[field as keyof BookingCustomization] !== undefined,
+      ),
+    );
+    const patch = customizationValues(sentEdits);
+    loadingBookings.add(bookingId);
+    saveErrors.delete(bookingId);
+    showSaveSuccess = false;
+    try {
+      backupEdits(bookingId, current);
+      const saved = await onSaveCustomization(bookingId, patch);
+      if (disposed) return;
+      allBookings = allBookings.map((booking) =>
+        booking.documentId === bookingId
+          ? {
+              ...booking,
+              confirmation: {
+                ...booking.confirmation,
+                id: saved.documentId,
+                documentId: saved.documentId,
+                confirmation_sent: saved.confirmationSent,
+                assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+                additional_hint_text: saved.additional_hint_text,
+              },
+            }
+          : booking,
+      );
+      const latest = { ...fieldEdits.get(bookingId)! };
+      for (const field of Object.keys(sentEdits) as (keyof BookingCustomization)[]) {
+        if (latest[field] === sentEdits[field]) delete latest[field];
+      }
+      fieldEdits.set(bookingId, latest);
+      emailSelectionStore.setCustomization(bookingId, customizationValues(latest));
+      cleanupDebt.set(bookingId, { ...cleanupDebt.get(bookingId), ...sentEdits });
+      retryBackupCleanup();
+      approvedBookings.delete(bookingId);
+      showSaveSuccess = true;
+    } catch (error) {
+      approvedBookings.delete(bookingId);
+      saveErrors.set(
+        bookingId,
+        error instanceof Error
+          ? error.message
+          : 'Anpassungen konnten nicht gespeichert werden. Verbindung prüfen und erneut versuchen.',
+      );
+      throw error;
+    } finally {
+      loadingBookings.delete(bookingId);
+    }
+  }, 2000);
+  const hasPending = $derived(autoSave.hasPending());
+  const unregisterPendingWork = useAdminPendingWork().register(() => autoSave.hasPending());
+  onDestroy(unregisterPendingWork);
+  beforeNavigate((navigation) => {
+    if (
+      !navigation.willUnload &&
+      (hasUnbackedChanges() || cleanupDebt.size > 0) &&
+      !window.confirm(
+        'Die Browsersicherung oder das Entfernen der Entwürfe ist unvollständig. Beim Verlassen können ungespeicherte Änderungen verloren gehen oder bereits gespeicherte Entwürfe später wiederhergestellt werden. Trotzdem verlassen?',
+      )
+    )
+      navigation.cancel();
+  });
+
+  $effect(() => {
+    if (!showSaveSuccess) return;
+    const successDuration_ms = 2000;
+    const timer = setTimeout(() => {
+      showSaveSuccess = false;
+    }, successDuration_ms);
+    return () => clearTimeout(timer);
+  });
+  onMount(() => {
+    initializeRecovery();
+    const unregister = registerBeforeUnload(
+      () => autoSave.hasPending() || deferredRecoveryIds.size > 0 || cleanupDebt.size > 0,
+    );
+    window.addEventListener('online', reconcileSentStatus);
+    return () => {
+      unregister();
+      window.removeEventListener('online', reconcileSentStatus);
+    };
+  });
+  onDestroy(() => {
+    disposed = true;
+    autoSave.cancel();
+  });
+  $effect(() => {
+    if (recoveryReady && canEdit) untrack(recoverDrafts);
+  });
+  // Batch changes cannot retire unresolved delivery or success whose canonical confirmation is still unavailable.
+  let previousSelectedInputs: Map<string, BookingCustomization | undefined> | undefined;
+  const unsubscribe = emailSelectionStore.subscribe(({ selectedIds, customizations }) => {
+    const previous = previousSelectedInputs;
+    const changed =
+      !previous ||
+      previous.size !== selectedIds.size ||
+      [...selectedIds].some(
+        (id) => !previous.has(id) || previous.get(id) !== customizations.get(id),
+      );
+    if (changed) {
+      previousSelectedInputs = new Map([...selectedIds].map((id) => [id, customizations.get(id)]));
+      reviewedTimeZone = null;
+      const retained = [...(sendResults ?? [])].filter(
+        ([id, outcome]) => outcome.deliveryUncertain || needsConfirmationIdentity(id, outcome),
+      );
+      sendResults = retained.length ? new Map(retained) : null;
+    }
+  });
+  onDestroy(unsubscribe);
+
+  let selectionState = $derived($emailSelectionStore);
+  const bookings = $derived(allBookings);
+  const visible = $derived(
+    bookings.filter((booking) =>
+      visibleBookings.some(({ documentId }) => documentId === booking.documentId),
+    ),
+  );
+  let selectedBookings = $derived(
+    bookings.filter((b) => selectionState.selectedIds.has(b.documentId)),
+  );
+  const selectedResults = $derived(
+    new Map([...(sendResults ?? [])].filter(([id]) => selectionState.selectedIds.has(id))),
+  );
+  const hasBatchResults = $derived(
+    selectedResults.size > 0 &&
+      [...selectionState.selectedIds].every((id) => selectedResults.has(id)),
+  );
+  const initialSendCount = $derived(eligibleIds([...selectionState.selectedIds], 'initial').length);
+  const identityRecoveryIds = $derived(
+    [...(sendResults ?? [])]
+      .filter(([id, result]) => needsConfirmationIdentity(id, result))
+      .map(([id]) => id),
+  );
+
+  const STEP_LABELS = ['Auswahl', 'Anpassungen', 'Vorschau', 'Bestätigung', 'Ergebnisse'];
+
+  function customizationValues(edits: FieldEdits): BookingCustomization {
+    return Object.fromEntries(Object.entries(edits).map(([field, edit]) => [field, edit.value]));
+  }
+
+  function backupEdits(bookingId: string, edits: FieldEdits): void {
+    try {
+      writeCustomizationDraft(window.localStorage, draftOwnerId, bookingId, edits);
+      backupError = null;
+    } catch {
+      backupError = draftStorageError;
+      throw new Error(draftStorageError);
+    }
+  }
+
+  function hasUnbackedChanges(): boolean {
+    if (!autoSave.hasPending()) return false;
+    try {
+      const stored = new SvelteMap(
+        readCustomizationDrafts(window.localStorage, draftOwnerId).map((draft) => [
+          draft.bookingId,
+          draft.fields,
+        ]),
+      );
+      return [...fieldEdits].some(([bookingId, edits]) =>
+        Object.entries(edits).some(([field, edit]) => {
+          const backedUp = stored.get(bookingId)?.[field as keyof BookingCustomization];
+          return backedUp?.version !== edit.version || backedUp.value !== edit.value;
+        }),
+      );
+    } catch {
+      return true;
+    }
+  }
+
+  function retryBackupCleanup(): void {
+    cleanupError = null;
+    for (const [bookingId, edits] of cleanupDebt) {
+      try {
+        acknowledgeCustomizationDraft(window.localStorage, draftOwnerId, bookingId, edits);
+        cleanupDebt.delete(bookingId);
+      } catch {
+        cleanupError = draftCleanupError;
+      }
+    }
+  }
+
+  function stageEdits(bookingId: string, patch: FieldEdits): void {
+    showSaveSuccess = false;
+    const edits = { ...fieldEdits.get(bookingId), ...patch };
+    fieldEdits.set(bookingId, edits);
+    emailSelectionStore.setCustomization(bookingId, customizationValues(edits));
+    try {
+      backupEdits(bookingId, edits);
+    } catch {
+      // Keep visible dirty edits and retry through the scheduler; never send without a successful backup.
+    }
+    autoSave.debouncedSave(bookingId, edits);
+  }
+
+  function initializeRecovery(): void {
+    try {
+      const storage = window.localStorage;
+      const owner = readCustomizationDraftOwner(storage);
+      if (owner !== draftOwnerId) throw new Error('Account transition is incomplete');
+      recoveryReady = true;
+      recoverDrafts();
+    } catch {
+      recoveryError = draftStorageError;
+    }
+  }
+
+  async function retryDraftBackup(): Promise<void> {
+    initializeRecovery();
+    if (!recoveryError) await flushCustomizations(null);
+  }
+
+  function recoverDrafts(): void {
+    try {
+      const drafts = readCustomizationDrafts(window.localStorage, draftOwnerId);
+      recoveryError = null;
+      deferredRecoveryIds.clear();
+      for (const draft of drafts) {
+        if (fieldEdits.has(draft.bookingId)) continue;
+        const booking = bookings.find((booking) => booking.documentId === draft.bookingId);
+        if (!canEdit || !booking || needsConfirmationWarning(booking)) {
+          deferredRecoveryIds.add(draft.bookingId);
+          continue;
+        }
+        stageEdits(draft.bookingId, draft.fields);
+        recoveryNotice = true;
+      }
+    } catch {
+      recoveryError = draftStorageError;
+    }
+  }
+
+  function recoverDeferred(bookingId: string): void {
+    if (!canEdit) return;
+    try {
+      const draft = readCustomizationDrafts(window.localStorage, draftOwnerId).find(
+        (draft) => draft.bookingId === bookingId,
+      );
+      if (!draft) {
+        deferredRecoveryIds.delete(bookingId);
+        return;
+      }
+      const booking = bookings.find((booking) => booking.documentId === bookingId);
+      if (!booking) return;
+      if (needsConfirmationWarning(booking)) {
+        approval = { bookingId, edits: draft.fields };
+        return;
+      }
+      stageEdits(bookingId, draft.fields);
+      deferredRecoveryIds.delete(bookingId);
+      recoveryNotice = true;
+    } catch {
+      recoveryError = draftStorageError;
+    }
+  }
+
+  function changeCustomization(
+    bookingId: string,
+    field: keyof BookingCustomization,
+    value: string,
+  ): boolean {
+    if (!canCustomizeBooking(bookingId)) return false;
+    const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+    const edits = { [field]: { value, version: crypto.randomUUID() } };
+    if (needsConfirmationWarning(booking) && !approvedBookings.has(bookingId)) {
+      approval = { bookingId, edits };
+      return false;
+    }
+    stageEdits(bookingId, edits);
+    return true;
+  }
+
+  function canCustomizeBooking(bookingId: string): boolean {
+    return (
+      canEdit &&
+      !isCheckingStatus &&
+      !needsConfirmationIdentity(bookingId, sendResults?.get(bookingId)) &&
+      recoveryReady &&
+      !recoveryError &&
+      !deferredRecoveryIds.has(bookingId)
+    );
+  }
+
+  function approveCustomization(): void {
+    if (approval && canEdit && recoveryReady && !recoveryError) {
+      approvedBookings.add(approval.bookingId);
+      stageEdits(approval.bookingId, approval.edits);
+      if (deferredRecoveryIds.delete(approval.bookingId)) recoveryNotice = true;
+    }
+    approval = null;
+  }
+
+  function approvalMessage(): string {
+    const booking = bookings.find((booking) => booking.documentId === approval?.bookingId);
+    if (!booking) return '';
+    return `Für diese Buchung wurde bereits eine Bestätigungs-E-Mail versendet.\n\nName: ${getBookingName(booking)}\nE-Mail: ${booking.contact_person.email || 'Keine E-Mail'}\n\nWenn du fortfährst, wird der Versandstatus erst nach erfolgreichem Speichern zurückgesetzt. Die Familie muss ggf. eine neue Bestätigungs-E-Mail erhalten.\n\nMöchtest du fortfahren?`;
+  }
+
+  async function flushCustomizations(bookingIds: readonly string[] | null): Promise<boolean> {
+    if (!recoveryReady || recoveryError || bookingIds?.some((id) => deferredRecoveryIds.has(id)))
+      return false;
+    isFlushing = true;
+    try {
+      await autoSave.flush(bookingIds);
+      return true;
+    } catch {
+      // Keep scheduler dirty work and per-booking actionable feedback for explicit retry.
+      return false;
+    } finally {
+      isFlushing = false;
+    }
+  }
+
+  async function goToStep(step: number): Promise<void> {
+    if (step >= 3 && !(await flushCustomizations([...selectionState.selectedIds]))) return;
+    currentStep = step;
+    sendError = null;
+  }
+
+  function nextStep(): void {
+    void goToStep(currentStep + 1);
+  }
+
+  function previousStep(): void {
+    void goToStep(currentStep - 1);
+  }
+
+  async function openConfirmDialog(): Promise<void> {
+    if (isSending || isFlushing || isCheckingStatus) return;
+    if (!(await flushCustomizations([...selectionState.selectedIds]))) return;
+    isConfirmDialogOpen = true;
+  }
+
+  function closeConfirmDialog(): void {
+    isConfirmDialogOpen = false;
+  }
+
+  function updateReviewedTimeZone(timeZone: string | null): void {
+    reviewedTimeZone = timeZone;
+  }
+
+  function getReviewedTimeZone(): string | null {
+    if (reviewedTimeZone && Intl.DateTimeFormat().resolvedOptions().timeZone === reviewedTimeZone) {
+      return reviewedTimeZone;
+    }
+    reviewedTimeZone = null;
+    sendError =
+      'Die Browser-Zeitzone hat sich geändert oder die Vorschau fehlt. Bitte öffne und aktualisiere die Vorschau vor dem Versand.';
+    return null;
+  }
+
+  type DispatchKind = 'initial' | 'retry' | 'uncertain';
+
+  function needsConfirmationIdentity(
+    bookingId: string,
+    result: EmailSendResult | undefined,
+  ): boolean {
+    return (
+      result?.success === true &&
+      !allBookings.find((booking) => booking.documentId === bookingId)?.confirmation
+    );
+  }
+
+  function mergeSendResults(results: Record<string, EmailSendResult>): void {
+    const merged = new SvelteMap(sendResults);
+    for (const [id, result] of Object.entries(results)) {
+      const previous = merged.get(id);
+      merged.set(
+        id,
+        previous?.deliveryUncertain && !result.success
+          ? { ...previous, ...result, deliveryUncertain: true }
+          : result,
+      );
+    }
+    sendResults = merged;
+  }
+
+  function eligibleIds(bookingIds: readonly string[], kind: DispatchKind): string[] {
+    return bookingIds.filter((id) => {
+      const booking = bookings.find((booking) => booking.documentId === id);
+      if (
+        !selectionState.selectedIds.has(id) ||
+        !booking ||
+        booking.confirmation?.confirmation_sent
+      )
+        return false;
+      const outcome = sendResults?.get(id);
+      if (kind === 'initial') return !outcome;
+      return (
+        outcome?.success === false &&
+        (kind === 'uncertain' ? outcome.deliveryUncertain === true : !outcome.deliveryUncertain)
+      );
+    });
+  }
+
+  function applySentStatuses(statuses: Record<string, ReconciledSentStatus>): void {
+    allBookings = allBookings.map((booking) => {
+      const status = statuses[booking.documentId];
+      if (!status) return booking;
+      const identity =
+        status.confirmationDocumentId ??
+        booking.confirmation?.documentId ??
+        booking.confirmation?.id;
+      if (!identity) return booking;
+      return {
+        ...booking,
+        confirmation: {
+          ...booking.confirmation,
+          id: identity,
+          documentId: identity,
+          confirmation_sent: status.confirmationSent,
+        },
+      };
+    });
+  }
+
+  async function dispatchEmails(requestedIds: string[], kind: DispatchKind): Promise<void> {
+    if (!onSendEmails || isSending || isCheckingStatus) return;
+    // Acquire the dispatch guard before flushing; multiple approvals must not wait then send twice.
+    isSending = true;
+    closeConfirmDialog();
+    isResendDialogOpen = false;
+    sendError = null;
+    try {
+      const inputs = previousSelectedInputs;
+      let bookingIds = eligibleIds(requestedIds, kind);
+      if (!bookingIds.length || !(await flushCustomizations(bookingIds))) return;
+      if (inputs !== previousSelectedInputs) {
+        getReviewedTimeZone();
+        return;
+      }
+      bookingIds = eligibleIds(bookingIds, kind);
+      if (!bookingIds.length) return;
+      const timeZone = getReviewedTimeZone();
+      if (!timeZone) return;
+      let outcomes: unknown;
+      try {
+        outcomes = Object.fromEntries(
+          await onSendEmails(bookingIds, emailSelectionStore.getAllCustomizations(), timeZone),
+        );
+      } catch (error) {
+        sendError = error instanceof Error ? error.message : 'Fehler beim Versand der E-Mails';
+      }
+      if (disposed) return;
+      const results = projectEmailSendResults(bookingIds, outcomes);
+      // Merge new results with existing ones; only requested, validated outcomes are evidence.
+      mergeSendResults(results);
+      applySentStatuses(
+        Object.fromEntries(
+          Object.entries(results)
+            .filter(([, result]) => result.success)
+            .map(([id]) => [id, { confirmationSent: true }]),
+        ),
+      );
+      const missingConfirmations = bookingIds.filter(
+        (id) =>
+          results[id].success &&
+          !bookings.find((booking) => booking.documentId === id)?.confirmation,
+      );
+      if (missingConfirmations.length) {
+        try {
+          await refreshSentStatuses(missingConfirmations);
+        } catch {
+          sendError =
+            'Die E-Mail wurde versendet, aber der aktuelle Bestätigungsstatus ist nicht verfügbar. Lade die Buchungen neu, bevor du einen weiteren Versand startest.';
+        }
+      }
+      // Move to results step
+      currentStep = 5;
+    } finally {
+      isSending = false;
+    }
+  }
+
+  function handleConfirmSend(): Promise<void> {
+    return dispatchEmails([...selectionState.selectedIds], 'initial');
+  }
+
+  function handleRetry(bookingIds: string[]): Promise<void> {
+    return dispatchEmails(bookingIds, 'retry');
+  }
+
+  function uncertainIds(): string[] {
+    return [...(sendResults ?? [])]
+      .filter(([, result]) => result.deliveryUncertain)
+      .map(([id]) => id);
+  }
+
+  async function refreshSentStatuses(bookingIds: string[]): Promise<void> {
+    const statuses = projectReconciledSentStatuses(
+      bookingIds,
+      await onReconcileSentStatus(bookingIds),
+    );
+    if (disposed) return;
+    applySentStatuses(statuses);
+    const results = new SvelteMap(sendResults);
+    for (const id of bookingIds) {
+      if (statuses[id]?.confirmationSent === true && results.get(id)?.deliveryUncertain) {
+        results.set(id, {
+          success: true,
+          error:
+            'Versandstatus bestätigt; daraus lässt sich kein bestimmter Zustellversuch ableiten.',
+        });
+      }
+    }
+    sendResults = results;
+    if (bookingIds.some((id) => needsConfirmationIdentity(id, results.get(id)))) {
+      throw new Error('Confirmation identity is unavailable');
+    }
+  }
+
+  async function reconcileSentStatus(): Promise<void> {
+    const bookingIds = [...new Set([...uncertainIds(), ...identityRecoveryIds])];
+    if (!bookingIds.length || isCheckingStatus || isSending) return;
+    // Do not let an in-flight customization acknowledgment overwrite a newer status read.
+    if (bookingIds.some((id) => Object.keys(fieldEdits.get(id) ?? {}).length > 0)) {
+      sendError =
+        'Speichere zuerst die Anpassungen, bevor du den Versandstatus prüfst. Durch diese Prüfung wurde keine E-Mail versendet.';
+      return;
+    }
+    isCheckingStatus = true;
+    sendError = null;
+    try {
+      await refreshSentStatuses(bookingIds);
+    } catch {
+      sendError =
+        'Der Versandstatus ist nicht verfügbar. Prüfe deine Verbindung und Admin-Sitzung und prüfe dann den Versandstatus erneut. Durch diese Prüfung wurde keine E-Mail versendet.';
+    } finally {
+      isCheckingStatus = false;
+    }
+  }
+
+  function approveUncertainResend(): Promise<void> {
+    isResendDialogOpen = false;
+    return dispatchEmails(uncertainIds(), 'uncertain');
+  }
+
+  function resetWizard(): void {
+    currentStep = 1;
+    sendError = null;
+    emailSelectionStore.reset();
+    for (const [bookingId, edits] of fieldEdits) {
+      if (Object.keys(edits).length > 0)
+        emailSelectionStore.setCustomization(bookingId, customizationValues(edits));
+    }
+  }
+</script>
+
+{#snippet deliveryResults()}
+  <ResultsSummary
+    results={selectedResults}
+    {selectedBookings}
+    onRetry={handleRetry}
+    isBusy={isSending || isFlushing || isCheckingStatus}
+    onCheckSentStatus={reconcileSentStatus}
+    onResendUnresolved={() => {
+      isResendDialogOpen = true;
+    }}
+  />
+{/snippet}
+
+<div class="space-y-6">
+  {#if identityRecoveryIds.length > 0}
+    <div role="alert" class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
+      <p>
+        Der E-Mail-Versand ist bestätigt, aber der Bestätigungsstatus ist nicht verfügbar. Prüfe den
+        Versandstatus oder lade die Buchungen neu, bevor du für diese Buchungen einen weiteren
+        Versand startest.
+      </p>
+      <button
+        type="button"
+        onclick={reconcileSentStatus}
+        disabled={isSending || isFlushing || isCheckingStatus}>Versandstatus prüfen</button
+      >
+    </div>
+  {/if}
+  {#if recoveryNotice}
+    <p role="status">Ungespeicherte Anpassungsentwürfe wurden wiederhergestellt.</p>
+  {/if}
+  {#if recoveryError || backupError}
+    <div role="alert" class="rounded border border-red-300 bg-red-50 p-3 text-red-900">
+      <p>{recoveryError || backupError}</p>
+      <button type="button" onclick={retryDraftBackup} disabled={isFlushing}
+        >Entwurfssicherung erneut versuchen</button
+      >
+    </div>
+  {/if}
+  {#if cleanupError}
+    <div role="alert" class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
+      <p>{cleanupError}</p>
+      <button type="button" onclick={retryBackupCleanup}>Entwürfe erneut entfernen</button>
+    </div>
+  {/if}
+  {#if deferredRecoveryIds.size > 0}
+    <div class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
+      <p>
+        Gespeicherte Entwürfe warten auf die Bearbeitungsfrist, aktuelle Buchungsdaten oder deine
+        Freigabe für Buchungen mit bereits versendeter Bestätigungs-E-Mail. Stelle die Entwürfe
+        betroffener ausgewählter Buchungen vor der Vorschau oder dem Versand wieder her; andere
+        Buchungen können weiterbearbeitet werden.
+      </p>
+      {#each [...deferredRecoveryIds] as bookingId (bookingId)}
+        {@const booking = bookings.find((booking) => booking.documentId === bookingId)}
+        <button
+          type="button"
+          onclick={() => recoverDeferred(bookingId)}
+          disabled={!canEdit || !booking}
+        >
+          Entwurf wiederherstellen für {booking
+            ? getBookingName(booking)
+            : 'nicht verfügbare Buchung'}
+        </button>
+      {/each}
+    </div>
+  {/if}
+  <!-- Progress bar -->
+  <div class="mb-8" data-testid="email-wizard-progress">
+    <div class="mb-4 flex items-center gap-2">
+      {#each STEP_LABELS as label, index (index)}
+        <button
+          type="button"
+          disabled={isSending || isFlushing || isCheckingStatus}
+          onclick={() => {
+            if (index < currentStep) goToStep(index + 1);
+          }}
+          class="flex items-center gap-2 text-sm {index + 1 === currentStep
+            ? 'font-semibold text-blue-600'
+            : index + 1 < currentStep
+              ? 'cursor-pointer text-gray-600 hover:text-gray-900'
+              : 'text-gray-400'}"
+        >
+          <div
+            class="flex h-6 w-6 items-center justify-center rounded-full text-xs {index + 1 ===
+            currentStep
+              ? 'bg-blue-600 text-white'
+              : index + 1 < currentStep
+                ? 'bg-green-600 text-white'
+                : 'bg-gray-200 text-gray-600'}"
+          >
+            {#if index + 1 < currentStep}
+              ✓
+            {:else}
+              {index + 1}
+            {/if}
+          </div>
+          <span class="hidden sm:inline">{label}</span>
+        </button>
+
+        {#if index < STEP_LABELS.length - 1}
+          <div
+            class="h-0.5 flex-1 {index + 1 < currentStep
+              ? 'bg-green-600'
+              : index + 1 === currentStep
+                ? 'bg-blue-600'
+                : 'bg-gray-200'}"
+          ></div>
+        {/if}
+      {/each}
+    </div>
+  </div>
+
+  <!-- Error message -->
+  {#if sendError}
+    <div class="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+      {sendError}
+    </div>
+  {/if}
+
+  <!-- Content area -->
+  {#if currentStep === 2 || hasPending || saveError}
+    <div class="flex items-center justify-between gap-3" aria-live="polite">
+      <AutoSaveIndicator
+        loading={loadingBookings.size > 0}
+        error={saveError}
+        success={showSaveSuccess && !hasPending}
+      />
+      {#if hasPending && loadingBookings.size === 0 && !saveError}
+        <span data-testid="customization-pending" class="text-sm text-gray-600"
+          >Änderungen ausstehend / offline</span
+        >
+      {/if}
+      {#if saveError && hasPending}
+        <button
+          type="button"
+          onclick={() => flushCustomizations(null)}
+          disabled={isFlushing || loadingBookings.size > 0}>Erneut versuchen</button
+        >
+      {/if}
+    </div>
+  {/if}
+  <div class="rounded-lg border border-gray-200 bg-white p-6">
+    {#if currentStep === 1}
+      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 1: Buchungen auswählen</h2>
+      <BookingSelector
+        {bookings}
+        visibleBookings={visible}
+        totalBookings={allBookings.length}
+        {maxTimeSlots}
+      />
+    {:else if currentStep === 2}
+      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 2: Anpassungen</h2>
+      {#if !canEdit}<p class="mb-4 text-sm text-amber-900">
+          Anpassungen sind erst nach einer gültigen Routenplanungsfrist möglich.
+        </p>{/if}
+      <EmailCustomizer
+        {selectedBookings}
+        customizations={selectionState.customizations}
+        canEdit={canCustomizeBooking}
+        onCustomizationChange={changeCustomization}
+      />
+    {:else if currentStep === 3}
+      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 3: Vorschau</h2>
+      <EmailPreview
+        {selectedBookings}
+        {onPreviewEmail}
+        onReviewedTimeZone={updateReviewedTimeZone}
+      />
+    {:else if currentStep === 4}
+      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 4: Bestätigung</h2>
+      <div class="space-y-4">
+        <div class="rounded-lg border border-blue-200 bg-blue-50 p-4">
+          <h3 class="mb-2 font-semibold text-blue-900">Bereit zum Versand</h3>
+          <p class="mb-3 text-sm text-blue-800">
+            Du wirst
+            <strong>{initialSendCount}</strong>
+            Bestätigungs-E-Mails versenden.
+          </p>
+          <p class="text-sm text-blue-700">
+            Die E-Mails werden sofort versendet und der Status aktualisiert. Dieser Vorgang kann
+            nicht rückgängig gemacht werden.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onclick={openConfirmDialog}
+          disabled={isSending || isFlushing || isCheckingStatus || initialSendCount === 0}
+          class="w-full rounded-lg bg-blue-600 px-6 py-3 font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
+        >
+          {isSending ? 'Wird versendet...' : 'Jetzt versenden'}
+        </button>
+      </div>
+      {#if selectedResults.size > 0}{@render deliveryResults()}{/if}
+    {:else}
+      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 5: Ergebnisse</h2>
+      <!-- Step 5 is entered only after results exist. -->
+      {@render deliveryResults()}
+    {/if}
+  </div>
+
+  <!-- Navigation buttons -->
+  <div class="mt-6 flex justify-between gap-3">
+    <button
+      type="button"
+      onclick={previousStep}
+      disabled={currentStep === 1 || isSending || isFlushing || isCheckingStatus}
+      class="rounded-lg bg-gray-200 px-6 py-2 text-gray-700 transition-colors hover:bg-gray-300 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400"
+    >
+      Zurück
+    </button>
+
+    <button
+      type="button"
+      onclick={() => {
+        if (currentStep === 3 && hasBatchResults) {
+          goToStep(5);
+        } else if (currentStep === 4) {
+          openConfirmDialog();
+        } else if (currentStep < 4) {
+          nextStep();
+        } else {
+          resetWizard();
+        }
+      }}
+      disabled={isSending ||
+        isFlushing ||
+        isCheckingStatus ||
+        (currentStep === 4 && initialSendCount === 0) ||
+        (currentStep === 1 && selectionState.selectedIds.size === 0) ||
+        (currentStep === 3 && !reviewedTimeZone)}
+      class="rounded-lg bg-blue-600 px-6 py-2 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
+    >
+      {currentStep === 3 && hasBatchResults
+        ? 'Zurück zu Ergebnissen'
+        : currentStep === 4
+          ? 'E-Mails versenden'
+          : currentStep === 5
+            ? 'Neue E-Mails versenden'
+            : 'Weiter'}
+    </button>
+  </div>
+
+  <!-- Send confirmation dialog -->
+  <SendConfirmation
+    emailCount={initialSendCount}
+    isOpen={isConfirmDialogOpen}
+    {isSending}
+    onConfirm={handleConfirmSend}
+    onCancel={closeConfirmDialog}
+  />
+  <ConfirmDialog
+    open={isResendDialogOpen}
+    title="Risiko doppelter Zustellung"
+    message="Die Zustellung kann bereits erfolgt sein. Der Versandstatus kann nicht belegen, welcher Zustellversuch erfolgreich war. Ein erneuter Versand ungeklärter E-Mails kann zu doppelten Zustellungen führen. Möchtest du nur die Buchungen erneut versenden, deren Zustellung weiterhin ungeklärt ist?"
+    confirmText="Ungeklärte E-Mails erneut versenden"
+    cancelText="Abbrechen"
+    onConfirm={approveUncertainResend}
+    onCancel={() => {
+      isResendDialogOpen = false;
+    }}
+  />
+  <ConfirmDialog
+    open={approval !== null}
+    title="Bestätigung erforderlich"
+    message={approvalMessage()}
+    confirmText="Ja, fortfahren"
+    cancelText="Abbrechen"
+    onConfirm={approveCustomization}
+    onCancel={() => {
+      approval = null;
+    }}
+  />
+</div>

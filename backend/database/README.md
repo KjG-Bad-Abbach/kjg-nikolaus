@@ -1,0 +1,83 @@
+# Database development
+
+## Preserve relation and history invariants
+
+`booking-confirmation.assigned_time_slot` and `booking-history.booking` are `manyToOne` relations.
+Booking and confirmation remain linked one-to-one.
+
+Use the [assignment service](../src/api/booking-confirmation/services/assignment.ts) for confirmation edits; see the [API contract](../API-DOCUMENTATION.md).
+Native one-to-one relation replacement can detach an existing confirmation, so the schema alone does not prevent duplicate creation.
+Preserve record/document identifiers, component data, preference ordering, assignments, sent flags and history links when changing schemas.
+Keep history serialization in the [booking service](../src/api/booking/services/booking.ts), preserving its stored JSON representation.
+
+<a id="existing-users-remain-but-human-sessions-change"></a>
+
+## Startup provisioning owns managed grants
+
+[Provisioning](../src/provisioning.ts) runs from the application bootstrap and keeps Config, token and grant writes in one transaction.
+Its Admin-role and `Booking frontend` token allowlists are authoritative; the Public Config grant remains additive.
+Test grant additions and removals, restart idempotency and rollback without changing users, role assignments or existing token keys.
+Authentication changes can invalidate sessions; preserve user records, password hashes and signing secrets rather than recreating accounts.
+Keep account and deployment setup instructions in the [project setup guide](../../README.md#set-up-the-svelte-admin-portal).
+
+## Verify changes with the disposable tests
+
+Run from `backend/`:
+
+```sh
+pnpm exec vitest run tests/integration/relationTransition.test.ts --pool=forks --maxWorkers=1
+pnpm test
+pnpm exec tsc --noEmit --incremental false
+```
+
+Regenerate schema typings after schema changes; do not edit generated types manually:
+
+```sh
+pnpm strapi ts:generate-types --silent
+```
+
+The [test harness](../tests/integration/disposableStrapi.ts) uses disposable SQLite databases, synthetic configuration and email doubles.
+Its external-effect guards are application-level checks, not an OS sandbox.
+Set `TMPDIR` to a writable scratch directory if your environment requires one.
+Follow the [testing standards](../../docs/TESTING_STANDARDS.md) when extending coverage.
+
+## Rehearse upgrades with a compatible baseline
+
+The [upgrade rehearsal](../tests/rehearsal/mainUpgrade.check.ts) models a specific schema and provisioning transition, not arbitrary previous releases.
+Check its baseline fixtures and expected changes before selecting source; the fixtures require initial Config provisioning, legacy Users & Permissions JWT mode and the original one-to-one slot/history relations.
+When extending the transition, predict intentional changes explicitly instead of excluding tables or normalizing unrelated differences.
+Validate newly generated identifiers and require the complete expected snapshot to remain unchanged after restart.
+
+Export only the trusted baseline's `backend/src/`, `backend/config/` and `backend/package.json` into a separate directory.
+Do not copy `.env`, production databases, uploads or `node_modules`, and do not install baseline dependencies.
+The harness executes both source versions using the installed runtime; missing inputs or incompatible versions fail the check.
+
+Run from the current `backend/`:
+
+```sh
+BASELINE_BACKEND_DIRECTORY=/absolute/path/to/baseline/backend \
+TMPDIR=/absolute/path/to/scratch \
+pnpm exec vitest run --config vitest.upgrade.config.ts --pool=forks --maxWorkers=1
+```
+
+This separate command compares populated records, raw tables and SQLite schema objects across startup and restart, then checks assignment/history writes and native sessions.
+Ordinary `pnpm test` does not run the baseline-dependent rehearsal.
+SQLite tests do not establish PostgreSQL migration safety, deployed HTTP authorization, upload preservation or real email delivery.
+
+## Validate schema changes before deployment
+
+Strapi can synchronize schemas during startup; a successful build is not evidence that a database upgrade preserves data.
+Before rollout:
+
+1. Back up the complete database, uploads and matching application artifacts/configuration; keep backups and credentials outside version control.
+   Preserve PostgreSQL cluster roles separately when needed; see the [PostgreSQL backup guide](https://www.postgresql.org/docs/current/backup-dump.html).
+2. Restore into an isolated instance matching the deployed PostgreSQL version.
+   Preserve `APP_KEYS`, JWT secrets and token salts, and disable real email delivery.
+3. Compare identifiers, populated relations, raw history and authentication records before and after startup and restart, not just row counts.
+   Include incomplete bookings, missing assignments and detached records; verify shared-slot assignment, repeated history, rollback and concurrency.
+   Review intentional managed-grant changes separately from data-preservation checks.
+4. Coordinate a write pause and verify database preservation, authentication and deployed runtime configuration before reopening writes.
+
+If data or links are lost, stop writes and restore the complete database, affected uploads and matching application/configuration artifacts.
+Restoration discards later writes; plan their recovery separately.
+Reverting a relation declaration cannot reconstruct lost records or links, and there is no automatic down-migration or code-only rollback guarantee.

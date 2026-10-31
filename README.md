@@ -3,30 +3,82 @@
 ## Initial setup runs on backend startup
 
 The backend creates the `Config` record, a browser-public API token with limited permissions, and Public access to `Config.find` without replacing other role permissions.
-It seeds the verification and confirmation email templates from the [default templates](backend/src/locales/de.json).
-Existing Config values and tokens are preserved; missing or empty confirmation templates receive their defaults.
+It fills missing, empty or whitespace-only introduction text and verification/confirmation email templates from the [localized defaults](backend/src/locales/de.json).
+Meaningful Config content and populated token keys are preserved, including older defaults and surrounding whitespace.
 Time slots are never generated.
 
 Complete these steps before opening bookings:
 
 1. Replace the placeholder secrets and database settings in [`.env.example`](.env.example), then start the backend and create your first Strapi administrator.
-2. Supply `BASE_URL` and `API_BASE_URL` to the backend and restart it after changing them.
-   `BASE_URL` is the browser-reachable booking site URL used for email links; `API_BASE_URL` is the browser-reachable API origin, without `/api`.
+2. Supply `EXTERNAL_FRONTEND_URL` and `PUBLIC_EXTERNAL_API_BASE_URL` to the backend and restart it after changing them.
+   `EXTERNAL_FRONTEND_URL` is the browser-reachable booking origin used for email links, without a path or trailing slash; `PUBLIC_EXTERNAL_API_BASE_URL` is the browser-reachable API origin, without `/api` or a trailing slash.
    Use absolute HTTP(S) URLs without credentials.
-   URLs are environment-owned, not saved or editable in Config; the Config API exposes the current environment values.
-   No explicit Docker service mappings are added; provide the variables through your deployment environment or the existing Compose `env_file`.
-   The frontend must reach `/api/config` through its configured API URL or a same-origin `/api/` route before it can load the Config values.
-   Keep that bootstrap origin aligned with your deployment; changing a frontend build-time API origin requires [rebuilding its static assets](frontend/README.md#build-and-deploy-static-files).
+   URLs are environment-owned, not saved or editable in Config; the Config API exposes them as `external_frontend_url` and `external_api_base_url`.
+   In Compose, set both external URLs in the root `.env`; neither has a silent localhost default.
+   `INTERNAL_API_BASE_URL` is the frontend server's Strapi address, not the browser URL; Compose defaults it to the backend service with the configured backend port.
+   Outside Compose, set it explicitly to an address reachable from the frontend server; missing configuration fails before a server request.
+   Always set `PUBLIC_EXTERNAL_API_BASE_URL`, including to the frontend origin when routing `/api/` through that origin.
+   The browser loads `/api/config` through this explicit API origin; Config supplies no URL fallback.
+   URL/token changes require restarting processes or recreating containers, not rebuilding browser assets.
+   Optional `PUBLIC_EXTERNAL_API_TOKEN` is browser-public; an empty override adopts `Config.api_token`, never an admin token or backend secret.
 3. Set both `route_planning_deadline` and `final_deadline` in Config.
    Booking creation and editing remain closed while either deadline is unset; startup warnings identify the missing setup.
 4. Review Config and the email templates, configure the [SMTP settings](backend/config/plugins.ts), and [create this season's time slots](#-create-the-time-slots).
 5. Test booking creation, verification email delivery, and booking reload before sharing the booking site.
    For the development stack, inspect email in Mailhog at <http://localhost:8025>.
 
-Before upgrading an existing installation, back up the database and copy its Config URLs into the backend environment.
-The URL fields are removed from the Config schema and are no longer read from the database; there is no database fallback when an environment value is missing or invalid.
+Before upgrading an existing installation, follow the [database backup and rehearsal guide](backend/database/README.md).
+Missing or invalid external URLs have no database fallback.
 
-### Review the Config values
+## Set up the Svelte admin portal
+
+The backend creates the Users & Permissions role `Admin` (`type: admin`) and synchronizes its grants exactly with the [portal allowlist](backend/src/provisioning.ts) on every startup.
+Missing Admin grants are added and extra Admin grants are removed; other roles keep their existing grants.
+No users, passwords or user-role assignments are created or changed by provisioning.
+Manual Admin permission changes are temporary: remove a user's Admin membership or block the account to revoke portal access.
+Never make Admin the default registration role.
+
+1. Open the **Strapi** administration panel at your backend URL followed by `/admin`.
+2. In **Content Manager → User**, create a user with a username, email and strong password, or edit an existing user.
+   Assign the provisioned **Admin** role (an existing role may retain its previous name), enable **Confirmed**, disable **Blocked**, and save.
+   This is a Users & Permissions user, separate from the account under **Settings → Administration Panel → Users**.
+3. Open your **frontend** URL followed by `/admin/login` and sign in with that user's email or username and password.
+
+After signing in, use `/admin` to inspect time slots and search bookings.
+Its overview cards lead to time-slot assignment and confirmation-email review and sending.
+See the [admin workflow guide](docs/admin-booking-management.md#shared-data-drives-deadline-cards-and-work-hints) for deadline colors, completion counts and work hints.
+
+### Access containers from another machine
+
+Use your browser-reachable HTTPS URLs, not `localhost` or Docker service names.
+For Compose, set these values in the repository-root `.env`, replacing the example domains:
+
+```dotenv
+NODE_ENV=production
+EXTERNAL_FRONTEND_URL=https://booking.example.org
+PUBLIC_EXTERNAL_API_BASE_URL=https://api.example.org
+INTERNAL_API_BASE_URL=http://backend:1337
+PUBLIC_EXTERNAL_API_TOKEN=
+```
+
+`EXTERNAL_FRONTEND_URL` must match the frontend address's scheme, hostname and port exactly, without `/admin` or a trailing slash.
+Compose derives the framework's `ORIGIN` from that value; do not configure it independently.
+The backend receives the public API origin; only frontend server requests use `http://backend:1337`.
+Allow the frontend origin in backend CORS when the origins differ.
+Keep HTTPS and `NODE_ENV=production`: portal session cookies are Secure.
+See the [frontend deployment guide](frontend/README.md#build-locally) for trusted reverse-proxy settings.
+
+Apply URL-only environment changes from the repository root without rebuilding:
+
+```sh
+docker compose up -d --force-recreate backend frontend
+```
+
+If login returns `403` with `Cross-site POST form submissions are forbidden`, correct `EXTERNAL_FRONTEND_URL` and recreate the frontend container; do not disable CSRF protection.
+If the login form instead reports rejected credentials, verify the Users & Permissions user's password, confirmation, blocked status and Admin role.
+Complete the Config deadlines and time-slot setup above before using assignment and email workflows.
+
+## Review the Config values
 
 - `api_token`: generated automatically with the [frontend permissions](#-create-an-api-token); publicly readable by design, not a private credential
 - `max_time_slots`: this is the number of concurrent reservations per available slot booking
@@ -45,31 +97,16 @@ The URL fields are removed from the Config schema and are no longer read from th
   - `final_deadline`: a good value is one week before the first Nikolaus visit will happen (so for 2024 we used: `01.12.2024 23:59`)
 - `privacy_policy_link`: [optional] enter a link to a privacy policy (i. e. `https://kjg-bad-abbach.de/datenschutz/`)
 - `legal_notice_link`: [optional] enter a link to a legal notice / imprint / Impressum (i. e. `https://kjg-bad-abbach.de/impressum/`)
-- `introduction_text`: [optional] here you can enter an introduction that is shown for the users without a booking yet, for example:
-  ```
-  Ho Ho Ho
+- `introduction_text`: shown to visitors without a booking; initialized automatically as described [above](#initial-setup-runs-on-backend-startup), editable in Config
 
-  Auch dieses Jahr kommt der Nikolaus wieder! Am 5. und 6. Dezember 2024 jeweils ab 17:30 Uhr fliegen er und seine Engel zu euch nach Hause. Natürlich auf Spendenbasis. Alle Spenden fließen zu 100% in die Kinder- und Jugendarbeit der KjG Bad Abbach.
+Use the central [template placeholder reference](docs/template-placeholders.md) for supported names, subject/body availability and examples.
 
-  In der Adventszeit ist es Tradition, dass der heilige Nikolaus Kinder besucht und Lob und Tadel aus seinem goldenen Buch vorliest. Als KjG bieten wir diesen Nikolausdienst für Familien an. Der Nikolaus erhält im Vorfeld Informationen zu den Kindern, sodass das goldene Buch individuell gefüllt werden kann. Eine solche Information sollte den Namen, ein eindeutiges Identifikationsmerkmal sowie Lob und ggf. Tadel enthalten. Ebenso wird im Vorfeld mitgeteilt, wo sich die Geschenke befinden.
-
-  Der Besuch dauert in etwa 10-20 Minuten. Bitte erwarte in dieser kurzen Zeit keine pädagogischen Wunder. Nutze die Gelegenheit deine Kinder zu loben und einen oder maximal zwei Verbesserungsimpulse zu geben. Unser Nikolaus hat immer einen Engel dabei, die Buchung eines Krampus oder Knecht Rupprecht ist nicht möglich.
-
-  Wenn alle Informationen erfolgreich eingetragen wurden, dann steht einem erfolgreichen Nikolaus-Besuch nichts mehr im Wege und ihr bekommt im Schritt 'Kontrolle' eine entsprechende Meldung mit einem grünen Haken.
-  ```
 - Verification Email
   - Once the contact details are filled out and saved to the server, the user will get an email to verify their email address and to get the personal link to edit the booking at any time.
-  - `verification_email_subject_template` and `verification_email_body_template`: initialized from the [default template](backend/src/locales/de.json); edit them in Config if needed
-  - `confirmation_email_subject_template`: required and initialized from the default templates; existing custom subjects are preserved
-  - `confirmation_email_body_template`: initialized from the default templates; existing custom bodies are preserved
-  - Possible placeholders are:
-    - `{{subject}}` (not available for `verification_email_subject_template`)
-    - `{{button('Some text for the button')}}` (not available for `verification_email_subject_template`)
-    - `{{booking_url}}`
-    - `{{first_name}}`
-    - `{{last_name}}`
-    - `{{phone_number}}`
-    - `{{email}}`
+  - `verification_email_subject_template` and `verification_email_body_template`: initialized automatically; edit them in Config if needed
+- Confirmation Email
+  - Once an admin has assigned a time-slot to each booking, the admin can send a confirmation email for each booking. This Email will contain the assigned time-slot and any fields that need to be filled until the final deadline.
+  - `confirmation_email_subject_template` and `confirmation_email_body_template`: initialized automatically; edit them in Config if needed
 
 ## ⏰ Create the Time-slots
 
@@ -138,11 +175,18 @@ Authorization: Bearer {{$dotenv REST_HISTORY_API_TOKEN}}
 
 ## 🔑 Create an API Token
 
-The backend creates the `Booking frontend` custom token and stores its value in Config.
-Its exact permissions are defined in [the provisioning code](backend/src/provisioning.ts); no booking-list, history, delete, or time-slot write access is granted.
-The token has no expiry.
-When rotating it, update Config and any frontend token overrides together.
-Existing tokens are neither rotated nor removed, including Strapi's built-in default tokens.
+The backend manages only the content API token named `Booking frontend`, creating it if missing.
+On every startup it enforces the custom token type and exact permissions from [the provisioning code](backend/src/provisioning.ts), adding missing grants and removing extras.
+No booking-list, history, delete, or time-slot write access is granted.
+New tokens have no expiry; existing keys, expiry and lifespan are preserved without automatic rotation.
+An empty or whitespace-only `Config.api_token` receives the managed token's key when available; a populated value is never overwritten, even if it references a different token.
+Such a mismatch produces a warning; the referenced token's permissions are not changed.
+
+If an existing key cannot be recovered, startup warns and continues without inventing or rotating a key.
+If Config is also missing, its creation is deferred because `api_token` is required.
+Restore the original key from your credential store, or manually regenerate the managed token in Strapi, then create or update Config and any frontend token overrides together.
+A name collision with an administration API token also warns without changing that token; rename it manually before retrying provisioning.
+Other tokens, including Strapi's built-in defaults, are not changed.
 Audit existing installations separately; never put a Full Access token or an administrative token in Config or frontend environment variables.
 
 For the separate administrative operations above, create a token under `Settings` -> `Global Settings` -> `API Tokens` -> `New`, choose `Custom`, and grant only the permissions needed for that operation.
@@ -208,9 +252,7 @@ Deine KjG Bad Abbach.
 
 ## UI testing
 
-- Run the screenshot proof-of-concept from `frontend/` with `pnpm test:e2e:fast homepage-smoke`; the script freezes the homepage date and records a full-page capture once the hero renders.
-- Baselines are stored at `frontend/tests/e2e/__screenshots__/homepage-smoke-chromium.png`. After intentional UI updates, refresh them via `pnpm test:e2e:fast homepage-smoke --update-snapshots`.
-- Review results locally with `pnpm exec playwright show-report`. In CI, download the `homepage-smoke-playwright-report` and `homepage-smoke-screenshots` artifacts to inspect the HTML report, baseline, and any diffs.
+See the [frontend testing guide](frontend/README.md#check-and-test) for current browser commands and the [screenshot provenance guide](frontend/e2e/__screenshots__/PROVENANCE.md) for baseline updates and review.
 
 ## Nix flake maintenance
 

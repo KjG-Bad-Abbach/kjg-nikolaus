@@ -4,6 +4,7 @@
  */
 
 import type { ApiError } from '$lib/types/booking';
+import { getBrowserApiConfig } from '$lib/config';
 import { clone } from '$lib/utils/object';
 
 const BOOKING_TEST_API_HOOK = '__bookingTestApi';
@@ -80,14 +81,21 @@ export async function sendRequest<T = unknown>({
       }
     }
 
-    // Get API configuration from environment or window
-    const API_TOKEN =
-      (typeof window !== 'undefined' ? (window as { API_TOKEN?: string }).API_TOKEN : undefined) ??
-      import.meta.env.VITE_API_TOKEN;
-    const API_BASE_URL =
-      (typeof window !== 'undefined'
-        ? (window as { API_BASE_URL?: string }).API_BASE_URL
-        : undefined) ?? import.meta.env.VITE_API_BASE_URL;
+    // Get the explicit API configuration for this runtime.
+    // Vite must remove the private configuration import before building browser modules.
+    let apiRequestBaseUrl: string;
+    let externalApiToken: string;
+    if (import.meta.env.SSR && typeof window === 'undefined') {
+      /* v8 ignore next -- @preserve: Vite generates an unreachable browser import thunk; SSR configuration use stays covered below. */
+      const { getServerApiConfig } = await import('$lib/server/config');
+      const config = getServerApiConfig();
+      apiRequestBaseUrl = config.internalApiBaseUrl;
+      externalApiToken = config.externalApiToken;
+    } else {
+      const config = getBrowserApiConfig();
+      apiRequestBaseUrl = config.externalApiBaseUrl;
+      externalApiToken = config.externalApiToken;
+    }
 
     // Prepare the fetch options
     const options: RequestInit = {
@@ -97,8 +105,8 @@ export async function sendRequest<T = unknown>({
       },
     };
 
-    if (API_TOKEN) {
-      (options.headers as Record<string, string>).Authorization = `Bearer ${API_TOKEN}`;
+    if (externalApiToken) {
+      (options.headers as Record<string, string>).Authorization = `Bearer ${externalApiToken}`;
     }
 
     // If body is provided, stringify it and attach to the options
@@ -107,7 +115,7 @@ export async function sendRequest<T = unknown>({
     }
 
     // Send the fetch request
-    const response = await fetch(`${API_BASE_URL ? API_BASE_URL : ''}/api/${url}`, options);
+    const response = await fetch(`${apiRequestBaseUrl}/api/${url}`, options);
 
     // Handle non-OK responses (status codes outside of 200-299)
     if (!response.ok) {

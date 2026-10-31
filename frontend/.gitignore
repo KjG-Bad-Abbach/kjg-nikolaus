@@ -14,10 +14,8 @@ node_modules
 Thumbs.db
 
 # Env
-.env
-.env.*
+.env*
 !.env.example
-!.env.test
 
 # Vite
 vite.config.js.timestamp-*
@@ -32,3 +30,7 @@ storybook-static
 *.lcov
 /.vitest-attachments/
 playwright-report/
+blob-report/
+/playwright/.cache/
+/playwright/.auth/
+.auth/

@@ -1,0 +1,221 @@
+# Booking confirmation API reference
+
+Use these endpoints to save assignments/customization, preview confirmation content, and dispatch confirmations.
+This reference describes local source contracts, not deployed permissions or delivery verification.
+The [implementation plan](../tasks/0005-admin-booking-management.md) owns acceptance status and release gates.
+
+## Protected operations require a verified admin user
+
+Create, update, preview, and send require a native Users & Permissions access JWT for a verified user whose role has `type: admin`.
+Use `Authorization: Bearer <access-jwt>`; API/service tokens and Administration Panel accounts are not this admin identity.
+SvelteKit forwards the server-owned JWT rather than exposing credentials to browser JavaScript.
+
+The controller rejects missing Users & Permissions identity with 401 and authenticated non-admins with 403 before protected work.
+Native route permissions must also permit the operation; [startup provisioning](src/provisioning.ts) creates the portal's Admin role and synchronizes its grants exactly with the portal allowlist.
+Native permission middleware can return 403 for an ungranted public-role request before the controller's missing-identity guard runs.
+The routed actions are `api::booking-confirmation.booking-confirmation.create`, `update`, `previewEmail`, and `sendEmails` (with the same UID prefix).
+`sendConfirmationEmails` is a service method, not the send route's permission action.
+See the [upgrade and grant checks](database/README.md#existing-users-remain-but-human-sessions-change) before deployment.
+
+Generated GraphQL `createBookingConfirmation`, `updateBookingConfirmation`, and `deleteBookingConfirmation` mutations are disabled, even when the native user has the corresponding write grants.
+Use the protected REST operations below for confirmation edits; external clients using those GraphQL mutations must migrate before rollout.
+Confirmation queries and unrelated GraphQL operations retain their existing permission behavior.
+
+## Create and update share one mutation boundary
+
+| Operation                                        | Endpoint                                     | Result                           |
+| ------------------------------------------------ | -------------------------------------------- | -------------------------------- |
+| Create or reuse a booking's current confirmation | `POST /api/booking-confirmations`            | 201 with sanitized `{data,meta}` |
+| Update an existing confirmation                  | `PUT /api/booking-confirmations/:documentId` | 200 with sanitized `{data,meta}` |
+
+Wrap mutation fields in `data`.
+Use document IDs, not numeric database IDs, for booking, confirmation, and slot identity.
+Create requires `booking`; update derives the booking from the confirmation and rejects a replacement `booking` field.
+
+```json
+{
+  "data": {
+    "booking": "booking-1",
+    "assigned_time_slot": "slot-1",
+    "assigned_time_slot_overwrite": "Saturday at 19:30",
+    "additional_hint_text": "Use the side entrance.\nPlease ring the bell."
+  }
+}
+```
+
+Only `assigned_time_slot`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted besides create's booking identity.
+The two customization fields accept plain strings, not HTML, blocks, or `null`.
+Omitted fields retain saved values; `""` clears a saved customization, and `assigned_time_slot: null` unassigns the slot.
+Clients cannot set the actor, `confirmation_sent`, `additional_hint_type`, or `additional_hint_rich`.
+
+For example, clear a saved override while retaining assignment and hint:
+
+```json
+{
+  "data": {
+    "assigned_time_slot_overwrite": ""
+  }
+}
+```
+
+Both endpoints call the [transactional mutation owner](src/api/booking-confirmation/services/assignment.ts).
+It permits writes only strictly after a valid `route_planning_deadline`; at the deadline or with a missing/invalid deadline it fails closed.
+Configuration must also provide a positive integer `max_time_slots`.
+Assignment changes validate slot existence and count linked bookings against that per-slot capacity.
+Create reuses an existing confirmation instead of detaching it through native one-to-one replacement.
+
+A changed assignment or customization commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.
+A database-write failure rolls back that operation; an unchanged existing confirmation retains its identity and sent flag without a change-history entry.
+Approval for editing an already-sent confirmation belongs to the admin interaction; this API does not accept or verify an approval flag.
+Accepting a dialog or requesting preview does not reset sent status.
+
+Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, and the populated assigned slot identity or `null`.
+Do not assume a full populated booking is returned.
+
+## Preview returns canonical content without saving or sending
+
+`POST /api/booking-confirmations/preview-email` accepts an unwrapped body:
+
+```json
+{
+  "bookingId": "booking-1",
+  "timeZone": "Europe/Berlin",
+  "customization": {
+    "assigned_time_slot_overwrite": "Saturday at 19:30",
+    "additional_hint_text": "Please ring the bell."
+  }
+}
+```
+
+- `bookingId`: required booking document ID.
+- `timeZone`: required explicit valid browser IANA time zone; missing/invalid values are rejected, never replaced with the server's local zone.
+- `customization`: optional object containing only the two plain-string customization fields described above.
+
+Preview/send identifiers accept letters, digits, underscores, and hyphens; unknown body/customization fields are rejected.
+Preview overlays supplied customization in memory using the same omitted/empty rules as saved customization.
+Incomplete or unassigned bookings are allowed; a missing booking returns 404.
+The operation reads booking/configuration/CSS and returns the canonical renderer's output, without email dispatch or confirmation/history writes.
+
+```json
+{
+  "subject": "Confirmation for Alex",
+  "html": "<html><body><p>Hello Alex.</p></body></html>",
+  "text": "Hello Alex."
+}
+```
+
+This response illustrates the three string fields, not exact generated markup.
+Equal rendering inputs produce equal subject, HTML, and text for preview and delivery.
+Preview is informational, not a snapshot or content lock: later dispatch rereads current saved booking, assignment, customization, and configuration.
+The admin UI captures the reviewed preview's zone and requires preview refresh if the browser zone changes.
+The backend validates the supplied zone but does not bind requests to a prior preview.
+
+## Send returns one outcome per booking
+
+`POST /api/booking-confirmations/send-emails` routes to controller action `sendEmails`.
+It accepts an unwrapped body with a nonempty `bookingIds` array and explicit valid `timeZone`:
+
+```json
+{
+  "bookingIds": ["booking-1", "booking-2", "booking-3"],
+  "timeZone": "Europe/Berlin",
+  "customizations": {
+    "booking-1": {
+      "additional_hint_text": "Please ring the bell."
+    }
+  }
+}
+```
+
+`customizations` is optional, keyed by booking document ID, with the same two-field plain-string patch contract.
+Every supplied field must agree with its current saved value; missing or null saved text agrees with an empty string.
+A mismatch returns an ordinary per-booking failure before dispatch, requiring a save and fresh preview.
+Delivery renders current saved values; only preview permits an in-memory overlay.
+
+```sh
+curl -X POST http://localhost:1337/api/booking-confirmations/send-emails \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ADMIN_ACCESS_JWT" \
+  -d '{"bookingIds":["booking-1"],"timeZone":"Europe/Berlin"}'
+```
+
+Use only a synthetic booking and local deterministic transport or Mailhog when testing; this endpoint dispatches email.
+The service processes each booking independently and requires a confirmation with an assigned slot.
+It renders through the preview's canonical renderer, sends to the booking contact's email, then persists `confirmation_sent: true`.
+
+```json
+{
+  "results": {
+    "booking-1": { "success": true },
+    "booking-2": { "success": false, "error": "No time slot assigned" },
+    "booking-3": {
+      "success": false,
+      "error": "Email delivery could not be confirmed. Check sent status before retrying.",
+      "deliveryUncertain": true
+    }
+  }
+}
+```
+
+An HTTP 200 can contain partial failures; inspect every entry in `results`.
+`success: true` means the transport call and sent-flag update completed, not that the recipient received the email.
+Missing booking, missing confirmation, missing assignment, customization mismatch, and other known pre-transport failures produce ordinary per-booking failures.
+Errors after invoking transport, including unconfirmed sent-flag persistence, add `deliveryUncertain: true` with the fixed guidance shown above.
+SMTP acceptance cannot be rolled back if sent-flag persistence fails, and a lost response does not prove no delivery occurred.
+Do not automatically replay an interrupted send; check sent status and the duplicate-delivery risk first.
+The [Phase 4 plan](../tasks/0005-admin-booking-management.md#phase-4-batch-sending-and-failure-recovery) tracks frontend classification, reconciliation, and separately confirmed resend acceptance.
+
+## Failures retain HTTP status and operation-specific outcomes
+
+| Status | Boundary                                                                                      |
+| ------ | --------------------------------------------------------------------------------------------- |
+| 400    | Invalid body, fields, identifiers, time zone, or mutation capacity configuration              |
+| 401    | Missing/invalid native user authentication                                                    |
+| 403    | Non-admin identity or mutation before/at a valid deadline, including missing/invalid deadline |
+| 404    | Missing mutation record/slot/booking, or missing preview booking                              |
+| 409    | Changed assignment targets a full slot                                                        |
+| 500    | Unexpected operation failure, including unavailable preview configuration                     |
+
+HTTP failures use Strapi's framework error responses, not the per-booking send `results` envelope.
+Do not depend on invented `{status,message}` payloads or raw provider errors.
+For request failures, handle HTTP status; for accepted batches, handle each booking's result.
+
+## Templates use rich-text blocks, not a conditional engine
+
+Configure `confirmation_email_subject_template` as a string and `confirmation_email_body_template` as Strapi rich-text blocks.
+For example, this body template greets the contact and inserts the generated summary:
+
+```json
+[
+  {
+    "type": "paragraph",
+    "children": [{ "type": "text", "text": "Hello {{first_name}}." }]
+  },
+  {
+    "type": "paragraph",
+    "children": [{ "type": "text", "text": "{{booking_summary}}" }]
+  }
+]
+```
+
+Use the [product placeholder catalog](../tasks/05-SPEC-admin-booking-management.md#email-template-placeholders) rather than maintaining another list here.
+There is no conditional template engine; use supported generated warning/todo placeholders instead of block conditions.
+Missing/empty templates use built-in defaults and emit a backend warning; preview returns only the content triple, not warning metadata.
+
+Configuration also supplies `external_frontend_url` for booking links from backend `EXTERNAL_FRONTEND_URL`, positive integer `max_time_slots` for completion rules, and `route_planning_deadline`/`final_deadline` for displayed deadlines.
+The Config API supplies `external_api_base_url` from backend `PUBLIC_EXTERNAL_API_BASE_URL`.
+Assigned-slot and deadline dates use the request's zone; stored timestamp instants are unchanged.
+See [canonical rendering, escaping, and preview isolation](../docs/admin-booking-management.md#preview-and-delivery-share-canonical-content) for rendering and security boundaries.
+Untrusted scalar text is escaped, hint newlines remain line breaks, generated structural placeholders retain supported formatting, and URLs are validated.
+Render preview HTML only inside the documented isolated sandbox, not directly in the admin document.
+
+## Verification and deployment instructions stay in their owning guides
+
+- [Backend setup/build guide](README.md) and [backend test commands](database/README.md#verify-changes-with-the-disposable-tests).
+- [Actual controller/service/rendering pipeline tests](tests/api/booking-confirmation/confirmationPipeline.test.ts), using controlled data and email transport doubles.
+- [Actual controller/mutation tests with disposable SQLite](tests/api/booking-confirmation/deadlineEnforcement.test.ts), including rollback and history behavior.
+- [Database upgrade, backup, grant, and recovery guide](database/README.md).
+- [Admin architecture and verification limits](../docs/admin-booking-management.md) and [current acceptance plan](../tasks/0005-admin-booking-management.md).
+
+These tests do not prove deployed HTTP/JWT middleware, runtime grants, PostgreSQL locking, real SMTP delivery, hosted CI, or production behavior.
+Historical mock-only tests are not evidence of actual service execution.

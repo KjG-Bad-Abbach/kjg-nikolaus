@@ -1,18 +1,60 @@
 {
-  "confirmation_email_subject_template": "Buchungsbestätigung",
+  "introduction_text": [
+    {
+      "type": "heading",
+      "level": 1,
+      "children": [
+        {
+          "type": "text",
+          "text": "Ho Ho Ho"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Auch dieses Jahr kommt der Nikolaus wieder! Am ???. und ???. Dezember 20?? jeweils ab ??:?? Uhr fliegen er und seine Engel zu euch nach Hause. Natürlich auf Spendenbasis. Alle Spenden fließen zu 100% in die Kinder- und Jugendarbeit der KjG ???."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "In der Adventszeit ist es Tradition, dass der heilige Nikolaus Kinder besucht und Lob und Tadel aus seinem goldenen Buch vorliest. Als KjG bieten wir diesen Nikolausdienst für Familien an. Der Nikolaus erhält im Vorfeld Informationen zu den Kindern, sodass das goldene Buch individuell gefüllt werden kann. Eine solche Information sollte den Namen, ein eindeutiges Identifikationsmerkmal sowie Lob und ggf. Tadel enthalten. Ebenso wird im Vorfeld mitgeteilt, wo sich die Geschenke befinden."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Der Besuch dauert in etwa 10-20 Minuten. Bitte erwarte in dieser kurzen Zeit keine pädagogischen Wunder. Nutze die Gelegenheit deine Kinder zu loben und einen oder maximal zwei Verbesserungsimpulse zu geben. Unser Nikolaus hat immer einen Engel dabei, die Buchung eines Krampus oder Knecht Rupprecht ist nicht möglich."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Wenn alle Informationen erfolgreich eingetragen wurden, dann steht einem erfolgreichen Nikolaus-Besuch nichts mehr im Wege und ihr bekommt im Schritt 'Kontrolle' eine entsprechende Meldung mit einem grünen Haken."
+        }
+      ]
+    }
+  ],
+  "confirmation_email_subject_template": "Buchungsbestätigung - Ihr bestätigter Zeitslot",
   "confirmation_email_body_template": [
     {
       "type": "paragraph",
       "children": [
-        { "type": "text", "text": "Hallo {{first_name}} {{last_name}}," }
-      ]
-    },
-    {
-      "type": "paragraph",
-      "children": [
         {
           "type": "text",
-          "text": "hiermit bestätigen wir deine Buchung für unseren Nikolausbesuch."
+          "text": "Buchung bestätigt!"
         }
       ]
     },
@@ -21,17 +63,54 @@
       "children": [
         {
           "type": "text",
-          "text": "Deine Buchung kannst du über den folgenden Link aufrufen und überprüfen:"
+          "text": "Hallo {{first_name}} {{last_name}},"
         }
       ]
     },
     {
       "type": "paragraph",
-      "children": [{ "type": "text", "text": "{{button('Buchung ansehen')}}" }]
+      "children": [
+        {
+          "type": "text",
+          "text": "vielen Dank für die Auswahl der Zeitslots. Wir haben für dich folgenden Zeitslot eingeplant:"
+        }
+      ]
     },
     {
       "type": "paragraph",
-      "children": [{ "type": "text", "text": "Deine KjG Bad Abbach." }]
+      "children": [
+        {
+          "type": "text",
+          "text": "{{assigned_time_slot}}"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Bitte stelle sicher, dass du alle erforderlichen Felder für eine erfolgreiche Buchung ausfüllst."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "{{button('Buchung ansehen')}}"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Deine KjG ???."
+        }
+      ]
     }
   ],
   "verification_email_subject_template": "E-Mail verifiziert - Vervollständige deine Buchung",
@@ -39,13 +118,19 @@
     {
       "type": "paragraph",
       "children": [
-        { "type": "text", "text": "E-Mail erfolgreich verifiziert!" }
+        {
+          "type": "text",
+          "text": "E-Mail erfolgreich verifiziert!"
+        }
       ]
     },
     {
       "type": "paragraph",
       "children": [
-        { "type": "text", "text": "Hallo {{first_name}} {{last_name}}," }
+        {
+          "type": "text",
+          "text": "Hallo {{first_name}} {{last_name}},"
+        }
       ]
     },
     {
@@ -86,7 +171,12 @@
     },
     {
       "type": "paragraph",
-      "children": [{ "type": "text", "text": "Deine KjG Bad Abbach." }]
+      "children": [
+        {
+          "type": "text",
+          "text": "Deine KjG ???."
+        }
+      ]
     }
   ]
 }

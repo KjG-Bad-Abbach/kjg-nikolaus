@@ -58,10 +58,17 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'pnpm build && pnpm preview',
+    command:
+      'node --experimental-strip-types --test e2e/fixtures/adminHttpBackend.check.ts && node --experimental-strip-types e2e/fixtures/adminServer.ts',
     url: baseURL,
-    reuseExistingServer: !isCI,
-    timeout: 30_000,
+    env: {
+      PLAYWRIGHT_BASE_URL: baseURL,
+      PUBLIC_EXTERNAL_API_BASE_URL: baseURL,
+      PUBLIC_EXTERNAL_API_TOKEN: '',
+    },
+    reuseExistingServer: false,
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
+    timeout: 60_000,
   },
   testDir: 'e2e',
 });

@@ -1,13 +1,18 @@
-function replaceInString(
+export function replaceStringParts<T>(
   input: string,
-  parameters: { [key: string]: string | Function }
-): string {
+  parameters: { [key: string]: T | Function }
+): (string | T)[] {
   const keyRegex =
     /{{(?<key>[\w\-_]+)(?:\((?:'(?<param>[^']*)'(?:,\s*)?)*\))?}}/g;
   const paramRegex = /'([^']*)'/g;
 
-  input = (input || "").replace(keyRegex, (placeholder, ...captures) => {
-    const key = captures[captures.length - 1].key;
+  const parts: (string | T)[] = [];
+  let position = 0;
+  input = input || "";
+  for (const match of input.matchAll(keyRegex)) {
+    const placeholder = match[0];
+    const key = match.groups.key;
+    parts.push(input.slice(position, match.index));
     let replacement =
       (Object.keys(parameters).includes(key) ? parameters[key] : "") || "";
 
@@ -16,13 +21,25 @@ function replaceInString(
       for (const match of placeholder.matchAll(paramRegex)) {
         params.push(match[1]);
       }
-      replacement = replacement(placeholder, ...params);
+      replacement = (replacement as (...args: string[]) => T)(
+        placeholder,
+        ...params
+      );
     }
 
-    return replacement as string;
-  });
+    parts.push(replacement as T | string);
+    position = match.index + placeholder.length;
+  }
+  parts.push(input.slice(position));
 
-  return input;
+  return parts;
+}
+
+function replaceInString(
+  input: string,
+  parameters: { [key: string]: string | Function }
+): string {
+  return replaceStringParts(input, parameters).map(String).join("");
 }
 
 function replaceInAny(

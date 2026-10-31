@@ -1,6 +1,53 @@
 import { RichTextBlocksToMarkdownRenderer } from "@/utils/RichTextBlocksToMarkdownRenderer";
 
 describe("RichTextBlocksToMarkdownRenderer", () => {
+  it("render_DecoratedMultilineText_Expect_NoGeneratedHtml", () => {
+    // Arrange
+    const renderer = new RichTextBlocksToMarkdownRenderer([
+      {
+        type: "paragraph",
+        children: [
+          { text: "first\nsecond", underline: true, strikethrough: true },
+        ],
+      },
+    ]);
+    // Act
+    const text = renderer.render();
+    // Assert
+    expect(text).toBe("\r\n~~first\nsecond~~\r\n");
+    expect(text).not.toMatch(/<\/?[a-z]/);
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,bad",
+    "https://[invalid",
+    "",
+  ])("render_UnsafeLink_%s_Expect_LabelOnly", (url) => {
+    // Arrange
+    const renderer = new RichTextBlocksToMarkdownRenderer([
+      { type: "link", url, children: [{ text: "Label" }] },
+    ]);
+    // Act
+    const text = renderer.render();
+    // Assert
+    expect(text).toBe("Label");
+  });
+
+  it.each([0, -1, 7, Infinity, 1.5, "2"])(
+    "render_InvalidHeadingLevel_%s_Expect_BoundedHeading",
+    (level) => {
+      // Arrange
+      const renderer = new RichTextBlocksToMarkdownRenderer([
+        { type: "heading", level, children: [{ text: "Heading" }] },
+      ]);
+      // Act
+      const text = renderer.render();
+      // Assert
+      expect(text).toBe("\r\n# Heading\r\n");
+    }
+  );
+
   it("renders headings, paragraphs, nested lists, and links", () => {
     const renderer = new RichTextBlocksToMarkdownRenderer([
       null as any,
@@ -145,7 +192,9 @@ describe("RichTextBlocksToMarkdownRenderer", () => {
     );
 
     const lacyMarkdown = lacyRenderer.render();
-    expect(lacyMarkdown).toContain("Only backticks \\` need escaping *not stars*");
+    expect(lacyMarkdown).toContain(
+      "Only backticks \\` need escaping *not stars*"
+    );
     expect(lacyMarkdown).not.toContain("\\*");
   });
 });
