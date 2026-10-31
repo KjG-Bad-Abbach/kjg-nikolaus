@@ -4,6 +4,7 @@
  */
 
 import { extendExistingObjectKeys, updateExistingObjectKeys } from './object';
+export { getSafeRichTextUrl } from '@kjg/booking-completion/email';
 
 export interface RichTextClasses {
   heading1?: string;
@@ -56,16 +57,4 @@ export function getRichTextClasses(
     (customClasses.extend || {}) as unknown as Record<string, unknown>,
   );
   return defaultClasses;
-}
-
-export function getSafeRichTextUrl(value: string | undefined): string | undefined {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  const href = value.trim();
-  try {
-    // A fixed HTTP base validates relative links without depending on browser globals during SSR.
-    const { protocol } = new URL(href, 'https://rich-text.invalid/');
-    return ['http:', 'https:', 'mailto:', 'tel:'].includes(protocol) ? href : undefined;
-  } catch {
-    return undefined;
-  }
 }

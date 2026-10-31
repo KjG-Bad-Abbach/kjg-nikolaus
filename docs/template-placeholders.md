@@ -1,0 +1,93 @@
+# Template placeholders
+
+Edit email subjects and rich-text bodies in **Strapi Content Manager → Config**.
+Both email types use the same placeholder syntax, but confirmation emails have more booking details available.
+The [localized defaults](../backend/src/locales/de.json) provide the initial templates.
+
+## Availability depends on the email and field
+
+Use the names exactly as shown, including double braces and lowercase spelling.
+
+| Placeholder                                                   | Verification  | Confirmation  | Value                                                                       |
+| ------------------------------------------------------------- | ------------- | ------------- | --------------------------------------------------------------------------- |
+| `{{first_name}}`, `{{last_name}}`                             | Subject, Body | Subject, Body | Contact person's name                                                       |
+| `{{email}}`, `{{phone_number}}`                               | Subject, Body | Subject, Body | Contact details                                                             |
+| `{{booking_url}}`                                             | Subject, Body | Subject, Body | Recipient's personal booking URL                                            |
+| `{{subject}}`                                                 | Body          | Body          | Rendered email subject                                                      |
+| `{{button('View booking')}}`                                  | Body          | Body          | Labeled link to the personal booking URL                                    |
+| `{{street}}`, `{{house_number}}`, `{{zip_code}}`, `{{place}}` | -             | Subject, Body | Booking address                                                             |
+| `{{present_location}}`                                        | -             | Subject, Body | Location of the gifts                                                       |
+| `{{assigned_time_slot}}`                                      | -             | Subject, Body | Assigned slot start, or its custom override when populated                  |
+| `{{assigned_time_slot_original}}`                             | -             | Subject, Body | Assigned slot start without the override                                    |
+| `{{assigned_time_slot_overwrite}}`                            | -             | Subject, Body | Custom slot text; empty when unset                                          |
+| `{{children_count}}`                                          | -             | Subject, Body | Number of children                                                          |
+| `{{children_names}}`                                          | -             | Subject, Body | Comma-separated child names                                                 |
+| `{{children_list}}`                                           | -             | Subject, Body | Generated list of child names                                               |
+| `{{additional_hint}}`                                         | -             | Subject, Body | Confirmation's additional hint text                                         |
+| `{{booking_status}}`                                          | -             | Subject, Body | Completion status based on required booking information                     |
+| `{{missing_info_warning}}`                                    | -             | Subject, Body | General warning when required information is missing; otherwise empty       |
+| `{{route_planning_deadline}}`, `{{final_deadline}}`           | -             | Subject, Body | Formatted Config deadlines                                                  |
+| `{{booking_summary}}`                                         | -             | Subject, Body | Contact, address, gifts location, assigned slot, children and notes         |
+| `{{warnings_list}}`                                           | -             | Subject, Body | Missing-information warnings, or a message that all information is complete |
+| `{{todo_list}}`                                               | -             | Subject, Body | Required actions, or a message that none remain                             |
+
+Confirmation slot times and deadlines use the time zone supplied by the admin workflow.
+Warnings and actions check contact details, address, children and their details, slot preferences, and the location of gifts.
+
+## Bodies preserve generated formatting
+
+In bodies, generated lists, summaries, warnings and buttons become HTML formatting and corresponding plain-text/Markdown content.
+They are not raw HTML snippets to paste into Config.
+In subjects, generated rich content becomes plain-text/Markdown; prefer simple values there.
+`{{subject}}` and `{{button('Label')}}` are available only in bodies.
+
+Use single quotes around a button label, with no apostrophe inside the label.
+`{{button}}` or `{{button('')}}` uses the email type's default button label.
+In HTML, a button is a styled link; in plain text, it is a Markdown link to the same booking URL.
+
+### Verification example
+
+Subject:
+
+```text
+Complete your booking, {{first_name}}
+```
+
+Body paragraphs:
+
+```text
+Hello {{first_name}} {{last_name}},
+{{button('Complete booking')}}
+```
+
+### Confirmation example
+
+Subject:
+
+```text
+Your confirmed visit: {{assigned_time_slot}}
+```
+
+Body paragraphs:
+
+```text
+Hello {{first_name}} {{last_name}},
+Your visit: {{assigned_time_slot}}
+{{todo_list}}
+{{button('View booking')}}
+```
+
+## Other Config text is not an email template
+
+`introduction_text` displays rich text without placeholder substitution.
+Literal markers such as `???`, `20??` and `??:??` in the defaults must be replaced manually in Config before opening bookings.
+They are not variables and are not filled from the deadlines or time slots.
+
+## Preview before sending
+
+Unknown or unavailable names with valid placeholder syntax are replaced with empty text, not reported as errors.
+For example, `{{assigned_time_slot}}` has no value in a verification email.
+Malformed syntax may remain visible; use the exact forms above.
+
+Preview confirmation emails in the admin portal and check both HTML and plain text.
+For verification emails, run a test booking and inspect the delivered message; use Mailhog in the development stack.

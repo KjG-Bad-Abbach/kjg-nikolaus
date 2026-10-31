@@ -24,12 +24,12 @@ function readUrl(name: string): string | null {
 }
 
 function getPublicUrls(): {
-  base_url: string | null;
-  api_base_url: string | null;
+  external_frontend_url: string | null;
+  external_api_base_url: string | null;
 } {
   return {
-    base_url: readUrl("BASE_URL"),
-    api_base_url: readUrl("API_BASE_URL"),
+    external_frontend_url: readUrl("EXTERNAL_FRONTEND_URL"),
+    external_api_base_url: readUrl("PUBLIC_EXTERNAL_API_BASE_URL"),
   };
 }
 
@@ -37,12 +37,12 @@ export default factories.createCoreService("api::config.config", () => ({
   getPublicUrls,
 
   getBookingUrl(bookingId: string): string {
-    const { base_url } = getPublicUrls();
-    if (!base_url) {
+    const { external_frontend_url } = getPublicUrls();
+    if (!external_frontend_url) {
       throw new Error(
-        "Set BASE_URL to a valid public HTTP(S) URL in the backend environment, then restart before sending booking emails."
+        "Set EXTERNAL_FRONTEND_URL to a valid public HTTP(S) URL in the backend environment, then restart before sending booking emails."
       );
     }
-    return `${base_url.replace(/\/+$/, "")}/?id=${bookingId}`;
+    return `${external_frontend_url.replace(/\/+$/, "")}/?id=${encodeURIComponent(bookingId)}`;
   },
 }));

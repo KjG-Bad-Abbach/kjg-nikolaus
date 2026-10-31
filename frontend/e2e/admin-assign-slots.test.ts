@@ -1,0 +1,673 @@
+import type { Locator, Page } from '@playwright/test';
+import { createAdminScenario, type AdminSnapshot } from './fixtures/adminHttpBackend';
+import { controlAdminBackend, expect, loginAdmin, test as adminTest } from './fixtures/adminTest';
+
+function assignmentScenario(): ReturnType<typeof createAdminScenario> {
+  const scenario = createAdminScenario();
+  // The browser's visual clock is in 2030; assignment also needs a past real-server deadline.
+  scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
+  return scenario;
+}
+
+function slotCell(page: Page, slotId: string): Locator {
+  return page.locator(`[data-testid="time-slot-cell"][data-slot-id="${slotId}"]`);
+}
+
+function bookingCheckbox(page: Page, slotId: string, bookingId: string): Locator {
+  return slotCell(page, slotId)
+    .locator(`[data-booking-id="${bookingId}"]`)
+    .getByTestId('booking-checkbox');
+}
+
+function assignmentRequests(snapshot: AdminSnapshot): AdminSnapshot['requests'] {
+  return snapshot.requests.filter((request) => request.path === '/api/booking-confirmations');
+}
+
+async function hasUnsavedWarning(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+}
+
+async function openAssignment(page: Page): Promise<void> {
+  await loginAdmin(page);
+  await page.goto('/admin/assign-slots');
+  await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
+  await page.clock.pauseAt(new Date('2030-11-16T18:01:00.000Z'));
+}
+
+async function followInternalLink(page: Page, name: string): Promise<void> {
+  await page.getByRole('link', { name, exact: true }).click({ noWaitAfter: true });
+  // SvelteKit waits for a repaint (with a timer fallback) before intercepting internal links.
+  const repaintDelay_ms = 100;
+  await page.clock.runFor(repaintDelay_ms);
+}
+
+async function expectSavedAssignment(
+  bookingId: string,
+  slotId: string | null,
+  requestCount: number,
+): Promise<void> {
+  await expect
+    .poll(async () => {
+      const snapshot = await controlAdminBackend({ action: 'snapshot' });
+      const confirmation = snapshot.bookings.find(
+        (booking) => booking.documentId === bookingId,
+      )?.confirmation;
+      return {
+        slotId: confirmation?.assigned_time_slot?.documentId ?? null,
+        requests: assignmentRequests(snapshot).length,
+      };
+    })
+    .toEqual({ slotId, requests: requestCount });
+}
+
+adminTest.describe('Persistent assignment', () => {
+  adminTest.use({ timezoneId: 'Europe/Berlin' });
+
+  for (const [state, control, linkName] of [
+    ['queued', 'branding', 'KjG Admin Verwaltung der Nikolaus-Buchungen'],
+    ['queued', 'back', 'Zur Übersicht'],
+    ['failed', 'branding', 'KjG Admin Verwaltung der Nikolaus-Buchungen'],
+    ['running', 'back', 'Zur Übersicht'],
+  ] as const) {
+    adminTest(
+      `${control} internal route exit with ${state} save retains cancelled edits and only discards queued work after approval`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+        await openAssignment(page);
+        if (state === 'failed')
+          await adminBackend({
+            action: 'fail',
+            failure: { stage: 'assignment', outcome: 503, once: true },
+          });
+        if (state === 'running') await adminBackend({ action: 'hold-assignment' });
+        const debounce_ms = 2000;
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+        if (state !== 'queued') await page.clock.runFor(debounce_ms);
+        if (state === 'failed') await expect(page.getByTestId('autosave-error')).toBeVisible();
+        if (state === 'running') {
+          await expect
+            .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
+            .toBe(1);
+          await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').check();
+        }
+        const dialogs: string[] = [];
+        let approveExit = false;
+        page.on('dialog', async (dialog) => {
+          dialogs.push(dialog.type());
+          expect(dialog.message()).toMatch(/nicht gespeicherte Zuweisungsänderungen/i);
+          if (approveExit) await dialog.accept();
+          else await dialog.dismiss();
+        });
+        try {
+          // Act
+          await followInternalLink(page, linkName);
+          // Assert
+          await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+          expect(dialogs).toEqual(['confirm']);
+          await expect(
+            bookingCheckbox(
+              page,
+              state === 'running' ? 'admin-slot-2' : 'admin-slot-1',
+              'admin-booking-grace',
+            ),
+          ).toBeChecked();
+          expect(await hasUnsavedWarning(page)).toBe(true);
+          expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(
+            state === 'queued' ? 0 : 1,
+          );
+          if (state === 'failed')
+            await expect(page.getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+          // Act
+          approveExit = true;
+          await followInternalLink(page, linkName);
+          // Assert
+          await expect(page).toHaveURL(/\/admin$/);
+          expect(dialogs).toEqual(['confirm', 'confirm']);
+          expect(await hasUnsavedWarning(page)).toBe(false);
+        } finally {
+          if (state === 'running') await adminBackend({ action: 'release-assignment' });
+        }
+        await page.clock.runFor(debounce_ms);
+        const snapshot = await adminBackend({ action: 'snapshot' });
+        expect(assignmentRequests(snapshot)).toHaveLength(state === 'queued' ? 0 : 1);
+        expect(snapshot.bookings[1].confirmation?.assigned_time_slot?.documentId ?? null).toBe(
+          state === 'running' ? 'admin-slot-1' : null,
+        );
+        await page.goBack();
+        await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+        const selection = expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace'));
+        if (state === 'running') await selection.toBeChecked();
+        else await selection.not.toBeChecked();
+      },
+    );
+  }
+
+  adminTest(
+    'accepted internal exit can save queued assignments while the destination load is held',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      await page.evaluate(() => {
+        const link = document.createElement('a');
+        link.href = '/admin';
+        link.textContent = 'Leave assignment';
+        link.dataset.sveltekitPreloadData = 'off';
+        document.body.append(link);
+      });
+      await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+      let releaseDestination!: () => void;
+      const destinationLoad = new Promise<void>((resolve) => {
+        releaseDestination = resolve;
+      });
+      let destinationRequested = false;
+      await page.route('**/admin/__data.json*', async (route) => {
+        destinationRequested = true;
+        await destinationLoad;
+        await route.continue();
+      });
+      const dialogs: Array<{ type: string; message: string }> = [];
+      page.on('dialog', async (dialog) => {
+        dialogs.push({ type: dialog.type(), message: dialog.message() });
+        await dialog.accept();
+      });
+      try {
+        // Act
+        await followInternalLink(page, 'Leave assignment');
+        // Assert
+        await expect.poll(() => destinationRequested).toBe(true);
+        expect(dialogs).toEqual([
+          {
+            type: 'confirm',
+            message:
+              'Nicht gespeicherte Zuweisungsänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
+          },
+        ]);
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+        expect(await hasUnsavedWarning(page)).toBe(true);
+        // Act
+        const destinationLoadDelay_ms = 2001;
+        await page.clock.runFor(destinationLoadDelay_ms);
+        // Assert
+        await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+        await expect(page.getByTestId('autosave-success')).toBeVisible();
+        await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+        expect(await hasUnsavedWarning(page)).toBe(false);
+      } finally {
+        releaseDestination();
+      }
+      // Assert
+      await expect(page).toHaveURL(/\/admin$/);
+      expect(await hasUnsavedWarning(page)).toBe(false);
+      expect(dialogs).toHaveLength(1);
+      // Act
+      await page.goBack();
+      // Assert
+      await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+      expect(await hasUnsavedWarning(page)).toBe(false);
+    },
+  );
+
+  adminTest(
+    'clean exit and same-route hash navigation need no confirmation or work discard',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      const dialogs: string[] = [];
+      page.on('dialog', async (dialog) => {
+        dialogs.push(dialog.type());
+        await dialog.dismiss();
+      });
+      await page.evaluate(() => {
+        for (const [label, href] of [
+          ['Leave assignment', '/admin'],
+          ['Assignment section', '#assignments'],
+        ]) {
+          const link = document.createElement('a');
+          link.href = href;
+          link.textContent = label;
+          document.body.append(link);
+        }
+      });
+      // Act
+      await followInternalLink(page, 'Leave assignment');
+      // Assert
+      await expect(page).toHaveURL(/\/admin$/);
+      expect(dialogs).toEqual([]);
+      // Act
+      await page.goBack();
+      await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
+      await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+      await page.getByRole('link', { name: 'Assignment section', exact: true }).click();
+      // Assert
+      await expect(page).toHaveURL(/\/admin\/assign-slots#assignments$/);
+      expect(dialogs).toEqual([]);
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+      expect(await hasUnsavedWarning(page)).toBe(true);
+      // Act
+      const debounce_ms = 2000;
+      await page.clock.runFor(debounce_ms);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      expect(await hasUnsavedWarning(page)).toBe(false);
+    },
+  );
+
+  for (const destination of ['full document', 'external'] as const) {
+    adminTest(
+      `${destination} navigation with queued assignments uses only the existing unload warning`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+        await openAssignment(page);
+        await page.evaluate((destination) => {
+          const link = document.createElement('a');
+          link.href = '/admin';
+          link.textContent = 'Leave assignment';
+          if (destination === 'full document') link.dataset.sveltekitReload = '';
+          else link.rel = 'external';
+          document.body.append(link);
+        }, destination);
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+        const dialogs: string[] = [];
+        let approveExit = false;
+        page.on('dialog', async (dialog) => {
+          dialogs.push(dialog.type());
+          if (approveExit) await dialog.accept();
+          else await dialog.dismiss();
+        });
+        // Act
+        await page.getByRole('link', { name: 'Leave assignment', exact: true }).click();
+        // Assert
+        await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+        expect(dialogs).toEqual(['beforeunload']);
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+        expect(await hasUnsavedWarning(page)).toBe(true);
+        // Act
+        approveExit = true;
+        await page.getByRole('link', { name: 'Leave assignment', exact: true }).click();
+        // Assert
+        await expect(page).toHaveURL(/\/admin$/);
+        expect(dialogs).toEqual(['beforeunload', 'beforeunload']);
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      },
+    );
+  }
+
+  adminTest(
+    'renders nonempty paginated inventory with document identities and existing selections',
+    async ({ page, adminBackend, isMobile }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      // Act
+      await openAssignment(page);
+      // Assert
+      await expect(
+        page.getByRole('heading', { name: 'Zeitslot-Zuweisung', exact: true }),
+      ).toBeVisible();
+      await expect(page.getByTestId('deadline-gate-editable')).toBeVisible();
+      await expect(page.getByTestId('day-label')).toHaveCount(1);
+      await expect(page.getByTestId('time-slot-label')).toHaveText([
+        '18:00 - 18:30',
+        '19:00 - 19:30',
+        '20:00 - 20:30',
+      ]);
+      await expect(page.getByTestId('booking-checkbox-item')).toHaveCount(9);
+      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).not.toBeChecked();
+      const adaElsewhere = slotCell(page, 'admin-slot-1').locator(
+        '[data-booking-id="admin-booking-ada"]',
+      );
+      await expect(adaElsewhere).toHaveClass(/text-gray-400/);
+      await expect(adaElsewhere.locator('span')).toHaveClass(/line-through/);
+      if (!isMobile) {
+        await adaElsewhere.hover();
+        for (const item of await page.locator('[data-booking-id="admin-booking-ada"]').all())
+          await expect(item).toHaveClass(/bg-blue-50/);
+      }
+      await expect(page.getByTestId('confirm-dialog')).toBeHidden();
+      const snapshot = await adminBackend({ action: 'snapshot' });
+      // Login loads the overview inventory before assignment loads the same native pages.
+      expect(
+        snapshot.requests
+          .filter((request) => request.path === '/api/time-slots')
+          .map((request) => new URLSearchParams(request.query).get('pagination[page]')),
+      ).toEqual(['1', '2', '1', '2']);
+      expect(assignmentRequests(snapshot)).toEqual([]);
+    },
+  );
+
+  adminTest(
+    'debounces a missing confirmation create through a private action and reloads the later-page slot',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      const actionRequests: Array<{
+        url: string;
+        authorization: string | undefined;
+        body: string;
+      }> = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST')
+          actionRequests.push({
+            url: request.url(),
+            authorization: request.headers().authorization,
+            body: request.postData() ?? '',
+          });
+      });
+      // Act
+      await bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace').check();
+      await page.clock.runFor(1999);
+      // Assert
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      await page.clock.runFor(1);
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      const snapshot = await adminBackend({ action: 'snapshot' });
+      const [write] = assignmentRequests(snapshot);
+      expect(write.method).toBe('POST');
+      expect(write.status).toBe(201);
+      expect(write.body).toEqual({
+        data: { booking: 'admin-booking-grace', assigned_time_slot: 'admin-slot-3' },
+      });
+      expect(write.headers.authorization).toMatch(/^Bearer ey/);
+      expect(write.headers.cookie).toBeUndefined();
+      expect(actionRequests).toHaveLength(1);
+      expect(new URL(actionRequests[0].url).pathname).toBe('/admin/assign-slots');
+      expect(new URL(actionRequests[0].url).search).toBe('?/saveAssignment');
+      expect(actionRequests[0].authorization).toBeUndefined();
+      expect(actionRequests[0].body).toContain('bookingId');
+      expect(actionRequests[0].body).toContain('admin-booking-grace');
+      expect(actionRequests[0].body).toContain('timeSlotId');
+      expect(actionRequests[0].body).toContain('admin-slot-3');
+      const jwt = write.headers.authorization!.slice(7);
+      expect(await page.content()).not.toContain(jwt);
+      expect(await page.evaluate(() => document.cookie)).not.toContain(jwt);
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(jwt);
+      await page.reload();
+      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
+    },
+  );
+
+  adminTest(
+    'enforces capacity, frees the old slot on reassignment and persists unassignment',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      scenario.config.max_time_slots = 1;
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      // Act
+      await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+      // Assert
+      await expect(slotCell(page, 'admin-slot-1').getByTestId('capacity-warning')).toContainText(
+        '(1/1)',
+      );
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeDisabled();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeEnabled();
+      await page.clock.runFor(2000);
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').check();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeEnabled();
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-zoe')).toBeDisabled();
+      await page.clock.runFor(2000);
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').uncheck();
+      await page.clock.runFor(2000);
+      await expectSavedAssignment('admin-booking-grace', null, 3);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))[2].body).toEqual({
+        data: { booking: 'admin-booking-grace', assigned_time_slot: null },
+      });
+      await page.reload();
+      for (const slotId of ['admin-slot-1', 'admin-slot-2', 'admin-slot-3'])
+        await expect(bookingCheckbox(page, slotId, 'admin-booking-grace')).not.toBeChecked();
+    },
+  );
+
+  for (const outcome of ['cancel', 'approve', 'failure'] as const) {
+    adminTest(
+      `sent assignment ${outcome} preserves or resets sent status only after persistence`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+        await openAssignment(page);
+        if (outcome === 'failure')
+          await adminBackend({
+            action: 'fail',
+            failure: { stage: 'assignment', outcome: 500, once: true },
+          });
+        // Act
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada').click();
+        // Assert
+        await expect(page.getByTestId('confirm-dialog')).toContainText('Ada Alpha');
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+        await page
+          .getByTestId(outcome === 'cancel' ? 'confirm-dialog-cancel' : 'confirm-dialog-confirm')
+          .click();
+        await expect(page.getByTestId('confirm-dialog')).toBeHidden();
+        await page.clock.runFor(2000);
+        if (outcome === 'approve') {
+          await expectSavedAssignment('admin-booking-ada', 'admin-slot-1', 1);
+          await expect(page.getByTestId('autosave-success')).toBeVisible();
+        } else if (outcome === 'failure') {
+          await expect(page.getByTestId('autosave-error')).toBeVisible();
+          expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
+          await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).toBeChecked();
+          await expect(
+            bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada'),
+          ).not.toBeChecked();
+          expect(await hasUnsavedWarning(page)).toBe(true);
+        } else {
+          expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+          await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
+          await expect(
+            bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada'),
+          ).not.toBeChecked();
+          expect(await hasUnsavedWarning(page)).toBe(false);
+        }
+        const confirmation = (await adminBackend({ action: 'snapshot' })).bookings[0].confirmation;
+        expect(confirmation?.confirmation_sent).toBe(outcome !== 'approve');
+        expect(confirmation?.assigned_time_slot?.documentId).toBe(
+          outcome === 'approve' ? 'admin-slot-1' : 'admin-slot-3',
+        );
+        if (outcome !== 'failure') {
+          await page.reload();
+          await expect(
+            bookingCheckbox(
+              page,
+              outcome === 'approve' ? 'admin-slot-1' : 'admin-slot-3',
+              'admin-booking-ada',
+            ),
+          ).toBeChecked();
+        }
+      },
+    );
+  }
+
+  adminTest(
+    'save failure retains the selected edit and explicit retry persists it across reload',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      await adminBackend({
+        action: 'fail',
+        failure: { stage: 'assignment', outcome: 503, once: true },
+      });
+      // Act
+      await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').check();
+      await page.clock.runFor(2000);
+      // Assert
+      await expect(page.getByTestId('autosave-error')).toBeVisible();
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+      expect((await adminBackend({ action: 'snapshot' })).bookings[1].confirmation).toBeNull();
+      await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      await expect(page.getByTestId('autosave-error')).toBeHidden();
+      await page.reload();
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+    },
+  );
+
+  adminTest(
+    'held acknowledgment cannot overwrite a newer edit and pending work survives until the latest save',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      await adminBackend({ action: 'hold-assignment' });
+      // Act
+      await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').check();
+      await page.clock.runFor(2000);
+      // Assert
+      await expect
+        .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
+        .toBe(1);
+      try {
+        await expect(page.getByTestId('autosave-loading')).toBeVisible();
+        await expect(page.getByTestId('autosave-success')).toBeHidden();
+        expect(await hasUnsavedWarning(page)).toBe(true);
+        await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').check();
+        await page.clock.runFor(2000);
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
+        await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+        await adminBackend({ action: 'hold-assignment' });
+      } finally {
+        await adminBackend({ action: 'release-assignment' });
+      }
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expect
+        .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
+        .toBe(1);
+      try {
+        await expect(page.getByTestId('autosave-loading')).toBeVisible();
+        await expect(page.getByTestId('autosave-success')).toBeHidden();
+        await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+        expect(await hasUnsavedWarning(page)).toBe(true);
+      } finally {
+        await adminBackend({ action: 'release-assignment' });
+      }
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      expect(await hasUnsavedWarning(page)).toBe(false);
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+      await page.reload();
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+    },
+  );
+
+  adminTest(
+    'future deadline disables keyboard editing and rejects direct assignment writes',
+    async ({ page, adminBackend, baseURL }) => {
+      // Arrange
+      await loginAdmin(page);
+      // Act
+      await page.goto('/admin/assign-slots');
+      // Assert
+      await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
+      await expect(page.getByTestId('deadline-gate-warning')).toBeVisible();
+      for (const checkbox of await page.getByTestId('booking-checkbox').all())
+        await expect(checkbox).toBeDisabled();
+      const unassigned = bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace');
+      const assigned = bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada');
+      for (const checkbox of [unassigned, assigned]) {
+        await checkbox.focus();
+        await expect(checkbox).not.toBeFocused();
+        await page.keyboard.press('Space');
+      }
+      await expect(unassigned).not.toBeChecked();
+      await expect(assigned).toBeChecked();
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      const rejected = await page.request.post('/admin/assign-slots?/saveAssignment', {
+        headers: { Origin: baseURL! },
+        form: { bookingId: 'admin-booking-grace', timeSlotId: 'admin-slot-1' },
+      });
+      expect(await rejected.json()).toMatchObject({ type: 'failure', status: 403 });
+      const snapshot = await adminBackend({ action: 'snapshot' });
+      expect(assignmentRequests(snapshot).map((request) => request.status)).toEqual([403]);
+      expect(snapshot.bookings[1].confirmation).toBeNull();
+    },
+  );
+  for (const outcome of [503, 'disconnect'] as const) {
+    adminTest(
+      `later inventory page ${outcome} reports failure and recovers on reload`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await loginAdmin(page);
+        await adminBackend({
+          action: 'fail',
+          failure: { stage: 'time-slots', page: 2, outcome, once: true },
+        });
+        // Act
+        await page.goto('/admin/assign-slots');
+        // Assert
+        await expect(
+          page.getByText('Zeitslots konnten nicht geladen werden. Bitte versuche es erneut.'),
+        ).toBeVisible();
+        await expect(page.getByTestId('time-slot-cell')).toHaveCount(0);
+        const reads = (await adminBackend({ action: 'snapshot' })).requests.filter(
+          (request) => request.path === '/api/time-slots',
+        );
+        expect(reads.map((request) => request.status)).toEqual([
+          200,
+          200,
+          200,
+          outcome === 'disconnect' ? 0 : 503,
+        ]);
+        await page.reload();
+        await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
+        await expect(page.getByTestId('booking-checkbox-item')).toHaveCount(9);
+      },
+    );
+  }
+
+  adminTest.describe('browser-local grouping', () => {
+    adminTest.use({ timezoneId: 'Asia/Tokyo' });
+
+    adminTest(
+      'later-page slot crosses the local day boundary without changing assignment identity',
+      async ({ page, adminBackend }) => {
+        // Arrange
+        const scenario = assignmentScenario();
+        scenario.timeSlots[0].start = '2030-12-05T14:00:00.000Z';
+        scenario.timeSlots[0].end = '2030-12-05T14:30:00.000Z';
+        scenario.timeSlots[2].start = '2030-12-05T23:30:00.000Z';
+        scenario.timeSlots[2].end = '2030-12-06T00:00:00.000Z';
+        await adminBackend({ action: 'reset', scenario });
+        // Act
+        await openAssignment(page);
+        // Assert
+        await expect(page.getByTestId('day-label')).toHaveCount(2);
+        await expect(page.getByTestId('day-label').first()).toContainText('5. Dezember');
+        await expect(page.getByTestId('day-label').last()).toContainText('6. Dezember');
+        await expect(slotCell(page, 'admin-slot-3').getByTestId('time-slot-label')).toHaveText(
+          '08:30 - 09:00',
+        );
+        await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
+        await bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace').check();
+        await page.clock.runFor(2000);
+        await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
+        await expect(page.getByTestId('autosave-success')).toBeVisible();
+        await page.reload();
+        await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
+      },
+    );
+  });
+});

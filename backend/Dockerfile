@@ -5,7 +5,8 @@ ARG NODE_ENV=development
 ENV NODE_ENV=${NODE_ENV}
 
 WORKDIR /opt/
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY backend/package.json backend/pnpm-lock.yaml backend/pnpm-workspace.yaml ./
+COPY shared/booking-completion /shared/booking-completion
 # renovate: datasource=npm depName=node-gyp
 ARG NODE_GYP_VERSION=11.5.0
 # renovate: datasource=npm depName=pnpm
@@ -14,7 +15,7 @@ RUN npm install -g node-gyp@"${NODE_GYP_VERSION}" pnpm@"${PNPM_VERSION}" && pnpm
 ENV PATH=/opt/node_modules/.bin:$PATH
 
 WORKDIR /opt/app
-COPY . .
+COPY backend/ .
 RUN chown -R node:node /opt/app
 USER node
 RUN ["pnpm", "run", "build"]

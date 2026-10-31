@@ -22,8 +22,6 @@ Completed migration fixes and accepted Firefox screenshot skips remain recorded 
   - **Then:** Routing, step metadata, and the final summary agree; existing completion tests pass without changed outcomes.
   - **Resolution:** `derivedStores.isEverythingFilled` delegates to `getFirstIncompleteStep` with the configured slot count; existing behavioral tests remain unchanged.
 
-- [ ] AC 3 — Verification gap: live backend and containers
-  - **Given:** HTTP-fixture tests passed, but Strapi, Mailhog, and Docker were unavailable during parity verification.
-  - **When:** The development stack and production static image are exercised with the intended public API configuration.
-  - **Then:** Booking creation, actual verification-email receipt/link navigation, edits/reload, resend, permissions/CORS, and production assets work; environment and results are documented.
-  - Any required software acquisition remains subject to the repository's independent security review and approval gate.
+- [x] AC 3 — Public booking live verification
+  - The user confirmed that booking creation, verification email/link, reload/edit, resend, permissions/CORS, and production assets were verified against the live public flow.
+  - This does not establish admin deployment behavior; outstanding admin checks remain in [the admin implementation plan](0005-admin-booking-management.md).

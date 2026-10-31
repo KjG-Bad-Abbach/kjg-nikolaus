@@ -84,6 +84,7 @@ describe('StepNav', () => {
     });
 
     const prevButton = page.getByLabelText('Vorheriger Schritt');
+    await expect.element(prevButton).toBeInTheDocument();
     await prevButton.click();
 
     expect(onPrevious).toHaveBeenCalledOnce();

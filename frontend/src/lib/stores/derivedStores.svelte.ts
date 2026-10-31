@@ -1,7 +1,6 @@
 import { optionsStore } from './optionsStore.svelte';
 import { bookingStore } from './bookingStore.svelte';
-import { isFilled } from '$lib/utils/string';
-import { getFirstIncompleteStep } from '$lib/utils/stepNavigation';
+import { getFirstIncompleteStep, isRoutePlanningComplete } from '$lib/utils/stepNavigation';
 
 /**
  * Derived stores and computed values
@@ -38,17 +37,7 @@ class DerivedStores {
    * (address and time slots)
    */
   get isRoutePlanningFilled(): boolean {
-    const { location, time_slots } = bookingStore.booking;
-
-    const isAddressFilled =
-      isFilled(location?.street) &&
-      isFilled(location?.house_number) &&
-      isFilled(location?.zip_code) &&
-      isFilled(location?.place);
-
-    const areTimeSlotsFilled = time_slots?.length >= optionsStore.max_time_slots;
-
-    return isAddressFilled && areTimeSlotsFilled;
+    return isRoutePlanningComplete(bookingStore.booking, optionsStore.max_time_slots);
   }
 
   /**

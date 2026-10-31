@@ -3,27 +3,38 @@
  * Pure functions for determining step completion and navigation
  */
 
+import {
+  areChildrenComplete,
+  areTimeSlotsComplete,
+  isAddressComplete,
+  isContactComplete,
+} from '@kjg/booking-completion';
 import { isFilled } from './string';
 import type { Booking } from '$lib/types/booking';
 import type { Step } from '$lib/stores/uiStore.svelte';
 
-/**
- * Check if contact information is complete
- */
-export function isContactComplete(contact?: Booking['contact_person']): boolean {
-  return !!(
-    contact &&
-    isFilled(contact.first_name) &&
-    isFilled(contact.last_name) &&
-    isFilled(contact.email) &&
-    isFilled(contact.phone_number)
-  );
-}
+export {
+  areChildrenComplete,
+  areTimeSlotsComplete,
+  isAddressComplete,
+  isContactComplete,
+  isRoutePlanningComplete,
+  isStreetAddressComplete,
+} from '@kjg/booking-completion';
+
+type CompletionBooking = {
+  contact_person?: Partial<Booking['contact_person']>;
+  location?: Booking['location'];
+  present_location?: string;
+  time_slots?: readonly unknown[];
+  children?: Partial<Booking['children'][number]>[];
+  additional_notes?: string;
+};
 
 /**
  * Check if any contact field is filled
  */
-export function isContactAnyFilled(contact?: Booking['contact_person']): boolean {
+export function isContactAnyFilled(contact?: CompletionBooking['contact_person']): boolean {
   return !!(
     contact &&
     (isFilled(contact.first_name) ||
@@ -34,76 +45,40 @@ export function isContactAnyFilled(contact?: Booking['contact_person']): boolean
 }
 
 /**
- * Check if address information is complete
- */
-export function isAddressComplete(
-  location?: Booking['location'],
-  presentLocation?: string,
-): boolean {
-  const isLocationFilled = !!(
-    location &&
-    isFilled(location.street) &&
-    isFilled(location.house_number) &&
-    isFilled(location.zip_code) &&
-    isFilled(location.place)
-  );
-  const isPresentLocationFilled = isFilled(presentLocation);
-
-  return isLocationFilled && isPresentLocationFilled;
-}
-
-/**
  * Check if any address field is filled
  */
-export function isAddressAnyFilled(
-  location?: Booking['location'],
-  presentLocation?: string,
-): boolean {
-  const isLocationAnyFilled = !!(
+export function isStreetAddressAnyFilled(location?: Booking['location']): boolean {
+  return !!(
     location &&
     (isFilled(location.street) ||
       isFilled(location.house_number) ||
       isFilled(location.zip_code) ||
       isFilled(location.place))
   );
+}
+
+export function isAddressAnyFilled(
+  location?: Booking['location'],
+  presentLocation?: string,
+): boolean {
+  const isLocationAnyFilled = isStreetAddressAnyFilled(location);
   const isPresentLocationFilled = isFilled(presentLocation);
 
   return isLocationAnyFilled || isPresentLocationFilled;
 }
 
 /**
- * Check if time slots are complete
- */
-export function areTimeSlotsComplete(timeSlots?: Booking['time_slots'], maxTimeSlots = 3): boolean {
-  return (timeSlots || []).length >= maxTimeSlots;
-}
-
-/**
  * Check if any time slot is selected
  */
-export function areTimeSlotsAnyFilled(timeSlots?: Booking['time_slots']): boolean {
+export function areTimeSlotsAnyFilled(timeSlots?: readonly unknown[]): boolean {
   return (timeSlots || []).length > 0;
-}
-
-/**
- * Check if children information is complete
- */
-export function areChildrenComplete(children?: Booking['children']): boolean {
-  return !!(
-    children &&
-    children.length > 0 &&
-    children.every(
-      (child) =>
-        isFilled(child.name) && isFilled(child.identification_trait) && isFilled(child.speech),
-    )
-  );
 }
 
 /**
  * Check if any children field is filled
  */
 export function areChildrenAnyFilled(
-  children?: Booking['children'],
+  children?: readonly unknown[],
   additionalNotes?: string,
 ): boolean {
   return (children || []).length > 0 || isFilled(additionalNotes);
@@ -112,7 +87,7 @@ export function areChildrenAnyFilled(
 /**
  * Get the first incomplete step number (0-4)
  */
-export function getFirstIncompleteStep(booking: Booking, maxTimeSlots = 3): number {
+export function getFirstIncompleteStep(booking: CompletionBooking, maxTimeSlots = 3): number {
   const contactComplete = isContactComplete(booking.contact_person);
   const addressComplete = isAddressComplete(booking.location, booking.present_location);
   const timeSlotsComplete = areTimeSlotsComplete(booking.time_slots, maxTimeSlots);
@@ -130,7 +105,7 @@ export function getFirstIncompleteStep(booking: Booking, maxTimeSlots = 3): numb
  * Returns array of step objects with allFilled and anyFilled flags
  */
 export function calculateStepCompletionStatus(
-  booking: Booking,
+  booking: CompletionBooking,
   maxTimeSlots: number,
 ): Partial<Step>[] {
   return [

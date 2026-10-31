@@ -1,0 +1,834 @@
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
+
+export const ADMIN_BACKEND_PORT = 13479;
+export const ADMIN_BACKEND_ORIGIN = `http://127.0.0.1:${ADMIN_BACKEND_PORT}`;
+export const ADMIN_FIXTURE_CONTROL = 'isolated-admin-fixture-control';
+export const ADMIN_CREDENTIALS = {
+  identifier: 'admin@example.test',
+  password: 'fixture-password-only',
+};
+export const ALTERNATE_ADMIN_CREDENTIALS = {
+  identifier: 'alternate-admin@example.test',
+  password: 'alternate-fixture-password-only',
+};
+
+const accounts = [
+  {
+    credentials: ADMIN_CREDENTIALS,
+    user: {
+      id: 41,
+      documentId: 'fixture-admin',
+      username: 'admin',
+      email: ADMIN_CREDENTIALS.identifier,
+    },
+  },
+  {
+    credentials: ALTERNATE_ADMIN_CREDENTIALS,
+    user: {
+      id: 42,
+      documentId: 'fixture-alternate-admin',
+      username: 'alternate-admin',
+      email: ALTERNATE_ADMIN_CREDENTIALS.identifier,
+    },
+  },
+];
+
+export type AdminStage =
+  | 'login'
+  | 'role'
+  | 'refresh'
+  | 'sessions'
+  | 'logout'
+  | 'bookings'
+  | 'config'
+  | 'time-slots'
+  | 'assignment'
+  | 'preview'
+  | 'send-emails';
+export interface AdminFailure {
+  stage: AdminStage;
+  outcome:
+    | number
+    | 'disconnect'
+    | 'unconfirmed'
+    | 'disconnect-after-dispatch'
+    | 'malformed-after-dispatch';
+  once: boolean;
+  page?: number;
+}
+
+export interface AdminSendResult {
+  success: boolean;
+  error?: string;
+  deliveryUncertain?: true;
+}
+
+export interface AdminScenario {
+  role: string;
+  failures: AdminFailure[];
+  bookings: Array<
+    BookingRecord & {
+      id: number;
+      confirmation: {
+        id: number;
+        documentId: string;
+        assigned_time_slot: AdminTimeSlot | null;
+        confirmation_sent: boolean;
+        assigned_time_slot_overwrite: string | null;
+        additional_hint_text: string | null;
+      } | null;
+    }
+  >;
+  timeSlots: AdminTimeSlot[];
+  config: Pick<ConfigData, 'id' | 'max_time_slots' | 'route_planning_deadline'> & {
+    documentId: string;
+    final_deadline: string;
+    confirmation_email_subject_template: string;
+    confirmation_email_body_template: ConfigBlockNode[];
+  };
+  previews: Record<string, { subject: string; html: string; text: string }>;
+  sendResults: Record<string, AdminSendResult>;
+}
+
+type AdminTimeSlot = Pick<
+  TimeSlotRecord,
+  'documentId' | 'start' | 'end' | 'available_reservations'
+> & { id: number };
+
+interface AdminConfirmationPatch {
+  booking: string;
+  assigned_time_slot?: string | null;
+  assigned_time_slot_overwrite?: string;
+  additional_hint_text?: string;
+}
+
+const customizationFields = ['assigned_time_slot_overwrite', 'additional_hint_text'];
+
+export function createAdminScenario(): AdminScenario {
+  const timeSlots = Array.from({ length: 3 }, (_, index) => ({
+    id: index + 301,
+    documentId: `admin-slot-${index + 1}`,
+    start: `2030-12-05T${17 + index}:00:00.000Z`,
+    end: `2030-12-05T${17 + index}:30:00.000Z`,
+    available_reservations: index === 1 ? 0 : 2,
+  }));
+  const bookings = [
+    { first_name: 'Ada', last_name: 'Alpha', email: 'zebra@example.test' },
+    { first_name: 'Grace', last_name: 'Bravo', email: 'acorn@example.test' },
+    { first_name: 'Linus', last_name: 'Charlie', email: 'maple@example.test' },
+    { first_name: 'Zoe', last_name: 'Delta', email: 'birch@example.test' },
+  ].map((contact, index) => ({
+    id: index + 801,
+    documentId: `admin-booking-${contact.first_name.toLowerCase()}`,
+    contact_person: {
+      ...contact,
+      phone_number: '+49 123 456789',
+    },
+    location: { street: 'Main Street', house_number: '1', zip_code: '93077', place: 'Bad Abbach' },
+    present_location: index === 1 ? '' : 'Behind the garage',
+    children: [{ name: 'Mila', identification_trait: 'Blue coat', speech: 'Very helpful' }],
+    time_slots: index === 2 ? [] : timeSlots,
+    additional_notes: '',
+    confirmation:
+      index === 0
+        ? {
+            id: 901,
+            documentId: 'admin-confirmation-ada',
+            assigned_time_slot: timeSlots[2],
+            confirmation_sent: true,
+            assigned_time_slot_overwrite: null,
+            additional_hint_text: null,
+          }
+        : null,
+  }));
+  return {
+    role: 'admin',
+    failures: [],
+    bookings,
+    timeSlots,
+    config: {
+      id: 1,
+      documentId: 'admin-config',
+      max_time_slots: 3,
+      route_planning_deadline: '2030-11-20T22:00:00.000Z',
+      final_deadline: '2030-12-01T22:00:00.000Z',
+      confirmation_email_subject_template: 'Confirmation for {{first_name}}',
+      confirmation_email_body_template: [
+        { type: 'paragraph', children: [{ text: 'Hello {{first_name}}', bold: true }] },
+      ],
+    },
+    // Canned canonical output: this transport fixture deliberately has no template engine.
+    previews: {
+      'admin-booking-ada': {
+        subject: 'Canonical Ada subject',
+        html: '<!doctype html><html lang="de"><head><title>Ada</title></head><body><strong>Canonical Ada HTML</strong></body></html>',
+        text: 'Canonical Ada plain text',
+      },
+      'admin-booking-grace': {
+        subject: 'Canonical Grace subject',
+        html: '<!doctype html><html lang="de"><head><title>Grace</title></head><body><strong>Canonical Grace HTML</strong></body></html>',
+        text: 'Canonical Grace plain text',
+      },
+      'admin-booking-linus': {
+        subject: 'Canonical Linus subject',
+        html: '<!doctype html><html lang="de"><head><title>Linus</title></head><body><strong>Canonical Linus HTML</strong></body></html>',
+        text: 'Canonical Linus plain text',
+      },
+      'admin-booking-zoe': {
+        subject: 'Canonical Zoe subject',
+        html: '<!doctype html><html lang="de"><head><title>Zoe</title></head><body><strong>Canonical Zoe HTML</strong></body></html>',
+        text: 'Canonical Zoe plain text',
+      },
+    },
+    sendResults: {},
+  };
+}
+
+interface NativeSession {
+  id: string;
+  userId: number;
+  deviceId: string;
+  role: string;
+  refreshToken: string;
+  active: boolean;
+  loginAt_s: number;
+  refreshedAt_s: number;
+}
+interface AccessToken {
+  token: string;
+  sessionId: string;
+  valid: boolean;
+}
+export interface AdminRequest {
+  method: string;
+  path: string;
+  query: string;
+  headers: IncomingHttpHeaders;
+  body: unknown;
+  status: number;
+}
+export interface AdminSnapshot {
+  requests: AdminRequest[];
+  violations: string[];
+  sessions: NativeSession[];
+  serverOutput: string;
+  bookings: AdminScenario['bookings'];
+  heldAssignments: number;
+  heldPreviews: number;
+  heldSends: number;
+  deliveries: Array<{
+    bookingId: string;
+    timeZone: string;
+    customization: Record<string, string | null>;
+    content: AdminScenario['previews'][string];
+  }>;
+}
+export interface AdminHttpBackend {
+  baseUrl: string;
+  command: (input: AdminCommand) => AdminSnapshot;
+  recordOutput: (output: string) => void;
+  close: () => Promise<void>;
+}
+export type AdminCommand =
+  | { action: 'reset'; scenario: AdminScenario }
+  | { action: 'fail'; failure: AdminFailure }
+  | { action: 'hold-assignment' | 'release-assignment' }
+  | { action: 'hold-preview' | 'release-preview' }
+  | { action: 'hold-send' | 'release-send' }
+  | { action: 'send-result'; bookingId: string; result: AdminSendResult }
+  | { action: 'role'; role: 'admin' | 'authenticated' }
+  | { action: 'expire-access' | 'revoke-refresh' | 'snapshot' | 'finish' };
+
+function respond(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify(body));
+}
+
+function token(session: NativeSession, type: 'access' | 'refresh', now_s: number): string {
+  const payload = {
+    userId: String(session.userId),
+    sessionId: session.id,
+    type,
+    iat: now_s,
+    exp: now_s + (type === 'access' ? 600 : 86400),
+  };
+  const unsigned = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+  return `${unsigned}.${createHmac('sha256', 'first-party-fixture-only').update(unsigned).digest('base64url')}`;
+}
+
+// Server-side JWT forwarding deliberately has no browser Origin/CORS/public-token contract.
+// This fixture models pinned Strapi 5.61.1 response shapes, not its persistence or race semantics.
+export async function startAdminHttpBackend(
+  initial: AdminScenario,
+  port: number,
+): Promise<AdminHttpBackend> {
+  let scenario = structuredClone(initial);
+  const requests: AdminRequest[] = [];
+  const violations: string[] = [];
+  const sessions: NativeSession[] = [];
+  const accessTokens: AccessToken[] = [];
+  let nextSession = 1;
+  let serverOutput = '';
+  let holdNextAssignment = false;
+  const heldAssignments: Array<() => void> = [];
+  let holdNextPreview = false;
+  const heldPreviews: Array<() => void> = [];
+  let holdNextSend = false;
+  const heldSends: Array<() => void> = [];
+  const deliveries: AdminSnapshot['deliveries'] = [];
+
+  function snapshot(): AdminSnapshot {
+    return structuredClone({
+      requests,
+      violations,
+      sessions,
+      serverOutput,
+      bookings: scenario.bookings,
+      heldAssignments: heldAssignments.length,
+      heldPreviews: heldPreviews.length,
+      heldSends: heldSends.length,
+      deliveries,
+    });
+  }
+
+  function command(input: AdminCommand): AdminSnapshot {
+    if (input.action === 'reset') {
+      assert.equal(violations.length, 0, 'Unacknowledged traffic violations before reset');
+      assert.equal(heldAssignments.length, 0, 'Release held responses before reset');
+      assert.equal(heldPreviews.length, 0, 'Release held previews before reset');
+      assert.equal(heldSends.length, 0, 'Release held sends before reset');
+      scenario = structuredClone(input.scenario);
+      requests.length = 0;
+      sessions.length = 0;
+      accessTokens.length = 0;
+      nextSession = 1;
+      serverOutput = '';
+      holdNextAssignment = false;
+      holdNextPreview = false;
+      holdNextSend = false;
+      deliveries.length = 0;
+    } else if (input.action === 'finish') {
+      if (heldAssignments.length) violations.push('Assignment response left held at teardown');
+      if (heldPreviews.length) violations.push('Preview response left held at teardown');
+      if (heldSends.length) violations.push('Send response left held at teardown');
+      const finished = snapshot();
+      for (const release of heldAssignments.splice(0)) release();
+      for (const release of heldPreviews.splice(0)) release();
+      for (const release of heldSends.splice(0)) release();
+      violations.length = 0;
+      return finished;
+    } else if (input.action === 'fail') {
+      if (input.failure.outcome === 'unconfirmed') assert.equal(input.failure.stage, 'logout');
+      if (
+        typeof input.failure.outcome === 'string' &&
+        input.failure.outcome.endsWith('-after-dispatch')
+      )
+        assert.equal(input.failure.stage, 'send-emails');
+      scenario.failures.push(input.failure);
+    } else if (input.action === 'send-result') {
+      assert.ok(scenario.bookings.some(({ documentId }) => documentId === input.bookingId));
+      assert.equal(typeof input.result.success, 'boolean');
+      assert.ok(!input.result.deliveryUncertain || !input.result.success);
+      scenario.sendResults[input.bookingId] = structuredClone(input.result);
+    } else if (input.action === 'role') {
+      scenario.role = input.role;
+      for (const session of sessions) session.role = input.role;
+    } else if (input.action === 'hold-assignment') {
+      assert.equal(holdNextAssignment, false);
+      holdNextAssignment = true;
+    } else if (input.action === 'release-assignment') {
+      assert.equal(heldAssignments.length, 1, 'Expected one held assignment response');
+      heldAssignments.shift()!();
+    } else if (input.action === 'hold-preview') {
+      assert.equal(holdNextPreview, false);
+      holdNextPreview = true;
+    } else if (input.action === 'release-preview') {
+      assert.equal(heldPreviews.length, 1, 'Expected one held preview response');
+      heldPreviews.shift()!();
+    } else if (input.action === 'hold-send') {
+      assert.equal(holdNextSend, false);
+      holdNextSend = true;
+    } else if (input.action === 'release-send') {
+      assert.equal(heldSends.length, 1, 'Expected one held send response');
+      heldSends.shift()!();
+    } else if (input.action === 'expire-access') {
+      for (const access of accessTokens) access.valid = false;
+    } else if (input.action === 'revoke-refresh') {
+      for (const session of sessions) session.active = false;
+    } else assert.equal(input.action, 'snapshot');
+    return snapshot();
+  }
+
+  function issueTokens(session: NativeSession): { jwt: string; refreshToken: string } {
+    const now_s = Math.floor(Date.now() / 1000);
+    session.refreshedAt_s = now_s;
+    session.refreshToken = token(session, 'refresh', now_s);
+    const jwt = token(session, 'access', now_s);
+    accessTokens.push({ token: jwt, sessionId: session.id, valid: true });
+    return { jwt, refreshToken: session.refreshToken };
+  }
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url!, 'http://127.0.0.1');
+    const entry: AdminRequest = {
+      method: request.method!,
+      path: url.pathname,
+      query: url.search,
+      headers: request.headers,
+      body: undefined,
+      status: 500,
+    };
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const rawBody = Buffer.concat(chunks).toString();
+      entry.body = rawBody ? JSON.parse(rawBody) : undefined;
+      if (url.pathname === '/__fixture') {
+        assert.equal(entry.method, 'POST');
+        assert.equal(url.search, '');
+        assert.equal(request.headers['x-admin-fixture-control'], ADMIN_FIXTURE_CONTROL);
+        respond(response, 200, command(entry.body as AdminCommand));
+        return;
+      }
+      requests.push(entry);
+      if (url.pathname.startsWith('/__preview-trap/')) {
+        assert.equal(url.search, '');
+        assert.equal(entry.method, 'GET');
+        entry.status = 200;
+        respond(response, 200, { trap: url.pathname });
+        return;
+      }
+      assert.ok(request.headers.cookie === undefined, 'Do not forward frontend cookies upstream');
+      assert.equal(request.headers['x-strapi-refresh-cookie'], undefined, 'Use native JSON tokens');
+      const routes: Record<string, [string, AdminStage]> = {
+        '/api/auth/local': ['POST', 'login'],
+        '/api/auth/refresh': ['POST', 'refresh'],
+        '/api/auth/logout': ['POST', 'logout'],
+        '/api/auth/sessions': ['GET', 'sessions'],
+        '/api/users/me': ['GET', 'role'],
+        '/api/bookings': ['GET', 'bookings'],
+        '/api/config': ['GET', 'config'],
+        '/api/time-slots': ['GET', 'time-slots'],
+        '/api/booking-confirmations': ['POST', 'assignment'],
+        '/api/booking-confirmations/preview-email': ['POST', 'preview'],
+        '/api/booking-confirmations/send-emails': ['POST', 'send-emails'],
+      };
+      const route = routes[url.pathname];
+      assert.ok(route, `Unexpected route: ${url.pathname}`);
+      const [method, stage] = route;
+      assert.equal(entry.method, method);
+      const query = Object.fromEntries(url.searchParams);
+      assert.equal(url.searchParams.size, Object.keys(query).length, 'Duplicate query keys');
+      if (stage === 'role') assert.deepEqual({ ...query }, { populate: 'role' });
+      else if (stage === 'config') {
+        const fields = ['max_time_slots', 'route_planning_deadline'];
+        if (url.searchParams.has('fields[2]')) fields.push('final_deadline');
+        if (url.searchParams.has('fields[3]'))
+          fields.push('confirmation_email_subject_template', 'confirmation_email_body_template');
+        assert.deepEqual(
+          { ...query },
+          Object.fromEntries(fields.map((field, index) => [`fields[${index}]`, field])),
+        );
+      } else if (stage === 'bookings' || stage === 'time-slots') {
+        const population = [
+          'populate[contact_person]',
+          'populate[location]',
+          'populate[children]',
+          'populate[time_slots]',
+          'populate[confirmation][populate][assigned_time_slot]',
+        ];
+        const allowed = new Set([
+          ...(stage === 'bookings' ? population : []),
+          'pagination[page]',
+          'pagination[pageSize]',
+          'sort',
+        ]);
+        for (const key of Object.keys(query))
+          assert.ok(allowed.has(key), `Unexpected query: ${key}`);
+        if (stage === 'bookings') {
+          for (const field of ['contact_person', 'location', 'children', 'time_slots'])
+            assert.equal(query[`populate[${field}]`], 'true');
+          assert.equal(query['populate[confirmation][populate][assigned_time_slot]'], 'true');
+        }
+        assert.equal(query.sort, 'documentId:asc');
+        for (const key of ['pagination[page]', 'pagination[pageSize]'])
+          if (query[key]) assert.match(query[key], /^[1-9]\d*$/);
+      } else assert.deepEqual({ ...query }, {});
+
+      const body = entry.body as Record<string, unknown>;
+      if (method === 'POST') assert.equal(request.headers['content-type'], 'application/json');
+      else assert.equal(rawBody, '');
+      let current: NativeSession | undefined;
+      if (stage === 'login') {
+        assert.equal(request.headers.authorization, undefined);
+        assert.deepEqual(Object.keys(body).sort(), ['deviceId', 'identifier', 'password']);
+        assert.equal(typeof body.deviceId, 'string');
+        assert.ok(body.deviceId);
+        assert.ok(
+          !sessions.some((session) => session.deviceId === body.deviceId),
+          'Reuse of login device group',
+        );
+      } else if (stage === 'refresh') {
+        assert.equal(request.headers.authorization, undefined);
+        assert.deepEqual(Object.keys(body), ['refreshToken']);
+      } else {
+        const access = accessTokens.find(
+          (candidate) =>
+            request.headers.authorization === `Bearer ${candidate.token}` && candidate.valid,
+        );
+        current = sessions.find((session) => session.id === access?.sessionId);
+        if (!current) {
+          entry.status = 401;
+          respond(response, 401, {
+            error: { status: 401, name: 'UnauthorizedError', message: 'Invalid credentials' },
+          });
+          return;
+        }
+        if (stage === 'logout') {
+          assert.deepEqual(Object.keys(body), ['deviceId']);
+          assert.equal(
+            body.deviceId,
+            current.deviceId,
+            'Logout must target only this verified login',
+          );
+        } else if (stage === 'assignment') {
+          assert.deepEqual(Object.keys(body), ['data']);
+          const data = body.data as Record<string, unknown>;
+          assert.ok(data && typeof data === 'object' && !Array.isArray(data));
+          const allowedFields = ['booking', 'assigned_time_slot', ...customizationFields];
+          for (const field of Object.keys(data))
+            assert.ok(allowedFields.includes(field), `Unexpected confirmation field: ${field}`);
+          assert.equal(typeof data.booking, 'string');
+          assert.ok(data.booking);
+          if ('assigned_time_slot' in data)
+            assert.ok(
+              data.assigned_time_slot === null || typeof data.assigned_time_slot === 'string',
+            );
+          for (const field of customizationFields)
+            if (field in data) assert.equal(typeof data[field], 'string');
+        } else if (stage === 'preview' || stage === 'send-emails') {
+          const ids = new Set(scenario.bookings.map((booking) => booking.documentId));
+          assert.deepEqual(
+            Object.keys(body).sort(),
+            stage === 'preview'
+              ? body.customization === undefined
+                ? ['bookingId', 'timeZone']
+                : ['bookingId', 'customization', 'timeZone']
+              : ['bookingIds', 'customizations', 'timeZone'],
+          );
+          assert.equal(typeof body.timeZone, 'string');
+          assert.ok(body.timeZone && !/^[+-]/.test(body.timeZone as string));
+          new Intl.DateTimeFormat('de-DE', { timeZone: body.timeZone as string });
+          const customizations =
+            stage === 'preview'
+              ? body.customization === undefined
+                ? {}
+                : { [String(body.bookingId)]: body.customization }
+              : body.customizations;
+          assert.ok(customizations && typeof customizations === 'object');
+          assert.ok(!Array.isArray(customizations));
+          for (const [id, customization] of Object.entries(customizations)) {
+            assert.ok(ids.has(id), 'Customization requires a booking document ID');
+            assert.ok(customization && typeof customization === 'object');
+            assert.ok(!Array.isArray(customization));
+            for (const [field, value] of Object.entries(customization)) {
+              assert.ok(customizationFields.includes(field));
+              assert.equal(typeof value, 'string');
+            }
+          }
+          if (stage === 'preview') assert.ok(ids.has(body.bookingId as string));
+          else {
+            assert.ok(Array.isArray(body.bookingIds) && body.bookingIds.length > 0);
+            assert.equal(new Set(body.bookingIds).size, body.bookingIds.length);
+            for (const id of body.bookingIds) assert.ok(ids.has(id));
+          }
+        }
+      }
+
+      const failureIndex = scenario.failures.findIndex(
+        (failure) =>
+          failure.stage === stage &&
+          (failure.page === undefined || failure.page === Number(query['pagination[page]'] ?? 1)),
+      );
+      const failure = scenario.failures[failureIndex];
+      if (failure?.once) scenario.failures.splice(failureIndex, 1);
+      if (failure && (failure.outcome === 'disconnect' || typeof failure.outcome === 'number')) {
+        if (failure.outcome === 'disconnect') {
+          entry.status = 0;
+          request.socket.destroy();
+        } else {
+          entry.status = failure.outcome;
+          respond(response, entry.status, {
+            error: { status: entry.status, name: 'FixtureFailure', message: 'Request rejected' },
+          });
+        }
+        return;
+      }
+
+      let result: unknown;
+      entry.status = 200;
+      if (stage === 'login') {
+        const account = accounts.find(
+          ({ credentials }) =>
+            body.identifier === credentials.identifier && body.password === credentials.password,
+        );
+        if (!account) {
+          entry.status = 400;
+          result = {
+            error: {
+              status: 400,
+              name: 'ValidationError',
+              message: 'Invalid identifier or password',
+            },
+          };
+        } else {
+          const session: NativeSession = {
+            id: `native-session-${nextSession++}`,
+            userId: account.user.id,
+            deviceId: body.deviceId as string,
+            role: scenario.role,
+            refreshToken: '',
+            active: true,
+            loginAt_s: Math.floor(Date.now() / 1000),
+            refreshedAt_s: 0,
+          };
+          sessions.push(session);
+          // Sanitized local-login users do not establish the populated custom role.
+          result = {
+            ...issueTokens(session),
+            user: account.user,
+          };
+        }
+      } else if (stage === 'refresh') {
+        const previous = sessions.find(
+          (session) => session.refreshToken === body.refreshToken && session.active,
+        );
+        if (!previous) {
+          entry.status = 401;
+          result = {
+            error: { status: 401, name: 'UnauthorizedError', message: 'Invalid refresh token' },
+          };
+        } else {
+          previous.active = false;
+          const child = { ...previous, id: `native-session-${nextSession++}`, active: true };
+          sessions.push(child);
+          result = issueTokens(child);
+        }
+      } else if (stage === 'role') {
+        result = {
+          ...accounts.find((account) => account.user.id === current!.userId)!.user,
+          role: { id: 3, type: current!.role, name: current!.role },
+        };
+      } else if (stage === 'sessions') {
+        result = {
+          data: sessions
+            .filter((session) => session.active && session.userId === current!.userId)
+            .map((session) => ({
+              id: session.id,
+              deviceId: session.deviceId,
+              current: session.id === current!.id,
+              loginAt: new Date(session.loginAt_s * 1000).toISOString(),
+              lastActiveAt: new Date(session.refreshedAt_s * 1000).toISOString(),
+            })),
+        };
+      } else if (stage === 'logout') {
+        // Native logout swallows revocation errors and still returns { ok: true }.
+        if (failure?.outcome !== 'unconfirmed')
+          for (const session of sessions)
+            if (session.userId === current!.userId && session.deviceId === current!.deviceId)
+              session.active = false;
+        result = { ok: true };
+      } else if (stage === 'config') {
+        result = {
+          data: {
+            id: scenario.config.id,
+            documentId: scenario.config.documentId,
+            ...Object.fromEntries(
+              Object.values(query).map((field) => [
+                field,
+                scenario.config[field as keyof AdminScenario['config']],
+              ]),
+            ),
+          },
+          meta: {},
+        };
+      } else if (stage === 'preview') {
+        assert.equal(current!.role, 'admin');
+        result = structuredClone(scenario.previews[body.bookingId as string]);
+        assert.ok(result, 'Missing canned canonical preview');
+        if (holdNextPreview) {
+          holdNextPreview = false;
+          await new Promise<void>((resolve) => heldPreviews.push(resolve));
+        }
+      } else if (stage === 'send-emails') {
+        if (current!.role !== 'admin') {
+          entry.status = 403;
+          respond(response, 403, { error: { status: 403, message: 'Admin required' } });
+          return;
+        }
+        const customizations = body.customizations as Record<string, Record<string, string>>;
+        const results: Record<string, AdminSendResult> = {};
+        for (const id of body.bookingIds as string[]) {
+          const booking = scenario.bookings.find(({ documentId }) => documentId === id)!;
+          const customization: Record<string, string | null> = {
+            assigned_time_slot_overwrite:
+              booking.confirmation?.assigned_time_slot_overwrite ?? null,
+            additional_hint_text: booking.confirmation?.additional_hint_text ?? null,
+          };
+          if (
+            Object.entries(customizations[id] ?? {}).some(
+              ([field, value]) => value !== (customization[field] ?? ''),
+            )
+          ) {
+            results[id] = {
+              success: false,
+              error: 'Customization differs from saved values. Save and preview again.',
+            };
+            continue;
+          }
+          // Canned outcomes preserve the legacy fixture's eligibility semantics, not backend validation.
+          const outcome = scenario.sendResults[id] ?? { success: true };
+          results[id] = outcome;
+          if (outcome.success || outcome.deliveryUncertain) {
+            deliveries.push({
+              bookingId: id,
+              timeZone: body.timeZone as string,
+              customization,
+              content: structuredClone(scenario.previews[id]),
+            });
+          }
+          if (outcome.success) {
+            booking.confirmation ??= {
+              id: 1000 + booking.id,
+              documentId: `confirmation-${id}`,
+              assigned_time_slot: null,
+              assigned_time_slot_overwrite: null,
+              additional_hint_text: null,
+              confirmation_sent: false,
+            };
+            booking.confirmation.confirmation_sent = true;
+          }
+        }
+        // Unlike the existing disconnect control, these faults happen after dispatch and persistence.
+        if (failure?.outcome === 'disconnect-after-dispatch') {
+          entry.status = 0;
+          request.socket.destroy();
+          return;
+        }
+        result = {
+          results:
+            failure?.outcome === 'malformed-after-dispatch'
+              ? { [(body.bookingIds as string[])[0]]: { success: 'invalid' } }
+              : results,
+        };
+        if (holdNextSend) {
+          holdNextSend = false;
+          await new Promise<void>((resolve) => heldSends.push(resolve));
+        }
+      } else if (stage === 'assignment') {
+        const data = body.data as AdminConfirmationPatch;
+        const booking = scenario.bookings.find((entry) => entry.documentId === data.booking);
+        const deadline_ms = Date.parse(scenario.config.route_planning_deadline);
+        const previous = booking?.confirmation;
+        const slotId =
+          data.assigned_time_slot === undefined
+            ? (previous?.assigned_time_slot?.documentId ?? null)
+            : data.assigned_time_slot;
+        const slot = scenario.timeSlots.find((entry) => entry.documentId === slotId);
+        const slotChanged = (previous?.assigned_time_slot?.documentId ?? null) !== slotId;
+        const overwrite =
+          data.assigned_time_slot_overwrite ?? previous?.assigned_time_slot_overwrite ?? null;
+        const hint = data.additional_hint_text ?? previous?.additional_hint_text ?? null;
+        const changed =
+          slotChanged ||
+          overwrite !== (previous?.assigned_time_slot_overwrite ?? null) ||
+          hint !== (previous?.additional_hint_text ?? null);
+        const occupancy = scenario.bookings.filter(
+          (entry) => entry.confirmation?.assigned_time_slot?.documentId === slotId,
+        ).length;
+        if (current!.role !== 'admin') entry.status = 403;
+        else if (!(Date.now() > deadline_ms)) entry.status = 403;
+        else if (!booking || (slotId !== null && !slot)) entry.status = 404;
+        else if (slot && slotChanged && occupancy >= scenario.config.max_time_slots)
+          entry.status = 409;
+        else {
+          booking.confirmation = {
+            id: previous?.id ?? 1000 + booking.id,
+            documentId: previous?.documentId ?? `confirmation-${booking.documentId}`,
+            assigned_time_slot: slot ?? null,
+            confirmation_sent: changed ? false : (previous?.confirmation_sent ?? false),
+            assigned_time_slot_overwrite: overwrite,
+            additional_hint_text: hint,
+          };
+          entry.status = 201;
+          // Persist before holding the response: the browser must not acknowledge newer edits.
+          result = {
+            data: {
+              documentId: booking.confirmation.documentId,
+              assigned_time_slot: slot ? { documentId: slot.documentId } : null,
+              confirmation_sent: booking.confirmation.confirmation_sent,
+              assigned_time_slot_overwrite: overwrite,
+              additional_hint_text: hint,
+            },
+            meta: {},
+          };
+        }
+        if (entry.status !== 201) {
+          result = {
+            error: {
+              status: entry.status,
+              name: 'AssignmentRejected',
+              message: 'Assignment rejected',
+            },
+          };
+        } else if (holdNextAssignment) {
+          holdNextAssignment = false;
+          await new Promise<void>((resolve) => heldAssignments.push(resolve));
+        }
+      } else {
+        const page = Number(query['pagination[page]'] ?? 1);
+        const pageSize = Math.min(Number(query['pagination[pageSize]'] ?? 2), 2);
+        const records = stage === 'bookings' ? scenario.bookings : scenario.timeSlots;
+        const data = structuredClone(records.slice((page - 1) * pageSize, page * pageSize));
+        result = {
+          data,
+          meta: {
+            pagination: {
+              page,
+              pageSize,
+              pageCount: Math.ceil(records.length / pageSize),
+              total: records.length,
+            },
+          },
+        };
+      }
+      respond(response, entry.status, result);
+    } catch (error) {
+      violations.push(`${entry.method} ${request.url}: ${String(error)}`);
+      entry.status = 400;
+      respond(response, 400, { error: { name: 'HttpContractViolation', message: String(error) } });
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    command,
+    recordOutput: (output) => {
+      serverOutput += output;
+    },
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      }),
+  };
+}

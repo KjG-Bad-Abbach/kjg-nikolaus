@@ -1,0 +1,1127 @@
+import { page } from 'vitest/browser';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+import { flushSync } from 'svelte';
+import type { AdminBooking } from '$lib/types/admin';
+import SendEmailsPage from './+page.svelte';
+import type { PageData } from './$types';
+import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
+import EmailWizard from '$lib/components/admin/EmailWizard.svelte';
+
+vi.mock('$lib/components/admin/EmailWizard.svelte', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('$lib/components/admin/EmailWizard.svelte')>();
+  return { ...original, default: vi.fn(original.default) };
+});
+
+// Component tests do not run SvelteKit's client startup; retain the real action decoder.
+vi.mock('../../../../node_modules/@sveltejs/kit/src/runtime/client/client.js', () => ({
+  app: { decoders: {} },
+  applyAction: vi.fn(),
+  afterNavigate: vi.fn(),
+  beforeNavigate: vi.fn(),
+  disableScrollHandling: vi.fn(),
+  goto: vi.fn(),
+  invalidate: vi.fn(),
+  invalidateAll: vi.fn(),
+  refreshAll: vi.fn(),
+  onNavigate: vi.fn(),
+  preloadCode: vi.fn(),
+  preloadData: vi.fn(),
+  pushState: vi.fn(),
+  replaceState: vi.fn(),
+}));
+
+const slot = {
+  documentId: 'slot-a',
+  start: '2026-12-06T17:00:00Z',
+  end: '2026-12-06T17:30:00Z',
+};
+const bookings: AdminBooking[] = ['a', 'b'].map((id) => ({
+  id: `booking-${id}`,
+  documentId: `booking-${id}`,
+  contact_person: { first_name: id, last_name: 'Family', email: `${id}@example.com` },
+  time_slots: [slot],
+  confirmation: {
+    id: `confirmation-${id}`,
+    assigned_time_slot: slot,
+    confirmation_sent: false,
+  },
+}));
+const data: PageData = {
+  publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
+  user: null,
+  userId: 7,
+  logoutUnconfirmed: false,
+  bookings,
+  bookingsError: null,
+  configError: null,
+  config: {
+    usesDefaultTemplates: false,
+    max_time_slots: 3,
+    final_deadline: '2026-12-01T00:00:00Z',
+    route_planning_deadline: '2020-01-01T00:00:00Z',
+  },
+};
+const uncertainMessage =
+  'Die E-Mail-Zustellung konnte nicht bestätigt werden. Prüfe vor einem erneuten Versand den Versandstatus.';
+const filterBookings: AdminBooking[] = [
+  bookings[0],
+  {
+    ...bookings[1],
+    contact_person: { first_name: 'Robin', last_name: 'Sent', email: 'sent@example.com' },
+    confirmation: { ...bookings[1].confirmation!, confirmation_sent: true },
+  },
+  {
+    ...bookings[0],
+    id: 'booking-c',
+    documentId: 'booking-c',
+    contact_person: { first_name: 'Sam', last_name: 'Pending', email: 'unassigned@example.com' },
+    confirmation: undefined,
+  },
+];
+
+function sent(retry: boolean): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'success',
+      status: 200,
+      data: JSON.stringify([
+        { success: 1, results: 2 },
+        true,
+        retry ? { 'booking-b': 3 } : { 'booking-a': 3, 'booking-b': 4 },
+        { success: 1 },
+        { success: 5, error: 6 },
+        false,
+        'No time slot assigned',
+      ]),
+    }),
+  );
+}
+
+async function openPreview(): Promise<void> {
+  render(SendEmailsPage, { data: structuredClone(data) });
+  await page.getByRole('button', { name: 'Alle sichtbaren auswählen' }).click();
+  const next = page.getByRole('button', { name: 'Weiter', exact: true });
+  await next.click();
+  const hint = page.getByTestId('additional-hint-textarea-booking-a');
+  await hint.fill('Temporary');
+  await hint.fill('');
+  await page.getByTestId('timeslot-overwrite-input-booking-b').fill('Evening');
+  await next.click();
+}
+
+async function openSendConfirmation(): Promise<void> {
+  await openPreview();
+  const next = page.getByRole('button', { name: 'Weiter', exact: true });
+  await expect.element(page.getByTestId('email-preview-text')).toHaveTextContent('Canonical body');
+  await expect.element(next).toBeEnabled();
+  await next.click();
+  await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
+}
+
+function previewed(): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'success',
+      status: 200,
+      data: JSON.stringify([
+        { subject: 1, html: 2, text: 3 },
+        'Canonical subject',
+        '<!doctype html><html lang="de"><head></head><body><p>Canonical body</p></body></html>',
+        'Canonical body',
+      ]),
+    }),
+  );
+}
+
+function sendRequests(): Parameters<typeof fetch>[] {
+  return vi.mocked(fetch).mock.calls.filter(([url]) => url === '?/sendEmails');
+}
+
+function previewRequests(): Parameters<typeof fetch>[] {
+  return vi.mocked(fetch).mock.calls.filter(([url]) => url === '?/previewEmail');
+}
+
+const savedFields = new Map<
+  string,
+  {
+    assigned_time_slot_overwrite: string | null;
+    additional_hint_text: string | null;
+  }
+>();
+
+function customized(options: RequestInit | undefined): Response {
+  const form = options?.body as FormData;
+  const bookingId = form.get('bookingId') as string;
+  const patch = JSON.parse(form.get('customization') as string);
+  const saved = {
+    assigned_time_slot_overwrite: null,
+    additional_hint_text: null,
+    ...savedFields.get(bookingId),
+    ...patch,
+  };
+  savedFields.set(bookingId, saved);
+  return new Response(
+    JSON.stringify({
+      type: 'success',
+      status: 200,
+      data: JSON.stringify([
+        { customization: 1 },
+        {
+          bookingId: 2,
+          documentId: 3,
+          confirmationSent: 4,
+          assigned_time_slot_overwrite: 5,
+          additional_hint_text: 6,
+        },
+        bookingId,
+        bookingId.replace('booking-', 'confirmation-'),
+        false,
+        saved.assigned_time_slot_overwrite,
+        saved.additional_hint_text,
+      ]),
+    }),
+  );
+}
+
+function mockRequests(other: typeof fetch): void {
+  vi.mocked(fetch).mockImplementation((url, options) =>
+    url === '?/saveCustomization' ? Promise.resolve(customized(options)) : other(url, options),
+  );
+}
+
+function mockSend(send: () => Promise<Response>): void {
+  mockRequests((url) => (url === '?/previewEmail' ? Promise.resolve(previewed()) : send()));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem('kjg:admin-customization:owner', String(data.userId));
+  savedFields.clear();
+  vi.stubGlobal('fetch', vi.fn());
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('customization autosave action integration', () => {
+  it('HandleSaveCustomization_RetainedClientCallback_Expect_OwnerSnapshotUnaffectedByNewPageData', async () => {
+    // Arrange
+    mockRequests(async () => previewed());
+    const view = render(SendEmailsPage, { data: structuredClone(data) });
+    const previous = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSaveCustomization;
+    // Act
+    await view.rerender({ data: { ...structuredClone(data), userId: 8 } });
+    const next = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSaveCustomization;
+    await previous('booking-a', { additional_hint_text: 'Old account edit' });
+    await next('booking-a', { additional_hint_text: 'New account edit' });
+    // Assert
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([, options]) => (options?.body as FormData).get('expectedOwnerId')),
+    ).toEqual(['7', '8']);
+  });
+
+  it('SendEmailsPage_VerifiedAccountChanges_Expect_NewWizardWithoutPreviousSelectionOrPendingSaves', async () => {
+    // Arrange
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mockRequests(async () => previewed());
+    const view = render(SendEmailsPage, { data: structuredClone(data) });
+    await page.getByRole('checkbox').first().click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await page.getByTestId('additional-hint-textarea-booking-a').fill('Previous account only');
+    const autosaveDebounce_ms = 2000;
+    // Act
+    await view.rerender({ data: { ...structuredClone(data), userId: 8 } });
+    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    // Assert
+    await expect
+      .element(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' }))
+      .toBeVisible();
+    await expect.element(page.getByRole('checkbox').first()).not.toBeChecked();
+    await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+    await page.getByRole('checkbox').first().click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await expect.element(page.getByTestId('additional-hint-textarea-booking-a')).toHaveValue('');
+  });
+
+  it.each([
+    {
+      state: 'failure',
+      response: {
+        type: 'failure',
+        status: 502,
+        data: JSON.stringify([{ error: 1 }, 'Connection lost; retry this edit.']),
+      },
+      message: 'Connection lost; retry this edit.',
+    },
+    {
+      state: 'error',
+      response: { type: 'error', status: 500, error: { message: 'private-upstream-error' } },
+      message: 'Die Anpassungen konnten nicht gespeichert werden. Bitte versuche es erneut.',
+    },
+    {
+      state: 'redirect',
+      response: { type: 'redirect', status: 303, location: '/admin/login' },
+      message: 'Die Anpassungen konnten nicht gespeichert werden. Bitte versuche es erneut.',
+    },
+    { state: 'network', response: new Error('Connection lost'), message: 'Connection lost' },
+  ])(
+    'SaveCustomization_$stateFlushAndNewEditDuringRetry_Expect_DecodedFailureAndOnlyUnsyncedPatchesBeforePreview',
+    async ({ response, message }) => {
+      // Arrange
+      vi.useFakeTimers({
+        toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+      });
+      const current = structuredClone(data);
+      current.bookings[0].confirmation!.additional_hint_text = 'Saved hint';
+      current.bookings[0].confirmation!.assigned_time_slot_overwrite = 'Saved time';
+      savedFields.set('booking-a', {
+        additional_hint_text: 'Saved hint',
+        assigned_time_slot_overwrite: 'Saved time',
+      });
+      let resolveRetry!: (response: Response) => void;
+      let retryOptions: RequestInit | undefined;
+      const save = vi
+        .fn()
+        .mockImplementationOnce(() =>
+          response instanceof Error
+            ? Promise.reject(response)
+            : Promise.resolve(new Response(JSON.stringify(response))),
+        )
+        .mockImplementationOnce((_url, options) => {
+          retryOptions = options;
+          return new Promise<Response>((resolve) => {
+            resolveRetry = resolve;
+          });
+        })
+        .mockImplementation((_url, options) => Promise.resolve(customized(options)));
+      vi.mocked(fetch).mockImplementation((url, options) =>
+        url === '?/saveCustomization' ? save(url, options) : Promise.resolve(previewed()),
+      );
+      render(SendEmailsPage, { data: current });
+      await page.getByRole('checkbox').first().click();
+      const next = page.getByRole('button', { name: 'Weiter', exact: true });
+      await next.click();
+      const hint = page.getByTestId('additional-hint-textarea-booking-a');
+      const overwrite = page.getByTestId('timeslot-overwrite-input-booking-a');
+      await expect.element(hint).toHaveValue('Saved hint');
+
+      // Act
+      await hint.fill('');
+      await vi.advanceTimersByTimeAsync(1999);
+
+      // Assert
+      expect(fetch).not.toHaveBeenCalled();
+
+      // Act
+      await next.click();
+
+      // Assert
+      await expect.element(page.getByText(message, { exact: true })).toBeVisible();
+      expect(previewRequests()).toHaveLength(0);
+      await expect.element(hint).toHaveValue('');
+
+      // Act
+      await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
+      await overwrite.fill('Newer time');
+      resolveRetry(customized(retryOptions));
+
+      // Assert
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      const patches = save.mock.calls.map(
+        ([, options]) =>
+          JSON.parse(
+            (options.body as FormData).get('customization') as string,
+          ) as BookingCustomization,
+      );
+      expect(patches).toEqual([
+        { additional_hint_text: '' },
+        { additional_hint_text: '' },
+        { assigned_time_slot_overwrite: 'Newer time' },
+      ]);
+      await expect.element(overwrite).toHaveValue('Newer time');
+      await expect.element(hint).toHaveValue('');
+
+      // Act
+      await next.click();
+
+      // Assert
+      await expect
+        .element(page.getByTestId('email-preview-text'))
+        .toHaveTextContent('Canonical body');
+      const previewForm = previewRequests()[0][1]?.body as FormData;
+      expect(JSON.parse(previewForm.get('customization') as string)).toEqual({});
+      expect(savedFields.get('booking-a')).toEqual({
+        assigned_time_slot_overwrite: 'Newer time',
+        additional_hint_text: '',
+      });
+      await expect
+        .element(page.getByTestId('email-preview-slot-warning'))
+        .toHaveTextContent('Newer time');
+      await expect.element(page.getByTestId('email-preview-hint-warning')).not.toBeInTheDocument();
+    },
+  );
+
+  it('SaveCustomization_SentConfirmation_Expect_CancelWithoutRequestThenApprovedDebouncedAction', async () => {
+    // Arrange
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    mockRequests(async () => previewed());
+    const current = structuredClone(data);
+    const view = render(SendEmailsPage, { data: current });
+    await page.getByRole('checkbox').first().click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    current.bookings[0].confirmation!.confirmation_sent = true;
+    await view.rerender({ data: structuredClone(current) });
+    const hint = page.getByTestId('additional-hint-textarea-booking-a');
+
+    // Act
+    await hint.fill('Cancelled hint');
+    await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    // Assert
+    expect(fetch).not.toHaveBeenCalled();
+    await expect.element(hint).toHaveValue('');
+
+    // Act
+    await hint.fill('Approved hint');
+    await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(1999);
+
+    // Assert
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Act
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Assert
+    await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe('?/saveCustomization');
+    expect([...(options?.body as FormData).entries()]).toEqual([
+      ['bookingId', 'booking-a'],
+      ['customization', JSON.stringify({ additional_hint_text: 'Approved hint' })],
+      ['expectedOwnerId', String(data.userId)],
+    ]);
+
+    // Act
+    await hint.fill('After saved flag reset');
+
+    // Assert
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    await expect.element(hint).toHaveValue('After saved flag reset');
+    expect(current.bookings[0].confirmation!.confirmation_sent).toBe(true);
+  });
+});
+
+describe('send emails search and status characterization', () => {
+  it('SendEmailsPage_InitialRender_Expect_ConsistentConfirmationEmailHeadingAndDescription', async () => {
+    // Arrange
+    // Act
+    render(SendEmailsPage, { data: structuredClone(data) });
+
+    // Assert
+    await expect.element(page.getByTestId('deadline-summary')).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('deadline-banner')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('heading', { name: 'Bestätigungs-E-Mails versenden', exact: true }))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText('Wähle Buchungen aus und versende Bestätigungs-E-Mails an die Familien', {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+  });
+
+  it('SendEmailsPage_RapidSearchEdits_Expect_ImmediateInputAndOnlyFinalQueryAfter300Milliseconds', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = render(SendEmailsPage, {
+      data: { ...structuredClone(data), bookings: structuredClone(filterBookings) },
+    });
+    const search = page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' });
+    const count = page.getByText(/\d von \d Buchungen gefunden/);
+    const beforeDebounce_ms = 299;
+    const debounceBoundary_ms = 1;
+    const unrelatedUpdateDelay_ms = 100;
+
+    // Act
+    await search.fill('a@example.com');
+    flushSync();
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('a@example.com');
+    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms);
+    await search.fill('ROBIN');
+    flushSync();
+    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('ROBIN');
+    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms - debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
+    expect(page.getByRole('checkbox').elements()).toHaveLength(1);
+    expect(page.getByText('Robin Sent', { exact: true }).elements()).toHaveLength(1);
+
+    // Act
+    await search.fill('');
+    flushSync();
+    await vi.advanceTimersByTimeAsync(unrelatedUpdateDelay_ms);
+    await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions('ready');
+    flushSync();
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('');
+    expect(count.element().textContent).toContain('0 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(unrelatedUpdateDelay_ms);
+    await view.rerender({
+      data: {
+        ...structuredClone(data),
+        bookings: structuredClone(filterBookings).map((booking) => ({
+          ...booking,
+          confirmation: booking.confirmation
+            ? { ...booking.confirmation, confirmation_sent: false }
+            : undefined,
+        })),
+      },
+    });
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms - 2 * unrelatedUpdateDelay_ms);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('2 von 3 Buchungen gefunden');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendEmailsPage_BoundCanonicalBookingsAndNewLoad_Expect_FiltersFollowWizardUpdatesThenNewData', async () => {
+    // Arrange
+    const view = render(SendEmailsPage, { data: structuredClone(data) });
+    const props = vi.mocked(EmailWizard).mock.calls.at(-1)![1];
+    await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions('sent');
+    // Act
+    props.allBookings = props.allBookings.map((booking) => ({
+      ...booking,
+      confirmation: { ...booking.confirmation!, confirmation_sent: booking.id === 'booking-a' },
+    }));
+    // Assert
+    await expect
+      .element(page.getByText('1 von 2 Buchungen gefunden', { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByText('a Family', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('b Family', { exact: true })).not.toBeInTheDocument();
+    // Act
+    await view.rerender({ data: structuredClone(data) });
+    // Assert
+    await expect
+      .element(page.getByText('0 von 2 Buchungen gefunden', { exact: true }))
+      .toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['all', '', ['a Family', 'Robin Sent', 'Sam Pending']],
+    ['ready', '', ['a Family']],
+    ['sent', '', ['Robin Sent']],
+    ['incomplete', '', ['a Family', 'Sam Pending']],
+    ['all', 'ROBIN', ['Robin Sent']],
+    ['all', 'PENDING', ['Sam Pending']],
+    ['all', 'A@EXAMPLE.COM', ['a Family']],
+    ['ready', 'sent@example.com', []],
+    ['all', 'no matching booking', []],
+  ])(
+    'SendEmailsPage_%sFilterAndSearch%s_Expect_MatchingBookingsAndCount',
+    async (status, search, expectedNames) => {
+      // Arrange
+      render(SendEmailsPage, {
+        data: { ...structuredClone(data), bookings: structuredClone(filterBookings) },
+      });
+      // Act
+      await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions(status);
+      await page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' }).fill(search);
+      // Assert
+      await expect
+        .element(
+          page.getByText(`${expectedNames.length} von 3 Buchungen gefunden`, { exact: true }),
+        )
+        .toBeVisible();
+      for (const booking of filterBookings) {
+        const name = `${booking.contact_person.first_name} ${booking.contact_person.last_name}`;
+        const rowName = page.getByText(name, { exact: true });
+        if (expectedNames.includes(name)) await expect.element(rowName).toBeVisible();
+        else await expect.element(rowName).not.toBeInTheDocument();
+      }
+      expect(page.getByRole('checkbox').elements()).toHaveLength(expectedNames.length);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('SendEmailsPage_EmptyInventoryAndTemplates_Expect_EmptySelectionWithDispatchDisabled', async () => {
+    // Arrange
+    const empty: PageData = {
+      ...data,
+      bookings: [],
+      config: { ...data.config, usesDefaultTemplates: true, final_deadline: null },
+    };
+    // Act
+    render(SendEmailsPage, { data: empty });
+    // Assert
+    await expect
+      .element(page.getByText('0 von 0 Buchungen gefunden', { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByText('Keine Buchungen gefunden', { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole('button', { name: 'Alle sichtbaren auswählen' }))
+      .toBeDisabled();
+    await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByTestId('email-template-warning'))
+      .toHaveTextContent('Standardvorlagen');
+  });
+});
+
+describe('send emails callback', () => {
+  it('HandleSendEmails_SendAndExplicitRetry_Expect_BrowserZoneEnvelopeDecodedResultsAndPriorSuccess', async () => {
+    // Arrange
+    const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      ...resolvedOptions,
+      timeZone: 'Asia/Tokyo',
+    });
+    const send = vi.fn().mockResolvedValueOnce(sent(false)).mockResolvedValueOnce(sent(true));
+    mockSend(send);
+    await openSendConfirmation();
+    // Act
+    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+    // Assert
+    await expect.element(page.getByRole('heading', { name: 'Versand-Ergebnisse' })).toBeVisible();
+    await expect.element(page.getByText('No time slot assigned', { exact: false })).toBeVisible();
+    await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
+    expect(sendRequests()).toHaveLength(1);
+    const [url, options] = sendRequests()[0];
+    expect(url).toBe('?/sendEmails');
+    expect(options?.method).toBe('POST');
+    expect([...(options?.body as FormData).entries()]).toEqual([
+      ['bookingIds', JSON.stringify(['booking-a', 'booking-b'])],
+      [
+        'customizations',
+        JSON.stringify({
+          'booking-a': {},
+          'booking-b': {},
+        }),
+      ],
+      ['timeZone', 'Asia/Tokyo'],
+    ]);
+    // Act
+    await page
+      .getByRole('button', { name: 'Fehlgeschlagene E-Mails erneut versenden (1)' })
+      .click();
+    // Assert
+    await expect
+      .poll(() => page.getByText('E-Mail versendet', { exact: true }).elements())
+      .toHaveLength(2);
+    await expect
+      .element(page.getByText('No time slot assigned', { exact: false }))
+      .not.toBeInTheDocument();
+    expect(sendRequests()).toHaveLength(2);
+    const retryBody = sendRequests()[1][1]?.body as FormData;
+    expect(retryBody.get('bookingIds')).toBe(JSON.stringify(['booking-b']));
+    expect(retryBody.get('customizations')).toBe((options?.body as FormData).get('customizations'));
+    expect(retryBody.get('timeZone')).toBe('Asia/Tokyo');
+  });
+
+  it.each([
+    // Missing outcomes after possible dispatch must remain unresolved, not retryable failures.
+    [
+      'null-upstream-outcome rejection',
+      {
+        type: 'failure',
+        status: 502,
+        data: JSON.stringify([
+          { error: 1 },
+          'Email delivery could not be confirmed. Check sent status before retrying.',
+        ]),
+      },
+      uncertainMessage,
+    ],
+    [
+      'failure',
+      {
+        type: 'failure',
+        status: 401,
+        data: JSON.stringify([
+          { error: 1 },
+          'Melde dich als Admin an, bevor du Bestätigungs-E-Mails versendest.',
+        ]),
+      },
+      'Melde dich als Admin an, bevor du Bestätigungs-E-Mails versendest.',
+    ],
+    [
+      'error',
+      { type: 'error', status: 500, error: { message: 'private-upstream-error' } },
+      uncertainMessage,
+    ],
+    ['redirect', { type: 'redirect', status: 303, location: '/admin/login' }, uncertainMessage],
+  ])(
+    'HandleSendEmails_%sAction_Expect_DecodedRejectionOrUncertaintyWithoutReplay',
+    async (_, result, message) => {
+      // Arrange
+      mockSend(
+        async () =>
+          new Response(JSON.stringify(result), {
+            status: result.status === 303 ? 200 : result.status,
+          }),
+      );
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSendEmails!;
+      // Act
+      const outcome = callback(['booking-a', 'booking-b'], {}, 'UTC');
+      // Assert
+      if (result.type === 'failure' && result.status === 401) {
+        expect(Object.fromEntries(await outcome)).toEqual({
+          'booking-a': { success: false, error: message },
+          'booking-b': { success: false, error: message },
+        });
+      } else {
+        expect(Object.fromEntries(await outcome)).toEqual({
+          'booking-a': { success: false, deliveryUncertain: true, error: message },
+          'booking-b': { success: false, deliveryUncertain: true, error: message },
+        });
+      }
+      expect(sendRequests()).toHaveLength(1);
+    },
+  );
+
+  it.each(['network', 'response text', 'deserialize', 'null action', 'scalar action'])(
+    'HandleSendEmails_%sLoss_Expect_UncertainRequestedResultsWithoutAutomaticReplay',
+    async (state) => {
+      // Arrange
+      mockSend(async () => {
+        if (state === 'network') throw new Error('Connection lost');
+        if (state === 'response text') {
+          const response = new Response();
+          vi.spyOn(response, 'text').mockRejectedValueOnce(new Error('Connection lost'));
+          return response;
+        }
+        if (state === 'null action') return new Response('null');
+        if (state === 'scalar action') return new Response('42');
+        return new Response('not a serialized action');
+      });
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSendEmails!;
+      // Act
+      const result = await callback(['booking-a'], {}, 'UTC');
+      // Assert
+      expect(Object.fromEntries(result)).toEqual({
+        'booking-a': {
+          success: false,
+          deliveryUncertain: true,
+          error: uncertainMessage,
+        },
+      });
+      expect(sendRequests()).toHaveLength(1);
+    },
+  );
+
+  it.each(['success', 'failure'])(
+    'HandleSendEmails_%sPartialEnvelope_Expect_IndependentSuccessAndMissingRequestedUncertainty',
+    async (type) => {
+      // Arrange
+      mockSend(
+        async () =>
+          new Response(
+            JSON.stringify({
+              type,
+              status: type === 'success' ? 200 : 502,
+              data: JSON.stringify([
+                { results: 1 },
+                { 'booking-a': 2, unrelated: 2 },
+                { success: 3 },
+                true,
+              ]),
+            }),
+          ),
+      );
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSendEmails!;
+      // Act
+      const result = await callback(['booking-a', 'booking-b'], {}, 'UTC');
+      // Assert
+      expect(Object.fromEntries(result)).toEqual({
+        'booking-a': { success: true },
+        'booking-b': {
+          success: false,
+          deliveryUncertain: true,
+          error: uncertainMessage,
+        },
+      });
+      expect(sendRequests()).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [400, true],
+    [400, false],
+    [401, true],
+    [401, false],
+    [403, true],
+    [403, false],
+  ] as const)(
+    'HandleSendEmails_KnownRejection%sWithMessage%s_Expect_ActionableOrdinaryFailure',
+    async (status, withMessage) => {
+      // Arrange
+      mockSend(
+        async () =>
+          new Response(
+            JSON.stringify({
+              type: 'failure',
+              status,
+              data: JSON.stringify(
+                withMessage ? [{ error: 1 }, 'Check inputs or permissions, then retry.'] : [{}],
+              ),
+            }),
+          ),
+      );
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSendEmails!;
+      // Act
+      const result = await callback(['booking-a'], {}, 'UTC');
+      // Assert
+      expect(Object.fromEntries(result)).toEqual({
+        'booking-a': {
+          success: false,
+          error: withMessage
+            ? 'Check inputs or permissions, then retry.'
+            : 'Prüfe deine Eingaben und Admin-Berechtigungen, bevor du es erneut versuchst.',
+        },
+      });
+      expect(sendRequests()).toHaveLength(1);
+    },
+  );
+
+  it('HandleSendEmails_PretransportFailures_Expect_OrdinaryPerRequestedResults', async () => {
+    // Arrange
+    mockSend(
+      async () =>
+        new Response(
+          JSON.stringify({
+            type: 'failure',
+            status: 502,
+            data: JSON.stringify([
+              { error: 1, results: 2 },
+              'Sending could not start. Retry.',
+              { 'booking-a': 3 },
+              { success: 4, error: 1 },
+              false,
+            ]),
+          }),
+        ),
+    );
+    render(SendEmailsPage, { data: structuredClone(data) });
+    const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onSendEmails!;
+    // Act
+    const result = await callback(['booking-a'], {}, 'UTC');
+    // Assert
+    expect(Object.fromEntries(result)).toEqual({
+      'booking-a': { success: false, error: 'Sending could not start. Retry.' },
+    });
+    expect(sendRequests()).toHaveLength(1);
+  });
+});
+
+describe('sent status reconciliation callback', () => {
+  it.each(['network', 'deserialize', 'null action'])(
+    'HandleReconcileSentStatus_%sLoss_Expect_ActionableStatusCheckFailureWithoutDispatch',
+    async (state) => {
+      // Arrange
+      vi.mocked(fetch).mockImplementation(async () => {
+        if (state === 'network') throw new Error('Connection lost');
+        return new Response(state === 'null action' ? 'null' : 'malformed action');
+      });
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onReconcileSentStatus;
+      // Act
+      const result = callback(['booking-a']);
+      // Assert
+      await expect(result).rejects.toThrow(
+        'Der Versandstatus konnte nicht geprüft werden. Wiederhole die Statusprüfung vor einem erneuten Versand.',
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sendRequests()).toHaveLength(0);
+    },
+  );
+
+  it('HandleReconcileSentStatus_AvailableStatuses_Expect_ReadOnlyActionAndRequestedConfirmationMetadata', async () => {
+    // Arrange
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          type: 'success',
+          status: 200,
+          data: JSON.stringify([
+            { sentStatuses: 1 },
+            { 'booking-a': 2, 'booking-b': 3, unrelated: 2, malformed: 4, 'booking-c': 5 },
+            { confirmationSent: 6, confirmationDocumentId: 7, fullBooking: 8 },
+            { confirmationSent: 9 },
+            { confirmationSent: 7 },
+            { confirmationSent: 9, confirmationDocumentId: 10 },
+            true,
+            'confirmation-a',
+            'private snapshot',
+            false,
+            'confirmation-c',
+          ]),
+        }),
+      ),
+    );
+    render(SendEmailsPage, { data: structuredClone(data) });
+    const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onReconcileSentStatus;
+    // Act
+    const result = await callback(['booking-a', 'booking-b', 'booking-c', 'missing', 'malformed']);
+    // Assert
+    expect(result).toEqual({
+      'booking-a': { confirmationSent: true, confirmationDocumentId: 'confirmation-a' },
+      'booking-b': { confirmationSent: false },
+      'booking-c': { confirmationSent: false, confirmationDocumentId: 'confirmation-c' },
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe('?/reconcileSentStatus');
+    expect(options?.method).toBe('POST');
+    expect([...(options?.body as FormData).entries()]).toEqual([
+      [
+        'bookingIds',
+        JSON.stringify(['booking-a', 'booking-b', 'booking-c', 'missing', 'malformed']),
+      ],
+    ]);
+    expect(sendRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    ['missing identity', true, undefined],
+    ['blank identity', true, '  '],
+    ['empty identity', true, ''],
+    ['numeric identity', true, 42],
+    ['null identity', true, null],
+    ['malformed false identity', false, ''],
+  ] satisfies [string, boolean, unknown][])(
+    'HandleReconcileSentStatus_%s_Expect_UnavailableWithoutFalseDeliveryClaim',
+    async (_, confirmationSent, confirmationDocumentId) => {
+      // Arrange
+      vi.mocked(fetch).mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            type: 'success',
+            status: 200,
+            data: JSON.stringify([
+              { sentStatuses: 1 },
+              { 'booking-a': 2 },
+              {
+                confirmationSent: 3,
+                ...(confirmationDocumentId === undefined ? {} : { confirmationDocumentId: 4 }),
+              },
+              confirmationSent,
+              confirmationDocumentId,
+            ]),
+          }),
+        ),
+      );
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onReconcileSentStatus;
+      // Act
+      const result = await callback(['booking-a']);
+      // Assert
+      expect(result).toEqual({});
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sendRequests()).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    {
+      type: 'failure',
+      status: 502,
+      data: JSON.stringify([{ error: 1 }, 'Retry checking sent status before resending.']),
+    },
+    { type: 'error', status: 500, error: { message: 'private-error' } },
+    { type: 'redirect', status: 303, location: '/admin/login' },
+    { type: 'success', status: 200, data: JSON.stringify([{}]) },
+  ])(
+    'HandleReconcileSentStatus_InvalidAction%j_Expect_ActionableRejectionWithoutDispatch',
+    async (action) => {
+      // Arrange
+      vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(action)));
+      render(SendEmailsPage, { data: structuredClone(data) });
+      const callback = vi.mocked(EmailWizard).mock.calls.at(-1)![1].onReconcileSentStatus;
+      // Act
+      const result = callback(['booking-a']);
+      // Assert
+      await expect(result).rejects.toThrow(
+        action.type === 'failure'
+          ? 'Retry checking sent status before resending.'
+          : 'Der Versandstatus konnte nicht geprüft werden. Wiederhole die Statusprüfung vor einem erneuten Versand.',
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sendRequests()).toHaveLength(0);
+    },
+  );
+});
+
+describe('canonical preview callback', () => {
+  it('HandlePreviewEmail_SelectedBookingAndCustomization_Expect_ActionEnvelopeWithBrowserZoneAndCanonicalTriple', async () => {
+    // Arrange
+    mockRequests(async () => previewed());
+    const resolved = Intl.DateTimeFormat().resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      ...resolved,
+      timeZone: 'Asia/Tokyo',
+    });
+    // Act
+    await openPreview();
+    // Assert
+    await expect
+      .element(page.getByTestId('email-preview-subject'))
+      .toHaveTextContent('Canonical subject');
+    await expect
+      .element(page.getByTestId('email-preview-text'))
+      .toHaveTextContent('Canonical body');
+    expect(previewRequests()).toHaveLength(1);
+    const [url, options] = previewRequests()[0];
+    expect(url).toBe('?/previewEmail');
+    expect(options?.method).toBe('POST');
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    expect([...(options?.body as FormData).entries()]).toEqual([
+      ['bookingId', 'booking-a'],
+      ['customization', JSON.stringify({})],
+      ['timeZone', 'Asia/Tokyo'],
+    ]);
+    // Act
+    await page.getByRole('combobox', { name: 'Vorschau für:' }).selectOptions('booking-b');
+    // Assert
+    await expect.poll(() => previewRequests().length).toBe(2);
+    const switched = previewRequests()[1][1]?.body as FormData;
+    expect(switched.get('bookingId')).toBe('booking-b');
+    expect(switched.get('customization')).toBe(JSON.stringify({}));
+    await expect
+      .element(page.getByTestId('email-preview-slot-warning'))
+      .toHaveTextContent('Evening');
+    expect(switched.get('timeZone')).toBe('Asia/Tokyo');
+    expect(sendRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      'failure',
+      {
+        type: 'failure',
+        status: 403,
+        data: JSON.stringify([
+          { error: 1 },
+          'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.',
+        ]),
+      },
+      'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.',
+    ],
+    [
+      'error',
+      { type: 'error', status: 500, error: { message: 'private-upstream-error' } },
+      'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.',
+    ],
+    [
+      'redirect',
+      { type: 'redirect', status: 303, location: '/admin/login' },
+      'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.',
+    ],
+  ])(
+    'HandlePreviewEmail_%sAction_Expect_VisibleFailureAndExplicitRetryWithoutReplay',
+    async (_, result, message) => {
+      // Arrange
+      const preview = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify(result)))
+        .mockResolvedValueOnce(previewed());
+      mockRequests(preview);
+      // Act
+      await openPreview();
+      // Assert
+      await expect.element(page.getByRole('alert')).toHaveTextContent(message);
+      await expect
+        .element(page.getByRole('button', { name: 'Weiter', exact: true }))
+        .toBeDisabled();
+      await expect.element(page.getByTestId('email-preview-body')).not.toBeInTheDocument();
+      expect(previewRequests()).toHaveLength(1);
+      // Act
+      await page.getByRole('button', { name: 'Vorschau aktualisieren' }).click();
+      // Assert
+      await expect
+        .element(page.getByTestId('email-preview-subject'))
+        .toHaveTextContent('Canonical subject');
+      await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
+      expect(previewRequests()).toHaveLength(2);
+    },
+  );
+
+  it('HandlePreviewEmail_NoOverride_Expect_OmittedCustomizationAndNoCredentialFields', async () => {
+    // Arrange
+    mockRequests(async () => previewed());
+    render(SendEmailsPage, { data: structuredClone(data) });
+    // Act
+    await page.getByRole('checkbox').first().click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    // Assert
+    await expect
+      .element(page.getByTestId('email-preview-subject'))
+      .toHaveTextContent('Canonical subject');
+    const form = previewRequests()[0][1]?.body as FormData;
+    expect([...form.keys()]).toEqual(['bookingId', 'timeZone']);
+    expect(form.get('timeZone')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+});

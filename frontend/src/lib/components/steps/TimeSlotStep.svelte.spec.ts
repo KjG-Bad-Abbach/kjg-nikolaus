@@ -240,6 +240,7 @@ describe('TimeSlotStep', () => {
     });
 
     const checkbox = page.getByTestId('qa-time-slot-1').getByRole('checkbox');
+    await expect.element(checkbox).toBeInTheDocument();
     await checkbox.click();
 
     expect(onChange).toHaveBeenCalled();

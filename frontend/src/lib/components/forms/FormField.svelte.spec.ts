@@ -64,14 +64,14 @@ describe('FormField', () => {
   });
 
   it('should render with testId attribute', async () => {
-    const { container } = render(FormField, {
+    render(FormField, {
       label: 'Test Label',
       htmlFor: 'test-input',
       testId: 'qa-form-field',
     });
 
-    const wrapper = container.querySelector('[data-testid="qa-form-field"]');
-    expect(wrapper).toBeTruthy();
+    const wrapper = page.getByTestId('qa-form-field');
+    await expect.element(wrapper).toBeInTheDocument();
   });
 
   it('should not add testId when not provided', async () => {

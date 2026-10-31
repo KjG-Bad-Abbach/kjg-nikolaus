@@ -1,0 +1,411 @@
+# Admin booking management
+
+## The plan owns acceptance and release gates
+
+Track acceptance in [the implementation plan](../tasks/0005-admin-booking-management.md).
+The [product specification](../tasks/05-SPEC-admin-booking-management.md) defines the booking workflow.
+This guide describes implemented data flows; the plan owns phase status and verification results.
+The user deferred the Firefox hostile-whole-response isolation case under the trusted-template/editor threat model; see [FU-001](../tasks/follow-ups.md#bug-description).
+The test remains enabled for Chromium desktop/mobile; this deferral does not establish a Firefox no-network guarantee for arbitrary renderer responses or waive the remaining coverage checks.
+
+## Completion rules have one local source
+
+The private `@kjg/booking-completion` package in `shared/booking-completion/` owns field-completion predicates and whitespace/soft-hyphen normalization.
+Both applications install it through a local file dependency; nothing is published or downloaded for this package.
+Frontend helper paths re-export its functions, preserving existing callers; UI step mapping and presentation remain frontend-owned.
+Backend confirmation rendering consumes the same predicates for completion warnings and todo lists.
+
+The frontend bundles the package as a build dependency; the backend retains it in runtime dependencies.
+Docker build contexts now start at the repository root, with one root ignore policy and application-specific copies plus the shared source.
+Compose, image-build CI, the backend build helper, and README commands use those contexts.
+Current acceptance status and verification are maintained in the [implementation plan](../tasks/0005-admin-booking-management.md).
+The [frontend build guide](../frontend/README.md#build-locally) describes the runtime commands and production-image limitations.
+
+## Preview and delivery share canonical content
+
+```mermaid
+flowchart TB
+    Browser[Browser send callback]
+    Action[Authenticated send action]
+    Send[Native-admin send endpoint]
+    Preview[Native-admin preview endpoint]
+    Reads[Booking, config and CSS reads]
+    Renderer[Pure confirmation renderer]
+    Rich[Shared rich-text email renderer]
+    Triple[Subject, HTML and text]
+    Transport[Email transport]
+    Flag[Mark confirmation sent]
+    Uncertain[Delivery uncertain]
+    Results[Per-booking send results]
+    Browser -->|Current IANA zone| Action
+    Action --> Send
+    Send --> Reads
+    Preview --> Reads
+    Reads --> Renderer
+    Renderer --> Rich
+    Rich --> Triple
+    Triple -->|Preview: return only| Preview
+    Triple -->|Send only| Transport
+    Transport --> Flag
+    Transport -->|Thrown error| Uncertain
+    Flag -->|Unconfirmed write| Uncertain
+    Flag -->|Confirmed write| Results
+    Uncertain --> Results
+```
+
+`POST /api/booking-confirmations/preview-email` requires native admin authentication and a valid explicit IANA `timeZone` before protected rendering.
+It returns only `{subject,html,text}` and permits incomplete or unassigned bookings without sending email or writing confirmations/history.
+The existing sender retains its assignment eligibility checks and uses the same rendering operation.
+Preview and delivery therefore produce equal content for equal inputs; neither freezes data for a later send.
+
+The pure confirmation renderer overlays only supplied customization fields on saved values; explicit empty strings clear saved overrides or hints.
+Shared field-completion checks drive status, warnings, and todos using configured preference counts.
+Assigned slots and configured deadlines use the supplied zone, never an implicit server zone.
+Rich-text blocks preserve supported formatting and generated lists/buttons while scalar/template text and attributes are escaped and URLs are validated.
+The verification-email caller shares the replacement/rendering wrapper without sharing confirmation-specific parameters or dispatch effects.
+
+The browser's existing send callback now forwards its current formatter-derived zone through the authenticated SvelteKit action, native controller, and service.
+Action results use SvelteKit `deserialize`; authentication/permission errors retain 401/403 with fixed guidance, without forwarding upstream error bodies or replaying sends.
+The browser preview uses the protected canonical-rendering action; iframe load captures the reviewed zone, and a changed or missing browser zone blocks sending until preview refresh.
+Delivery renders saved fields; supplied customization values must agree with those fields or receive a pre-dispatch rejection requiring a save and fresh preview.
+Known pre-transport failures are ordinary per-booking failures; errors after transport invocation or unconfirmed sent-flag persistence carry `deliveryUncertain: true` and fixed safe guidance.
+Neither classification retries transport automatically or promises exactly-once delivery.
+The protected status-check action reuses native booking reads without reading template configuration or dispatching email.
+It returns only requested sent flags and available confirmation document identities; malformed or missing status is not delivery evidence.
+Real SMTP, middleware/grants, and deployed database behavior remain unverified.
+The send action validates nested outcomes and projects supported fields before returning success; malformed outcomes use fixed 502 guidance without replay.
+See the implementation plan for verification status; historical test totals and intermediate coverage measurements are omitted here to avoid conflicting status records.
+
+## Native authentication keeps verification server-side
+
+```mermaid
+flowchart TB
+    subgraph Browser
+        Login[Login form]
+        Overview["Admin overview<br>/admin"]
+        Assignment[Assignment inventory]
+        Email[Confirmation workflow]
+        Cookies[HttpOnly token cookies]
+        Logout[Logout form]
+    end
+    subgraph SvelteKit
+        LoginAction[Login action]
+        Auth[Request-local verification]
+        Layout[Authenticated layout]
+        Loads[Authorized child loads]
+        LogoutAction[Same-origin scoped logout]
+    end
+    subgraph Strapi
+        Native[Native authentication endpoints]
+        Sessions[Persistent native sessions]
+        User[Verified user and role]
+        Data[Bookings and configuration]
+        Slots[Time-slot inventory]
+    end
+    Login --> LoginAction
+    LoginAction --> Native
+    LoginAction --> User
+    LoginAction -->|After role verification| Cookies
+    Cookies --> Auth
+    Auth <--> Native
+    Auth --> User
+    Native --> Sessions
+    Auth --> Layout
+    Auth --> Loads
+    Layout --> Data
+    Layout -->|Shared page data| Loads
+    Loads --> Slots
+    Loads -->|Sanitized page data| Overview
+    Loads -->|Sanitized page data| Assignment
+    Loads -->|Sanitized page data| Email
+    Logout --> LogoutAction
+    LogoutAction --> Native
+    LogoutAction -->|Always clear| Cookies
+```
+
+SvelteKit manages frontend-origin access and refresh cookies and forwards credentials only to the configured backend.
+Each protected entrypoint verifies authentication independently; a parent layout is not an authorization boundary for its children.
+Authentication work may be shared within one request, never through a process-global credential cache.
+Strapi owns persistent session records; there is no frontend session database or replacement authentication engine.
+The `/admin` overview shows read-only time-slot inventory followed by booking search, filters and the table.
+The booking card links to `/admin#bookings`; the former `/admin/dashboard` route returns 404 without a redirect.
+Inventory and booking/configuration failures remain distinct so one failed read does not hide the other section.
+Overview SSR receives request-local page data rather than populating singleton admin stores.
+Shared booking interfaces live in `frontend/src/lib/types/admin.ts`; the unused booking-store runtime is retired.
+The authenticated layout owns one paginated booking collection and one whitelisted business-configuration read.
+Child loaders authorize independently before awaiting parent data; the overview and assignment loaders retain their separate time-slot reads.
+The email loader reuses the parent collection and configuration without a competing read.
+Assignment inventory includes every slot page, uses document identifiers, and retains raw timestamps for browser-local presentation.
+Assignment interaction state belongs to the page instance; its protected action forwards only the booking/slot intent using server-owned credentials.
+
+## Shared data drives deadline cards and work hints
+
+Every authenticated admin page shows the same two deadline cards; login does not read protected business data or show the cards.
+The configuration projection contains `max_time_slots`, nullable `route_planning_deadline` and `final_deadline`, and `usesDefaultTemplates`.
+Raw email templates, tokens and transport settings remain server-side.
+Missing or invalid dates become unavailable independently, so an unavailable final deadline does not invalidate a known planning cutoff.
+Booking and configuration failures retain distinct errors and preserve healthy resources; counts become unknown rather than a successful empty collection.
+
+The planning card groups bookings by street address and the required number of preferred time slots.
+The final card groups bookings by all required wizard data, including planning fields.
+Each booking belongs to exactly one complete, partial or empty group on each card.
+Successful empty collections remain neutral; they do not prove work complete.
+
+The layout owns one mounted, context-scoped clock shared by cards, table phases and existing edit gates.
+Dates remain neutral during SSR and use the mounted browser's IANA time zone.
+Upcoming deadlines are blue; elapsed deadlines are grey and labelled `abgelaufen`, never green merely because time passed.
+Family editing closes at the cutoff; the existing admin assignment gate still opens strictly after the planning cutoff.
+The final deadline adds no assignment or email-send restriction.
+
+The table starts with `Adresse` and `Gewählte Zeitfenster`, followed by identity, contact, gift-location and child details, then admin workflow columns.
+Planning columns are blue before their cutoff and dark grey with a family-editing-closed cue afterwards.
+Final-detail columns are neutral before the planning cutoff, blue between cutoffs and grey after the final cutoff.
+Overall status, assigned slots and sent status remain deadline-independent.
+Green/orange badges describe field completeness, not editing availability; separate address and gift-location columns preserve the public wizard's combined address-step rules.
+
+Overview work hints distinguish pending planning information from planning gaps needing follow-up after their cutoff.
+Remaining family details are not overdue before the final cutoff; incomplete bookings need follow-up after it.
+Assignment is recommended only when its existing gate is open and slots remain unassigned.
+Confirmation work is recommended for assigned, unsent bookings, without waiting for full completion or the final deadline.
+Several cards may recommend work at once; hints do not redirect users or change permissions.
+Completion labels prove only complete required data, assigned slots or recorded sent flags—not human review, route completion or email receipt.
+
+Admin navigation, status labels, warnings and recovery instructions use German.
+Names, account identities, saved customizations, configured previews and native diagnostics retain their original content.
+The `Versandstatus` column reports the persisted sent flag, not family acceptance or email receipt.
+
+## Node deployment separates private and public configuration
+
+The production image runs the existing adapter-node artifact on port 3000; its startup script derives framework `ORIGIN` from `EXTERNAL_FRONTEND_URL` before `exec node build` and does not generate a public configuration file.
+`getServerApiConfig()` reads `INTERNAL_API_BASE_URL` afresh on each call and returns server-only `internalApiBaseUrl`, plus `externalApiToken` where needed by the existing SSR request client.
+Missing internal configuration fails before dispatch; there is no application URL fallback or process-wide configuration cache.
+Compose alone defaults that address to the backend service with its configured port; standalone frontends must set it explicitly.
+`PUBLIC_EXTERNAL_API_BASE_URL` is always required, including when it explicitly names the frontend origin for same-origin `/api/` routing.
+The backend consumes `EXTERNAL_FRONTEND_URL` for booking links and Config's `external_frontend_url`, and `PUBLIC_EXTERNAL_API_BASE_URL` for Config's `external_api_base_url`.
+
+Root server-load data reads dynamic public runtime values and whitelists only `PUBLIC_EXTERNAL_API_BASE_URL` and optional `PUBLIC_EXTERNAL_API_TOKEN` as `publicConfig.externalApiBaseUrl` and `publicConfig.externalApiToken`.
+SvelteKit page-data serialization preserves literal quotes, newlines, backslashes, and HTML delimiters without forwarding the server configuration object.
+The public booking initializer owns the browser request settings, using `externalApiBaseUrl` and `externalApiToken` without mutating them during SSR.
+An explicit nonempty public token override takes precedence; an empty override adopts `Config.api_token`, including after retries or remounts.
+Config supplies a token, never a fallback API URL.
+Browser requests require initialized runtime settings, not browser globals, static configuration assets or implicit relative URLs.
+URL/token values are not build inputs; the public runtime path does not import server configuration or serialize internal addresses.
+
+The [frontend build guide](../frontend/README.md#build-locally) owns startup commands, environment-file handling, derived `ORIGIN`, and trusted-proxy guidance.
+Runtime URL changes require process restart or container recreation, not an asset rebuild.
+Artifact-only tests copy `build/`, `package.json`, and the entrypoint without development dependencies; container execution and deployed HTTPS/grants remain separate release gates.
+
+## Native sessions have bounded guarantees
+
+Use the approved [authentication contract](../tasks/0005-admin-booking-management.md#authentication-and-time-zone-contracts) for lifetimes, cookie policy, cleanup scope, and failure handling.
+Native idle activity means successful refresh-token rotation, not continuous user presence.
+Already-issued access tokens remain independently valid until their expiry after logout or refresh-session expiry.
+Concurrent native refreshes can reject a request or create additional records; there is no custom cross-request rotation coordinator.
+After login or refresh, SvelteKit caps the refresh cookie using both token expiry and the original login time from the verified native current-session listing.
+Missing or invalid native metadata fails closed rather than creating a frontend session record.
+
+Each login supplies a unique native `deviceId`.
+Rejected login verification attempts cleanup of that new group before returning an error, without issuing frontend credentials.
+The custom logout POST rejects missing or foreign Origin before native calls or cookie changes, using the request origin supplied by the configured SvelteKit runtime.
+Same-origin forms and bodyless requests use the same logout operation.
+Later logout resolves its group through verified native session data and supplies explicit device scope to native logout.
+The native logout response alone does not prove revocation: check native session listings where possible and report unconfirmed cleanup.
+Never fall back to all-user logout when identity is unavailable.
+For accepted same-origin logout, clear frontend cookies even when upstream cleanup cannot be confirmed.
+
+## The scheduler owns assignment dirty work
+
+The assignment scheduler retains queued, running, and failed work until the latest edit is acknowledged.
+Writes for one booking are serialized; different bookings can save independently.
+`flush()` drains queued and running writes, including distinct edits arriving while it waits, then rejects the first observed failure without automatically retrying failed edit identities.
+`cancel()` discards queued edits but cannot cancel running writes; failed running work remains retryable.
+The page owns optimistic values and save feedback; the scheduler alone acknowledges edit identities.
+Its reactive pending state drives success feedback and instance-owned tab-close warnings; retry invokes the same flush operation.
+Internal route exits consult the same pending state and require confirmation; cancellation retains the page and its edits.
+Queued saves can start and running saves can finish while the destination loads; only actual page destruction cancels queued work.
+
+## Table controls and approval dialogs support keyboard use
+
+Overview search matches the displayed full name, partial names, and email.
+Overview and email-page inputs update immediately; their shared instance-owned helper applies text searches after 300 ms, cancelling replaced queries and timers on unmount.
+Status filters and inventory updates remain immediate and retain each page's existing matching rules.
+Native sort buttons expose the active direction through `aria-sort`.
+Assigned-slot dates remain neutral during SSR, then use the mounted browser's explicit IANA zone.
+
+The shared confirmation component uses a controlled native modal dialog.
+The browser owns initial focus, background inertness, and focus restoration; Escape requests cancellation through the existing callback.
+Closing or destroying the dialog does not implicitly confirm or cancel an action.
+Initial-send approval composes its existing count, warnings and actions into that same owner; sending disables actions and cancellation without adding another modal lifecycle.
+
+## The assignment grid uses the browser's day boundaries
+
+The grid resolves the browser's IANA time zone on mount, then uses it for day keys, headings, and slot ranges.
+SSR emits a waiting state rather than guessing the browser's zone.
+Desktop days occupy columns with shared index-aligned rows, including uneven cell heights; mobile completes each day before the next.
+Preference filtering, selection, loading, hover, and callbacks use document IDs even when numeric IDs differ.
+Public-booking formatting and reservation credits remain unchanged.
+
+The page and banner share one context-owned clock sample, so enabled controls, status text, and countdown cross the deadline together.
+The clock is unavailable during SSR, updates once per second after mount, and is disposed by its owning component.
+A standalone admin banner owns its own clock; no mutable time is shared across requests or route instances.
+
+## Relation declarations match shared targets
+
+Confirmations reference slots through `manyToOne`; history records reference bookings through `manyToOne`.
+Booking and confirmation retain their one-to-one link.
+The representative SQLite transition preserves existing records and links across restarts, with identical old/new generated schema metadata and no custom SQL migration required in that test.
+The official installed generator updated exactly the two corresponding TypeScript relation declarations.
+See [database transition and recovery instructions](../backend/database/README.md) for rehearsal prerequisites and native duplicate-create behavior.
+
+## Confirmation edits share one transaction
+
+```mermaid
+flowchart TB
+    subgraph Browser
+        View[Instance-owned edits]
+        Saved[Saved confirmation metadata]
+        Clock[Scoped deadline clock]
+        Queue[Debounced pending edits]
+        Clock --> View
+        Saved --> View
+        View -->|Approved intent| Queue
+    end
+    Action[Protected SvelteKit action]
+    Entry[Native admin create/upsert]
+    Response[Sanitized confirmation]
+    Graphql["Generated confirmation<br>GraphQL mutations"]
+    Blocked[Absent from schema]
+    Graphql --> Blocked
+    Queue --> Action
+    Action --> Entry
+    subgraph Transaction
+        Lock[Lock singleton config row]
+        Check[Deadline, ownership, capacity]
+        Save[Confirmation and sent reset]
+        History[Existing history writer]
+        Lock --> Check
+        Check -->|Changed fields| Save
+        Save --> History
+    end
+    Entry --> Lock
+    Check -->|No change| Response
+    History --> Response
+    Response --> Action
+    Action -->|Safe acknowledgment| Saved
+    Action -->|Matching edit only| Queue
+```
+
+Existing create/update controller actions call the focused assignment service.
+Application registration disables generated confirmation GraphQL writes so those resolvers cannot call Document Service around the transactional owner.
+Confirmation queries and unrelated GraphQL operations remain available under their existing grants; the [API reference](../backend/API-DOCUMENTATION.md#protected-operations-require-a-verified-admin-user) names the unavailable mutations and client migration requirement.
+The service reuses an existing booking confirmation, counts linked bookings rather than detached confirmations, and commits changed assignment/customization, sent-flag reset, and actor/before/after history together.
+Any database-write failure rolls back the transaction.
+Unchanged confirmation fields retain their sent flag and identity without a change-history entry.
+The public booking history path remains unchanged; confirmation content rendering now follows the shared pipeline described above.
+
+The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines wrapped assignment/customization patches and omitted-versus-empty semantics.
+The controller derives the actor from authenticated native user state; callers cannot supply actor, sent flag, rich-hint fields, or a replacement booking through this operation.
+Successful responses use Strapi's sanitized `{data,meta}` envelope with confirmation/slot identity and sent status.
+Missing authentication, non-admin access, invalid input/configuration, missing records, capacity rejection, and unexpected failures have distinct safe responses.
+
+Tests execute actual controllers/services against disposable SQLite with supplied authenticated state, including rollback and native registration after restart.
+HTTP/JWT middleware, body-parser ordering, runtime grants, and PostgreSQL row-lock behavior remain unverified.
+The browser submits `bookingId` and `timeSlotId` to `?/saveAssignment`; an empty slot represents unassignment.
+The action authenticates before parsing, invokes the transactional create/upsert operation, and returns only persisted identity/status or a fixed safe failure.
+Mutation-time 401/403 responses retain their authentication/permission status with fixed guidance; the action neither forwards upstream bodies nor automatically replays writes.
+The browser decodes SvelteKit's action result with `deserialize`, never reads token cookies, and does not choose a confirmation ID or perform a separate sent-flag reset.
+
+Dialog approval stages intent only; cancellation restores the checkbox, failed saves retain pending intent and sent status, and successful acknowledgments update metadata without replacing newer optimistic selections.
+Grid rows and approval messages share `getBookingName`, preserving partial names and using `Unbenannt` for missing names; email fallback and cancellation behavior are unchanged.
+Native disabled controls enforce view-only mode for keyboard and pointer interaction.
+The approved obsolete store transport/batch, standalone reset/browser-confirm, and global unload APIs were replaced after behavioral coverage passed.
+
+## Customization autosave preserves newer field edits
+
+`EmailWizard` stages approved override/hint changes through the same scheduler as assignment; the protected `saveCustomization` action forwards only the field patch and booking identity to the shared mutation.
+The action compares the page's captured `expectedOwnerId` with the authenticated user before forwarding a write; a mismatch returns 409 without revoking the current session.
+Per-field edit identities prevent an older acknowledgment from clearing newer input or replaying an already-acknowledged sibling field.
+The selection context retains only unsynced customization fields; the page's canonical booking array owns acknowledged fields and sent status through its wizard binding.
+Customizer values and preview warnings fall back to that canonical data, with explicit empty edits taking precedence.
+Accepted typing leaves the native control value and caret alone; rejected or approval-pending input restores the controlled display.
+Pending, saving, success, and actionable failure feedback follow the scheduler, and preview/send navigation waits for a successful flush of queued and in-flight writes.
+Failed saves remain retryable without silently clearing the sent flag or newer input.
+
+## Draft recovery is scoped to the verified account
+
+The authenticated layout alone activates the draft owner, using the server-verified user ID.
+The wizard backs up unsynced field values and edit versions before network writes under `kjg:admin-customization:` keys scoped to account and booking.
+Records contain no credentials, complete bookings, or saved confirmation snapshots.
+Same-account login after expiry retains recovery data; explicit logout and account switching purge workflow drafts without touching unrelated storage.
+Initialization discovers foreign-account records even after an interrupted purge removed the owner marker.
+
+Recovery reuses the existing field-edit owner and scheduler.
+Unavailable bookings, closed deadlines, and pending sent-change approval defer only affected bookings; unrelated editing and dispatch remain usable.
+A successful server acknowledgment retires matching in-memory edits independently of browser cleanup.
+Failed version-matched cleanup has its own retry and never resends acknowledged network fields.
+
+Logout checks instance-scoped live scheduler callbacks as well as stored drafts before retiring editors, so a failed backup cannot bypass discard approval.
+Internal wizard navigation also warns when edits lack a current backup or acknowledged drafts still need cleanup.
+Storage events and a native, metadata-only `BroadcastChannel` retire old-owner editors in other open pages; they do not replicate edits or coordinate authentication.
+Storage failures remain visible and do not prevent native logout; the UI gives recovery or manual-cleanup guidance rather than claiming a safe backup or complete purge.
+
+## Delivery recovery never automatically resends
+
+```mermaid
+flowchart TB
+    Outcomes[Projected send outcomes]
+    Evidence[Retain delivery evidence]
+    Ordinary[Ordinary retry candidates]
+    Unresolved[Unresolved delivery]
+    Identity[Success awaiting identity]
+    Check[Protected status action]
+    Native[Native booking inventory]
+    Canonical[Canonical booking data]
+    Risk[Duplicate-risk confirmation]
+    Send[Protected send action]
+    Outcomes --> Evidence
+    Evidence -->|Known failure, no prior risk| Ordinary
+    Evidence -->|Unresolved earlier delivery| Unresolved
+    Evidence -->|Success, identity available| Canonical
+    Evidence -->|Success, identity unavailable| Identity
+    Identity --> Check
+    Unresolved -->|Online or manual check| Check
+    Check --> Native
+    Native -->|Status and identity| Check
+    Check -->|Merge available status| Evidence
+    Unresolved --> Risk
+    Risk -->|Explicit approval| Send
+    Ordinary --> Send
+    Send --> Outcomes
+```
+
+The wizard projects only requested booking outcomes and preserves valid successes when another result is missing or malformed.
+Known pre-dispatch rejection permits ordinary retry only without earlier unresolved delivery; a later rejected resend cannot resolve that earlier risk.
+Acknowledged success remains protected while missing canonical confirmation identity awaits a status read, including failed or incomplete reads.
+Reset and reselection cannot discard either retained uncertainty or that positive delivery evidence.
+Reconciliation reads available saved status; a true flag resolves uncertainty without claiming which delivery attempt succeeded.
+The results view separates ordinary retry from a duplicate-risk-confirmed resend and disables repeated dispatch while requested saves flush or sending is pending.
+Every send path retains the reviewed-zone and successful-autosave requirements.
+
+Delivery outcomes remain in the current wizard instance, not a durable send ledger.
+After reloading or opening another page, check saved sent status before manually retrying a potentially interrupted send.
+The [implementation plan](../tasks/0005-admin-booking-management.md#phase-4-batch-sending-and-failure-recovery) owns final recovery acceptance.
+
+## Fixtures do not prove deployment behavior
+
+Admin browser fixtures must configure an isolated backend origin before frontend startup, assert expected traffic, and fail on occupied ports rather than use another service.
+They must authenticate through application routes and provide nonempty booking data.
+Email verification will use deterministic transport doubles for content, rejection, partial failure, and uncertain delivery; no external SMTP delivery is required for those tests.
+
+The [implementation plan](../tasks/0005-admin-booking-management.md) is the source of truth for current acceptance status and verification results.
+Tests use synthetic fixtures and transport doubles; they do not establish actual SMTP delivery, deployed HTTPS/cookies, least-privilege runtime grants, PostgreSQL migration/concurrency, or production performance.
+Disposable SQLite tests verified real-Strapi persistence across recreation and transaction rollback, but used synthetic configuration and application-level effect guards rather than an OS sandbox.
+Production remains PostgreSQL; rehearse its upgrade with representative restored data using the [database guide](../backend/database/README.md).
+
+## Coverage is collected once per environment
+
+The frontend uses standard Vitest blob reports: browser and Node/SSR tests execute once each, then report-only merging enforces the existing per-file gates.
+Svelte components and the public reactive stores named in the [verification policy](../tasks/0005-admin-booking-management.md#verification-policy) have browser-owned coverage; shared logic retains credit from both environments.
+SSR behavioral assertions still execute, but their component counters do not enter the merge.
+No custom provider or counter rewriting is used.
+The [frontend test guide](../frontend/README.md#check-and-test) defines the commands; the implementation plan records verification results and remaining gates.

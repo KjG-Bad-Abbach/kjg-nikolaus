@@ -4,33 +4,47 @@
 
 Build an admin interface within the existing SvelteKit frontend to manage bookings after the route planning deadline. Admins can view booking completion status, assign final time slots using an interactive grid UI, customize confirmation text, and send confirmation emails to families. Authentication uses Strapi's Users & Permissions plugin with a custom "admin" role. The system uses HTTP-only cookies via SvelteKit server routes with `adapter-node`.
 
+The [core implementation plan](0005-admin-booking-management.md) defines authentication, assignment and delivery contracts.
+The [overview and language plan](0012-admin-overview-workflow-and-language.md) defines the consolidated admin interface and its verification.
+
 ## Context
 
 - The public booking flow allows families to select up to `max_time_slots` time preferences (overbooking)
 - After the `route_planning_deadline`, admins need to assign one final time slot per booking
-- Backend schema was extended in commits `6b82d05` and `06a3447`:
-  - `booking-confirmation` is now a **separate collection type** (not component) for fine-grained permissions
-  - Fields: `assigned_time_slot`, `assigned_time_slot_overwrite`, `additional_hint_type`, `additional_hint_text`, `additional_hint_rich`, `confirmation_sent`
-  - Config fields added: `confirmation_email_subject_template`, `confirmation_email_body_template`
-- Existing SvelteKit frontend (`frontend/`) provides reusable components, stores, and utilities
-- Frontend currently uses `@sveltejs/adapter-static` which will be migrated to `@sveltejs/adapter-node` for server-side authentication
-- **Architecture**: SvelteKit powers admin routes (`src/routes/admin/*`); in `frontend/`
+- The backend represents `booking-confirmation` as a collection type with assignment, customization, and sent-state fields.
+- The SvelteKit frontend uses `@sveltejs/adapter-node` for server-side authentication and protected admin routes.
+- The current runtime, schema, and deployment-rehearsal state is tracked in the [implementation plan](0005-admin-booking-management.md).
 
 ## Goals (Acceptance criteria)
 
 ### Admin Authentication
 - Admins log in via Strapi Users & Permissions with custom "admin" role
-- Role has permissions: `booking` (find, findOne), `booking-confirmation` (find, findOne, create, update), `time-slot` (find, findOne), `config` (find), custom endpoint `sendConfirmationEmails`
-- JWT stored in HTTP-only cookies via SvelteKit server route
-- SvelteKit layout validates JWT and role on every request
-- Client-side stores cache user data for UI reactivity
+- Role has permissions: `booking` (find, findOne), `booking-confirmation` (find, findOne, create, update), `time-slot` (find, findOne), `config` (find), and the custom send/preview controller actions; `sendEmails` is the routed send action, while `sendConfirmationEmails` is a service method
+- Native Strapi refresh sessions own persistent session state; access/refresh tokens are held in frontend-origin HTTP-only cookies managed by SvelteKit, without a separate frontend session database
+- Each protected server entrypoint validates JWT and role; a parent layout alone does not authorize independent loads or actions
+- Client-side stores cache sanitized user/status data for UI reactivity, never credentials or authorization decisions
+- Native post-login role rejection and logout follow the current plan's explicitly scoped, best-effort cleanup contract; no all-session fallback, custom session manager, or claim of immediate access-token revocation
 
-### Booking Dashboard
-- Display all bookings in a sortable table with columns: Name, Email, Status, Assigned Slot, Confirmation Sent
+### Admin Overview
+- `/admin` contains work-focus cards, read-only time-slot availability and the booking table, in that order
+- Booking search and filters appear with the table below the time slots
+- Display all bookings with separate street-address, selected-slot, contact, gift-location and child completion columns alongside name, email, overall status, assigned slot and confirmation status
+- Data-step badges are green when complete, orange when partial and absent when empty; selected slots retain the configured selected/required count
+- Family-data columns run left to right by deadline: address and preferred slots first, then name, email, contact completeness, gift location and children; admin workflow columns follow
 - Status computed using existing `derivedStores.isRoutePlanningFilled` and `derivedStores.isEverythingFilled` logic
-- Visual indicators: ✓ (green), ⚠ (yellow), ✗ (red)
+- Overall-status indicators: ✓ (green), ⚠ (yellow), ✗ (red); data-step badges retain their separate complete/partial meaning
 - Search/filter capabilities by name, email, status
-- Fetch all bookings with `populate=*` to get relations
+- Load the complete paginated booking collection with required relations through the shared authenticated layout read
+- The removed dashboard route has no redirect or duplicate booking page
+
+### Shared Deadlines and Work Focus
+- Both route-planning and final-change deadlines appear in one compact summary on every authenticated admin page
+- Each card shows complete, partial and empty booking counts: planning data for the planning card, all required booking data for the final card
+- Upcoming deadlines are neutral/blue; passed deadlines are muted grey and explicitly marked as expired
+- Green denotes completed work, not deadline expiry; orange indicates an actionable warning or outstanding work
+- Family-data column tints distinguish the active deadline from fields already closed to family editing; completion badges retain their independent meaning
+- Overview cards derive recommendations from existing deadline and booking-state rules without changing permissions or action eligibility
+- All app-owned admin interface text is German; public booking behavior and stored content remain unchanged
 
 ### Time Slot Assignment UI
 - **View-only mode before deadline**: Grid visible but editing disabled
@@ -45,7 +59,7 @@ Build an admin interface within the existing SvelteKit frontend to manage bookin
 - **Tab close warning**: Browser warns if unsaved changes exist
 - **Loading indicator**: Spinner shows during save operations
 - Visual feedback: assigned = `confirmation.assigned_time_slot !== null`
-- **Deadline banner**: Countdown to `route_planning_deadline` shown at top of admin pages
+- The shared summary distinguishes route planning from the final-change deadline; assignment editability still follows the route-planning gate
 
 ### Confirmation Email Workflow
 - Admin selects bookings individually or "select all visible" (respects current filter)
@@ -62,6 +76,8 @@ Build an admin interface within the existing SvelteKit frontend to manage bookin
 - `confirmation_sent` flag set to `true` in `booking-confirmation` (NOT booking) after successful send
 - UI shows which confirmations have been sent
 - Email preview available before sending
+- Preview is informational under last-write-wins; dispatch uses current saved data, not a frozen preview snapshot
+- Autosave completion, account-scoped draft recovery, and interrupted-dispatch recovery follow Phases 2–4 of [the current plan](0005-admin-booking-management.md#implementation-phases)
 
 ### UI Constraints
 - Desktop-only (≥1280px width), mobile/tablet on best effort using responsive design
@@ -81,16 +97,15 @@ Build an admin interface within the existing SvelteKit frontend to manage bookin
 ### Architecture
 
 **Frontend**:
-- Extend existing SvelteKit frontend with protected admin routes (`/admin/*`) using file-based routing
-- Migrate from `@sveltejs/adapter-static` to `@sveltejs/adapter-node` for server-side authentication with HTTP-only cookies
-- SvelteKit server routes handle authentication (`/admin/login/+page.server.ts`, `/admin/+layout.server.ts`)
-- Client-side stores manage reactive UI state
+- The existing SvelteKit frontend serves protected admin routes (`/admin/*`) with `@sveltejs/adapter-node`.
+- SvelteKit server routes validate sessions and manage HTTP-only cookies; each protected entrypoint enforces authorization.
+- Component and context instances own mutable client interaction state; credentials and authorization decisions stay server-side.
 
 **Backend**:
-- Use existing Strapi 5 with custom "admin" role already created
-- Add custom endpoint `POST /api/booking-confirmations/send-emails` for sending confirmation emails
-- Add custom controller method `update` for booking-confirmation with server-side deadline enforcement
-- Follow same pattern as existing `sendVerificationEmail` for email rendering
+- Strapi requires a configured custom admin role; verify least-privilege grants in the deployment environment.
+- The booking-confirmation API provides protected preview, send, create, and update operations.
+- Assignment mutations enforce the deadline and transactional history rules in the [current implementation plan](0005-admin-booking-management.md).
+- The shared confirmation renderer serves preview and delivery; email transport is not required for deterministic rendering tests.
 
 **Why This Approach**:
 - **SvelteKit reuse**: Avoids separate admin app (React/Vue) which would add maintenance overhead
@@ -100,28 +115,7 @@ Build an admin interface within the existing SvelteKit frontend to manage bookin
 
 ### Email Template Placeholders
 
-The confirmation email supports these placeholders (replace via ParameterReplacer):
-
-**Simple Placeholders**:
-- Contact: `{{first_name}}`, `{{last_name}}`, `{{email}}`, `{{phone_number}}`
-- Address: `{{street}}`, `{{house_number}}`, `{{zip_code}}`, `{{place}}`, `{{present_location}}`
-- Time: `{{assigned_time_slot}}` (formatted or overwritten), `{{assigned_time_slot_overwrite}}`
-- Children: `{{children_count}}`, `{{children_names}}` (comma-separated), `{{children_list}}` (HTML `<ul>`)
-- Hints: `{{additional_hint}}` (plain text → HTML with `<br />` for newlines)
-- Status: `{{booking_status}}`, `{{missing_info_warning}}`, `{{route_planning_deadline}}`, `{{final_deadline}}`
-- Actions: `{{booking_url}}`, `{{button('text')}}`
-
-**Complex Placeholders** (pre-computed as HTML before ParameterReplacer):
-- `{{booking_summary}}`: Complete HTML summary of all booking fields (contact, address, time, children, notes)
-- `{{warnings_list}}` / `{{todo_list}}`: HTML list of missing information and action items based on completion status
-
-**Warnings Logic** (for `{{warnings_list}}`):
-- Missing contact details: "Kontaktdaten unvollständig"
-- Missing address: "Adresse fehlt oder ist unvollständig"
-- Missing children: "Keine Kinder angegeben"
-- Incomplete child details: "Bitte ergänze noch fehlende Kinder-Details"
-- Missing time slots: "Zeitslot-Präferenzen fehlen"
-- Missing present_location: "Ort für Geschenke-Präsentation fehlt"
+The [central template placeholder reference](../docs/template-placeholders.md) defines supported names, verification/confirmation and subject/body availability, generated content, and examples.
 
 ### Data Schemas
 
@@ -129,7 +123,7 @@ The confirmation email supports these placeholders (replace via ParameterReplace
 ```
 {
   booking: Relation<oneToOne, Booking>,
-  assigned_time_slot: Relation<oneToOne, TimeSlot>,
+  assigned_time_slot: Relation<manyToOne, TimeSlot>,
   assigned_time_slot_overwrite: string | null,
   additional_hint_type: Enum<'text' | 'rich'>,  // Default: 'text'
   additional_hint_text: string | null,
@@ -161,6 +155,7 @@ Request:
 ```json
 {
   "bookingIds": ["id1", "id2"],
+  "timeZone": "Europe/Berlin",
   "customizations": {
     "id1": {
       "assigned_time_slot_overwrite": "Freitag 5.12. um 19:30 Uhr",
@@ -181,13 +176,20 @@ Response:
 ```
 
 **Endpoint: `PUT /api/booking-confirmations/:id`**
-- Validates `route_planning_deadline` before allowing updates
-- Returns 403 if before deadline
-- Otherwise, proceeds with standard update
+- Applies the shared authorization and transactional mutation/history rules in Phase 2 of [the current plan](0005-admin-booking-management.md#phase-2-persistent-slot-assignment-and-reassignment), also used for confirmation creation.
+- Returns 403 until strictly after `route_planning_deadline`; missing or invalid deadline configuration fails closed.
+
+**Endpoint: `POST /api/booking-confirmations/preview-email`**
+- Protected, side-effect-free rendering; request and response defined in Phase 3 of [the current plan](0005-admin-booking-management.md#phase-3-confirmation-customization-and-accurate-preview).
+- Preview and sending use the requesting browser's IANA `timeZone`; `Europe/Berlin` above is an example, not a fixed event-zone setting.
+- Send results retain `success` and `error` and may add `deliveryUncertain: true`; such outcomes require an explicit duplicate-risk warning before resend.
+- Lost dispatch responses with unknown outcomes use the same uncertainty policy; reconcile available sent status before offering warned resend of unresolved bookings.
 
 **Existing Endpoints** (Strapi built-in):
 - `POST /api/auth/local` - Login (returns JWT)
 - `GET /api/users/me` - Get current user
+- `GET /api/auth/sessions` - Identify and inspect the authenticated user's native sessions
+- `POST /api/auth/logout` - Attempt explicitly device-scoped native logout; verification and concurrency limits follow the current plan
 - `GET /api/bookings?populate=*` - Fetch all bookings with relations
 - `GET /api/time-slots` - Fetch all time slots
 - `GET /api/config` - Fetch config
@@ -195,7 +197,7 @@ Response:
 **SvelteKit Routes** (new):
 - `POST /admin/login` - Login handler (sets HTTP-only cookie)
 - `POST /admin/logout` - Logout handler (clears cookie)
-- All `/admin/*` routes protected by `+layout.server.ts`
+- All protected `/admin/*` entrypoints enforce the shared authentication policy in the current plan
 
 ### SvelteKit Route Structure
 
@@ -205,34 +207,34 @@ frontend/src/routes/
   +page.svelte                            - Public booking form
   admin/
     +layout.svelte                        - Admin layout (client UI shell)
-    +layout.server.ts                     - Admin auth guard (server-side)
+    +layout.server.ts                     - Auth and shared booking/config reads
+    +page.svelte                          - Overview, inventory and booking table
+    +page.server.ts                       - Protected overview reads
     login/
       +page.svelte                        - Login form (client)
       +page.server.ts                     - Login handler (server sets cookie)
-    dashboard/
-      +page.svelte                        - Booking list/table
-      +page.server.ts                     - Fetch bookings (server-side)
     assign-slots/
       +page.svelte                        - Time slot assignment grid
-      +page.server.ts                     - Fetch bookings + time slots
+      +page.server.ts                     - Read slots; reuse parent bookings/config
     send-emails/
       +page.svelte                        - Confirmation email workflow
-      +page.server.ts                     - Fetch bookings, handle send
+      +page.server.ts                     - Reuse parent data; protected email actions
 ```
 
 ### Component Hierarchy
 
 ```mermaid
 flowchart TD
-    AdminLayoutServer["/admin/+layout.server.ts<br/>(Auth validation)"] --> AdminLayout["/admin/+layout.svelte<br/>(UI shell)"]
+    AdminLayoutServer["/admin/+layout.server.ts<br/>(Auth and shared reads)"] --> AdminLayout["/admin/+layout.svelte<br/>(UI shell)"]
+    AdminLayout --> DeadlineSummary["DeadlineSummary.svelte"]
     AdminLayout --> LoginPage["/admin/login/+page.svelte"]
-    AdminLayout --> Dashboard["/admin/dashboard/+page.svelte"]
+    AdminLayout --> Overview["/admin/+page.svelte"]
     AdminLayout --> AssignSlots["/admin/assign-slots/+page.svelte"]
     AdminLayout --> SendEmails["/admin/send-emails/+page.svelte"]
 
-    Dashboard --> BookingTable["BookingTable.svelte"]
-    BookingTable --> BookingRow["BookingRow.svelte (repeatable)"]
-    BookingRow --> StatusBadge["StatusBadge.svelte"]
+    Overview --> Inventory[Read-only slot inventory]
+    Overview --> BookingTable["BookingTable.svelte"]
+    BookingTable --> StatusBadge["StatusBadge.svelte"]
 
     AssignSlots --> DeadlineGate["DeadlineGate.svelte<br/>(blocks if before deadline)"]
     DeadlineGate --> TimeSlotGrid["TimeSlotGrid.svelte"]
@@ -246,18 +248,11 @@ flowchart TD
     EmailWizard --> EmailPreview["EmailPreview.svelte"]
 ```
 
-### State Management
+### State ownership
 
-**New Stores**:
-- `adminAuthStore`: Manages login, logout, user state, cookie persistence
-- `adminBookingsStore`: Manages bookings data, assignments, confirmation-sent updates
-- `derivedStores.canAdminAssignSlots`: Computed from `route_planning_deadline` (true if past deadline)
-
-**Assignment Grid State**:
-- Local Map: `bookingId → timeSlotId`
-- Auto-save: Debounced 2s delay
-- Unsaved changes: Browser `beforeunload` handler
-- Loading tracking: Set of bookingIds currently saving
+SvelteKit owns credential cookies and server-side session verification.
+Protected loads use request-scoped data; mutable assignment, selection, and customization state belongs to component or context instances, not process-global stores.
+The current implementation plan defines which proposed state helpers remain and the required autosave, recovery, and navigation behavior.
 
 ## Performance and Complexity
 
@@ -295,7 +290,8 @@ flowchart TD
 
 **Deployment**:
 - Docker stack updated to use `adapter-node` build
-- Environment variables: `PORT=3000`, `ORIGIN` (CSRF protection), `VITE_API_BASE_URL`
+- Runtime variables: `EXTERNAL_FRONTEND_URL`, `PUBLIC_EXTERNAL_API_BASE_URL`, `INTERNAL_API_BASE_URL` and optional `PUBLIC_EXTERNAL_API_TOKEN`; Compose derives framework `ORIGIN` and the default internal service address
+- Standalone Node deployments supply the internal API URL explicitly; no static configuration or localhost fallback
 
 ## Security, Privacy, and Compliance
 
@@ -306,8 +302,9 @@ flowchart TD
 - **Data Leakage**: Admin role access to all bookings is expected; role tightly controlled
 
 **Security Measures**:
-- JWT expiration: 7 days (configurable in Strapi)
-- HTTP-only cookies (XSS-proof)
+- Session lifetime and rotation policy: [shared authentication contract](0005-admin-booking-management.md#authentication-and-time-zone-contracts); native compatibility and lifecycle behavior verified in Phase 1
+- Logout attempts scoped native refresh-session revocation and clears frontend cookies; failed or unconfirmed cleanup is reported, and issued access tokens retain their native validity
+- HTTP-only cookies prevent JavaScript cookie reads, not all XSS attacks
 - SameSite=Strict cookie attribute
 - HTTPS required in production
 - Server-side deadline enforcement in controller
@@ -331,25 +328,18 @@ flowchart TD
 - Backend: Vitest with mocked Strapi services
 - Frontend: Vitest + Svelte Testing Library with mocked SvelteKit environment
 - E2E: Playwright
-- Coverage thresholds: 90% branches, 85% functions/lines/statements; but aim for 100% branch coverage
+- Coverage policy: [current implementation plan](0005-admin-booking-management.md#verification-policy); retain existing global gates and require at least 90% branch coverage for changed admin production files
 
-**Unit Test Coverage**:
-- **Components**: BookingTable, TimeSlotGrid, BookingCheckboxGroup, EmailWizard, StatusBadge, DeadlineGate, AutoSaveIndicator, ConfirmDialog, BookingCounter
-- **Stores**: adminAuthStore, adminBookingsStore, derivedStores.canAdminAssignSlots
-- **Utilities**: assignment logic, debounce, beforeunload handler, showConfirmDialog
-
-**Backend Test Coverage**:
-- `sendConfirmationEmails`: all placeholders, error cases (missing slot, booking not found), partial failures
-- Newline → `<br />` conversion
-- Complex placeholder rendering (`{{booking_summary}}`, `{{warnings_list}}`)
-- Permission tests (admin can/cannot, public cannot)
-- Server-side deadline enforcement
+**Current coverage**:
+- Frontend component and server tests live beside their sources; browser regressions live in `frontend/e2e/`.
+- Backend API and service tests live under `backend/tests/api/` and `backend/tests/services/`.
+- The [current implementation plan](0005-admin-booking-management.md#verification-policy) owns required coverage gates and outstanding scenarios.
 
 **E2E Scenarios** (Playwright):
 1. Admin login (valid/invalid credentials, HTTP-only cookie)
 2. Booking dashboard (display, status badges, search, filter)
 3. Time slot assignment (view-only before deadline, interactive after, confirmation-sent warning, auto-save, tab close warning, reassignment)
-4. Confirmation emails (selection, counter, customization, preview, send, Mailhog verification)
+4. Confirmation emails (selection, counter, customization, preview, send, deterministic transport-double verification; unavailable Mailhog delivery remains unverified)
 
 **Edge Cases**:
 - No bookings, all incomplete bookings
@@ -366,267 +356,42 @@ flowchart TD
 
 ## Rollout and Monitoring
 
-**Deployment Phases**:
-1. **Backend**: Write tests → implement service → add controller/route → configure permissions → verify coverage → test with Mailhog → deploy
-2. **Frontend**: Write tests → migrate adapter → implement routes/components → add stores → integration tests → verify coverage → deploy to staging
-3. **Staging Validation**: Automated tests (unit, E2E, performance), manual QA (all workflows, email rendering, deadline enforcement, counter, auto-save)
-4. **Production**: Update Docker config, environment variables, monitor logs/latency, track coverage in CI/CD, train admins
-
-**Migration Steps**:
-- Manually add email templates in Strapi admin (Content Manager → Config)
-- Test data migration (existing bookings without confirmation → `null` values acceptable)
-- Optional feature flag: `ENABLE_ADMIN_UI` to hide routes until ready
-
-**Monitoring**:
-- **Metrics**: Admin login attempts, assignment updates, email send requests, API errors, auto-save performance
-- **Logging**: Admin actions (login, assignments, emails), email delivery status, validation errors
-- **Alerts**: Email send failure >10%, API response >2s (P95), auth failures >5/5min, auto-save failures >5%
-
-**Rollback Plan**:
-- Disable admin routes via feature flag or Nginx/Caddy
-- Revert frontend deployment (Docker image)
-- Backend changes backward-compatible
-- Can revert to `adapter-static` if needed
+Use the [current implementation plan](0005-admin-booking-management.md) for remaining deployment acceptance criteria and verification.
+Before rollout, rehearse schema synchronization and data preservation on a restored PostgreSQL copy using the [database guide](../backend/database/README.md).
+Retain matching previous application artifacts and configuration for rollback; do not assume schema changes are backward-compatible.
 
 ## Risks and Mitigations
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | Admin credentials compromised | High | HTTP-only cookies, JWT expiration, audit logs, HTTPS, strong password policy |
-| Email send failures | Medium | Per-booking error reporting, retry mechanism, Mailhog testing, email queue monitoring |
+| Email send failures | Medium | Per-booking error reporting, retry mechanism, deterministic transport tests, and separate verification of real delivery |
 | Grid UI performance | Medium | Performance budgets, auto-save debouncing, virtual scrolling if needed |
 | Concurrent assignment conflicts | Low | Document "last write wins", add "Last edited" indicator in v2 |
 | Deadline misconfiguration | Medium | Validate deadlines in Strapi admin, countdown in UI, server-side enforcement |
 | `additional_hint_text` XSS | Medium | Plain text only, safe `<br />` replacement, no raw HTML |
-| Auto-save data loss | Medium | 2s debounce (short), tab close warning, consider localStorage backup in v2 |
-| Adapter migration issues | High | Test thoroughly in staging, rollback plan to `adapter-static` |
-| Email template placeholders incorrect | Medium | Email preview before send, validate in tests, Mailhog verification |
+| Auto-save data loss | Medium | 2s debounce, visible pending/failure states, tab close warning, and account/booking-scoped unsynced customization drafts in v1; see current plan |
+| Email template placeholders incorrect | Medium | Preview and deterministic rendering tests; verify real delivery separately in an approved environment |
 
-## Open Questions
+## Remaining deployment decision
 
-1. **Audit Trail for Assignment Changes** ✓ **RESOLVED**
-   - Decision: YES, log in `booking-history`. Since `booking-confirmation` is collection type, Strapi auto-tracks `createdAt`, `updatedAt`, `createdBy`. Consider lifecycle hooks for history entries.
-
-2. **Deadline Countdown Banner** ✓ **RESOLVED**
-   - Decision: YES, include in v1 (DeadlineBanner.svelte in admin layout)
-
-3. **Email Template Configuration Validation** ✓ **RESOLVED**
-   - Decision: Fall back to defaults if templates empty. Show warning but don't block sending.
-
-4. **"Select All Visible" Scope** ✓ **RESOLVED**
-   - Decision: Select only visible bookings (respects filter). Counter: "X selected (Y assigned / Z with slots / W total)"
-
-5. **Adapter Node Deployment Configuration** ✓ **RESOLVED**
-   - Decision: Update Dockerfile to use `adapter-node` build, docker-compose.yml to expose port 3000, add `PORT` and `ORIGIN` env vars
-
-6. **Confirmation-Sent Warning** ✓ **RESOLVED**
-   - Decision: Warn before changing ANY booking-confirmation field if `confirmation_sent = true`. Show dialog, if proceed → reset to false.
-
-7. **Data Migration for booking-confirmation** ⚠ **PENDING**
-   - Question: Existing bookings with old confirmation component need migration?
-   - Answer: Strapi schema migration should handle automatically. Test with existing DB.
-   - Owner: Backend/DevOps Team
-   - Due: Before staging deployment
+Exercise schema synchronization and data preservation against a restored PostgreSQL database matching the deployment version before rollout.
+SQLite tests do not establish PostgreSQL migration, locking, or concurrency behavior.
+Follow the [database rehearsal and recovery guide](../backend/database/README.md); no automatic-migration guarantee is assumed.
 
 ## References
 
-- [Backend Commit 6b82d05](../last_git_commit.patch) - Confirmation component and fields
-- [Backend Commit 06a3447](../last_git_commit_switch.patch) - Switched to collection type
+- [Current admin implementation plan](0005-admin-booking-management.md)
+- [Database rehearsal and recovery guide](../backend/database/README.md)
 - [SvelteKit Adapter Node Docs](https://kit.svelte.dev/docs/adapter-node)
 - [SvelteKit Hooks Docs](https://kit.svelte.dev/docs/hooks)
 - [Svelte Migration Spec](04-SPEC-svelte-migration.md)
-- [SummaryStep Component](../frontend/src/lib/components/steps/SummaryStep.svelte) - Status logic reference
-- [Derived Stores](../frontend/src/lib/stores/derivedStores.svelte.ts)
-- [Booking Service](../backend/src/api/booking/services/booking.ts) - `sendVerificationEmail` pattern
+- [Admin routes and components](../frontend/src/routes/admin/)
+- [Booking confirmation API](../backend/src/api/booking-confirmation/)
 - [Strapi Users & Permissions Docs](https://docs.strapi.io/dev-docs/plugins/users-permissions)
 - [Strapi Node Requirements](https://docs.strapi.io/dev-docs/installation/cli#preparing-the-installation)
-- [CLAUDE.md](../CLAUDE.md) - Project conventions
 
 ## Implementation Phases
 
-The phase breakdown below is historical and superseded by [the current implementation plan](0005-admin-booking-management.md).
-Use that plan for implementation order and completion tracking; the requirements above remain authoritative for product behavior.
-
-This feature is complex enough to benefit from phased implementation. Each phase is independently testable and deployable, delivering incremental value.
-
-### Phase 1: Backend Foundation & Authentication
-
-**Input**:
-- Existing Strapi 5 backend with `booking-confirmation` schema
-- Existing admin role and permissions
-- Reference implementation: `sendVerificationEmail` pattern
-
-**Output**:
-- Custom endpoint `POST /api/booking-confirmations/send-emails` fully implemented
-- Custom controller method `update` with server-side deadline enforcement
-- Email rendering logic: all placeholders (simple + complex)
-- Backend tests: 90% branch coverage for email service
-- Permission tests: admin can/cannot, public cannot
-- Documentation: API contract examples, test coverage report
-
-**Dependencies**:
-- Strapi 5 backend running
-- Email config (Mailhog for dev, SMTP for prod)
-- Config templates: `confirmation_email_subject_template`, `confirmation_email_body_template`
-
-**Scope**: Medium
-- ~3-5 days for TDD implementation
-- Service method, controller, routes, tests
-- Mailhog verification
-
-**Success Criteria**:
-- All E2E email tests pass (placeholders render correctly)
-- Permission tests pass (admin only)
-- Deadline enforcement tests pass (403 before deadline)
-- Emails received in Mailhog with correct HTML/Markdown
-
----
-
-### Phase 2: Frontend Infrastructure & Authentication
-
-**Input**:
-- Phase 1 backend (authentication endpoints)
-- Existing SvelteKit frontend with `adapter-static`
-
-**Output**:
-- Migrated to `@sveltejs/adapter-node`
-- Admin routes structure: `/admin/login`, `/admin/+layout.server.ts`
-- `adminAuthStore`: login, logout, session management
-- HTTP-only cookie authentication working
-- Login page UI (simple form, error handling)
-- Auth guard: redirect to login if not authenticated
-- Docker configuration updated for `adapter-node`
-- Frontend tests: auth store, login flow
-
-**Dependencies**:
-- Phase 1 backend (for `/api/auth/local`)
-- Docker environment for testing
-
-**Scope**: Medium
-- ~3-5 days for TDD implementation
-- Adapter migration, auth routes, stores, tests
-- Docker build verification
-
-**Success Criteria**:
-- Admin can log in and JWT stored in HTTP-only cookie
-- Unauthenticated users redirected to login
-- Auth guard works on all `/admin/*` routes
-- Tests pass: login success/failure, cookie persistence
-- Docker build successful with `adapter-node`
-
----
-
-### Phase 3: Dashboard & Time Slot Assignment Grid
-
-**Input**:
-- Phase 2 frontend (authenticated admin routes)
-- Phase 1 backend (API endpoints)
-- Existing stores: `derivedStores.isRoutePlanningFilled`, `derivedStores.isEverythingFilled`
-
-**Output**:
-- Booking dashboard: table, search, filter, status badges
-- `adminBookingsStore`: fetch, update assignments
-- Time slot assignment grid:
-  - View-only before deadline, editable after
-  - Checkboxes with max limit per slot
-  - Hover highlighting across slots
-  - Gray-out assigned bookings
-  - Auto-save (2s debounce)
-  - Tab close warning
-  - Loading indicators
-- `derivedStores.canAdminAssignSlots`
-- DeadlineBanner component (countdown)
-- Frontend tests: all components, stores, assignment logic
-- E2E tests: dashboard, grid interaction, auto-save
-
-**Dependencies**:
-- Phase 2 (auth working)
-- Phase 1 (API endpoints for assignments)
-
-**Scope**: Large
-- ~7-10 days for TDD implementation
-- Multiple complex components
-- Grid layout with responsive design
-- Auto-save state management
-- Comprehensive E2E scenarios
-
-**Success Criteria**:
-- Dashboard displays all bookings with correct status
-- Search/filter works correctly
-- Grid renders responsive (desktop + mobile)
-- Checkboxes enforce max limit per slot
-- Hover highlighting works
-- Auto-save persists assignments within 2s
-- Tab close warning appears on unsaved changes
-- View-only mode before deadline enforced
-- Tests pass: 90% branch coverage for grid components
-
----
-
-### Phase 4: Confirmation Email Workflow & Polish
-
-**Input**:
-- Phase 3 frontend (dashboard + grid working)
-- Phase 1 backend (email endpoint)
-- Email preview functionality
-
-**Output**:
-- Email wizard UI: selection, customization, preview, send
-- Selection counter: "X selected (Y assigned / Z with slots / W total)"
-- Per-booking customization: `assigned_time_slot_overwrite`, `additional_hint_text`
-- Email preview (rendered HTML with all placeholders)
-- Confirmation-sent warning system (for all field changes)
-- Send workflow: batch email, per-booking results
-- UI polish: responsive design, error states, loading states
-- E2E tests: email workflow, Mailhog verification
-- Performance testing: 200 bookings load test
-
-**Dependencies**:
-- Phase 3 (grid and dashboard working)
-- Phase 1 (email endpoint)
-- Mailhog for testing
-
-**Scope**: Medium
-- ~4-6 days for TDD implementation
-- Email wizard components
-- Preview rendering
-- Batch operations
-- E2E scenarios
-
-**Success Criteria**:
-- Admin can select bookings (individual + "select all visible")
-- Counter shows correct values
-- Customization fields work per booking
-- Email preview renders correctly with all placeholders
-- Confirmation-sent warning appears for all field changes
-- Emails sent successfully to Mailhog
-- Per-booking results displayed (success/error)
-- `confirmation_sent` flag updated correctly
-- Tests pass: email workflow E2E scenarios
-- Performance: <2s initial load with 200 bookings
-
----
-
-### Phase Handoff Strategy
-
-**Sequential Execution**:
-1. Phase 1 → feature-implementer subagent (backend)
-2. Phase 2 → feature-implementer subagent (frontend auth) after Phase 1 complete
-3. Phase 3 → feature-implementer subagent (dashboard + grid) after Phase 2 complete
-4. Phase 4 → feature-implementer subagent (email workflow) after Phase 3 complete
-
-**Handoff Context**:
-- Each phase includes: spec section, acceptance criteria, test requirements
-- Prior phase outcomes: API contracts, component interfaces, test coverage reports
-- If phase reveals new constraints: document in spec, adjust downstream phases
-
-**Validation Between Phases**:
-- Phase 1: Run backend tests, verify Mailhog emails
-- Phase 2: Run auth E2E tests, verify Docker build
-- Phase 3: Run grid E2E tests, verify performance budgets
-- Phase 4: Run full E2E suite, verify staging deployment
-
-**Risk Mitigation**:
-- Each phase independently deployable (feature flags available)
-- Phase failures don't block prior phase deployments
-- Test coverage enforced at each phase boundary
+Follow [the current implementation plan](0005-admin-booking-management.md#implementation-phases) for implementation order, phase acceptance criteria, and completion tracking.
+The requirements above remain authoritative for product behavior.

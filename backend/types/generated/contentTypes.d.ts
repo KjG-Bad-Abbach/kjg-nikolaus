@@ -461,7 +461,7 @@ export interface ApiBookingConfirmationBookingConfirmation
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<'text'>;
     assigned_time_slot: Schema.Attribute.Relation<
-      'oneToOne',
+      'manyToOne',
       'api::time-slot.time-slot'
     >;
     assigned_time_slot_overwrite: Schema.Attribute.String;
@@ -497,7 +497,7 @@ export interface ApiBookingHistoryBookingHistory
     draftAndPublish: false;
   };
   attributes: {
-    booking: Schema.Attribute.Relation<'oneToOne', 'api::booking.booking'>;
+    booking: Schema.Attribute.Relation<'manyToOne', 'api::booking.booking'>;
     change: Schema.Attribute.JSON;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &

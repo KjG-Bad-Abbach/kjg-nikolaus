@@ -1,0 +1,160 @@
+# Bug Description
+
+- **FU-001 — Firefox hostile-response email-preview isolation**
+- **Status:** Deferred by user decision; retain the test with a Firefox-only skip.
+- **Scope:** Arbitrary hostile HTML injected directly into the preview response, bypassing the canonical renderer.
+- **Trust model:** Template/configuration editors are trusted staff; normal booking fields are escaped by the renderer.
+
+## Steps to reproduce
+
+- Temporarily re-enable the Firefox case in [the retained preview isolation test](../frontend/e2e/admin-email-preview.test.ts).
+- From `frontend/`, run:
+
+```sh
+pnpm exec playwright test e2e/admin-email-preview.test.ts --project=firefox --grep "actual opaque sandbox"
+```
+
+## Faulty behaviour
+
+- Firefox requests the controlled local `/__preview-trap/image` URL despite the sandbox and first-head CSP.
+- Exact browser-internal cause unconfirmed; no equivalent path demonstrated through escaped booking inputs.
+- Current full-response isolation test passes in Chromium desktop/mobile.
+
+## Expected behaviour
+
+- Keep the case and its assertions; Chromium desktop/mobile remain enabled.
+- Re-enable Firefox after the chosen isolation approach blocks automatic trap requests while preserving formatting and script/parent-navigation restrictions.
+- Verify in the application across all three browser projects without request blockers masking failures.
+- Any new HTML endpoint or nested-frame design requires a separate decision.
+
+# Bug Description
+
+- **FU-002 — Duplicate IDs can repeat confirmation dispatch**
+- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
+- **Source:** [Send validation](../backend/src/utils/ConfirmationEmail.ts) and [dispatch loop](../backend/src/api/booking-confirmation/services/booking-confirmation.ts).
+
+## Steps to reproduce
+
+- With a synthetic booking and deterministic transport double, invoke the send service with the same booking ID twice.
+- Reject the first transport call and resolve the second; independent review reproduced two invocations.
+
+## Faulty behaviour
+
+- Duplicate dispatch; only the final result retained under that booking ID, masking the earlier uncertain outcome.
+
+## Expected behaviour
+
+- Reject duplicate booking IDs before protected dispatch work; regression asserts no transport invocation.
+
+# Bug Description
+
+- **FU-003 — Verification email logs raw provider errors**
+- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
+- **Source:** [Public verification-email service](../backend/src/api/booking/services/booking.ts).
+
+## Steps to reproduce
+
+- Reject verification transport with a synthetic error containing recipient/provider details.
+- Independent review reproduced those details reaching `console.error` unchanged.
+
+## Faulty behaviour
+
+- Raw provider errors can expose recipient addresses, SMTP details, or credentials in application logs.
+
+## Expected behaviour
+
+- Fixed or controlled-classification diagnostics; retain rejection behavior without logging provider/recipient details.
+- Verification-service regression checks every log argument for excluded details.
+
+# Bug Description
+
+- **FU-004 — HTTP fixture permits impossible successful delivery**
+- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
+- **Source:** [Admin HTTP fixture](../frontend/e2e/fixtures/adminHttpBackend.ts) and [fixture checks](../frontend/e2e/fixtures/adminHttpBackend.check.ts).
+
+## Steps to reproduce
+
+- Use the retained fixture's default send outcome for an unassigned booking.
+- Existing positive fixture checks reproduce success without an assigned confirmation.
+
+## Faulty behaviour
+
+- Canned success can record delivery and create a sent confirmation without an assigned slot, unlike production eligibility checks.
+- New delivery browser scenarios avoid this debt by explicitly assigning their confirmations.
+
+## Expected behaviour
+
+- Seed assigned confirmations for positive checks; absent confirmation or assignment returns ordinary failure without delivery or sent mutation.
+- Retain meaningful cases; do not add a second template engine to the fixture.
+
+# Bug Description
+
+- **FU-005 — Shared history writer logs raw database errors**
+- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
+- **Source:** [Shared history writer](../backend/src/api/booking/services/booking.ts), reused by the transactional confirmation mutation.
+
+## Steps to reproduce
+
+- Reject a history insertion with a synthetic database error containing sensitive binding text.
+- Observe every argument passed to the shared writer's `console.error` before it rethrows the error.
+
+## Faulty behaviour
+
+- The writer logs the raw caught error; database errors can contain SQL bindings, including populated booking snapshots and customization text.
+- Sanitized controller responses and later bounded diagnostics cannot remove this earlier output.
+
+## Expected behaviour
+
+- Emit fixed or bounded-classification diagnostics while preserving rethrow and transaction rollback.
+- Add regression coverage checking every log argument for excluded synthetic contact/address/child/customization details.
+
+# Task Description
+
+- **FU-006 — Enable the four Firefox homepage/gallery scenarios**
+- **Status:** Requested follow-up; implementation pending.
+- **Source:** [Homepage screenshot](../frontend/e2e/homepage-smoke.spec.ts) and [screenshot gallery](../frontend/e2e/screenshot-gallery.spec.ts).
+
+As a maintainer I want the four Chromium-scoped screenshot scenarios enabled for Firefox so that their visual and behavioral assertions cover Firefox too.
+
+## Acceptance criteria
+
+- **Given:** The homepage and three gallery scenarios currently skip Firefox.
+  - **When:** Their browser restriction is removed and missing Firefox baselines are captured and reviewed.
+  - **Then:** Homepage, happy-path, read-only and error-modal scenarios pass in Firefox with every existing assertion retained.
+- **Given:** Existing Chromium/mobile baselines and the separate FU-001 deferral.
+  - **When:** The full browser suite runs without updating snapshots.
+  - **Then:** Existing baselines remain unchanged, all four Firefox scenarios run, and FU-001 remains separately tracked.
+
+# Task Description
+
+- **FU-007 — Extend backend behavioral testing**
+- **Status:** Requested follow-up; implementation pending.
+- **Source:** [Public booking API](../backend/src/api/booking/), [existing backend tests](../backend/tests/) and [testing strategy](../docs/TESTING_STANDARDS.md#testing-work-follows-behavior-and-risk).
+
+As a maintainer I want meaningful tests for remaining application-owned backend behavior so that public booking and CRUD integration regressions are detected.
+
+## Acceptance criteria
+
+- **Given:** Partial public booking service coverage and custom controller/lifecycle behavior.
+  - **When:** Existing tests are reviewed and extended using the installed test infrastructure.
+  - **Then:** Tests exercise normalization, slot-capacity handling, create/update outcomes, history persistence, verification-email lifecycle dispatch and relevant failures without weakening existing assertions.
+- **Given:** Native CRUD/routing for configuration, slots, history and confirmations.
+  - **When:** Integration tests exercise supported operations and permission boundaries.
+  - **Then:** Observable application contracts are verified rather than factory declarations or framework internals; existing disposable Strapi fixtures are reused without real SMTP or production writes.
+
+# Task Description
+
+- **FU-008 — Expand backend coverage gates for existing and new tests**
+- **Status:** Requested follow-up; coordinate with FU-007 for missing behavioral cases.
+- **Source:** [Coverage inventory and thresholds](../backend/vitest.config.ts) and [existing verification-email tests](../backend/tests/api/booking/sendVerificationEmail.test.ts).
+
+As a maintainer I want application-owned backend sources exercised by existing and new tests included in coverage reporting and gates so that uncovered behavior is visible and enforced.
+
+## Acceptance criteria
+
+- **Given:** Existing booking tests execute, but their application source files are outside the coverage inventory.
+  - **When:** The inventory is expanded to the relevant application-owned booking, lifecycle, routing, CRUD and configuration code.
+  - **Then:** Reports expose uncovered paths; existing tests remain enabled and missing meaningful cases are added through FU-007 rather than hidden by exclusions.
+- **Given:** The expanded inventory and existing per-file coverage floors.
+  - **When:** The normal backend test command runs existing and new tests.
+  - **Then:** Coverage gates pass without lowering thresholds, rewriting counters or adding factory-only assertions; documentation identifies the measured scope without claiming coverage of Strapi internals.

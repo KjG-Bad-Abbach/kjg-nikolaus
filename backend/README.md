@@ -36,7 +36,7 @@ pnpm --dir backend strapi:check
 ```
 
 Every direct `@strapi/*` dependency and devDependency in backend and frontend must match the exact backend `@strapi/strapi` version.
-The check also requires `backend/.last-applied-codemods-version` to match that version; the current baseline is `5.0.0`.
+The check also requires `backend/.last-applied-codemods-version` to match that version; both currently resolve to `5.61.1`.
 CI runs the tooling tests and read-only check before registry login and image builds.
 
 If versions disagree, align the intended exact versions in both manifests and regenerate affected lockfiles.
@@ -65,6 +65,10 @@ Neither script rolls back or discards your work.
 Recover missing or damaged tracking from the correct last-applied baseline while preserving local edits; never manually advance the marker to bypass codemods.
 
 ## ⚙️ Deployment
+
+Keep the private local completion package beside the application when installing dependencies; see the [local package instructions](../frontend/README.md#develop-locally).
+Docker builds require the repository-root context.
+From the repository root, run `bash backend/build-prod.sh` to build the production backend image.
 
 Strapi gives you many possible deployment options for your project including [Strapi Cloud](https://cloud.strapi.io). Browse the [deployment section of the documentation](https://docs.strapi.io/dev-docs/deployment) to find the best solution for your use case.
 

@@ -1,4 +1,18 @@
+const accessTokenLifespan_s = 600;
+const idleRefreshTokenLifespan_s = 86400;
+const maxRefreshTokenLifespan_s = 604800;
+
 export default ({ env }) => ({
+  "users-permissions": {
+    config: {
+      jwtManagement: "refresh",
+      sessions: {
+        accessTokenLifespan: accessTokenLifespan_s,
+        idleRefreshTokenLifespan: idleRefreshTokenLifespan_s,
+        maxRefreshTokenLifespan: maxRefreshTokenLifespan_s,
+      },
+    },
+  },
   email: {
     config: {
       provider: "nodemailer",

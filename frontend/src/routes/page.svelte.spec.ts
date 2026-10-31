@@ -6,6 +6,10 @@ import { SvelteDate } from 'svelte/reactivity';
 import { bookingStore, uiStore, optionsStore, validationStore, derivedStores } from '$lib/stores';
 import { sendRequest } from '$lib/api/client';
 
+const pageData = {
+  publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
+};
+
 // Mock the API client
 vi.mock('$lib/api/client', () => ({
   sendRequest: vi.fn(),
@@ -46,7 +50,7 @@ describe('/+page.svelte', () => {
   });
 
   it('should render main heading', async () => {
-    render(Page);
+    render(Page, { data: pageData });
 
     const heading = page.getByRole('heading', { level: 1 });
     await expect.element(heading).toBeInTheDocument();
@@ -54,7 +58,7 @@ describe('/+page.svelte', () => {
   });
 
   it('should render app description', async () => {
-    render(Page);
+    render(Page, { data: pageData });
 
     await expect
       .element(page.getByText(/Buche deinen persönlichen Nikolausbesuch/))
@@ -62,7 +66,7 @@ describe('/+page.svelte', () => {
   });
 
   it('should initialize and render steps view when no intro text', async () => {
-    render(Page);
+    render(Page, { data: pageData });
 
     // Should show the booking root container
     const root = page.getByTestId('qa-booking-root');
@@ -70,7 +74,7 @@ describe('/+page.svelte', () => {
   });
 
   it('should render deadline banner', async () => {
-    render(Page);
+    render(Page, { data: pageData });
 
     // Deadline banner should always be visible with both deadlines
     await expect.element(page.getByText(/Adresse und Zeitslots:/)).toBeInTheDocument();
@@ -81,7 +85,7 @@ describe('/+page.svelte', () => {
     'Deadlines_Unset%s_Expect_AllFormsClosedAndBlankDatesExplained',
     async (deadline) => {
       // Arrange
-      render(Page);
+      render(Page, { data: pageData });
       await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
 
       // Act
@@ -128,7 +132,7 @@ describe('/+page.svelte', () => {
     'Summaries_CurrentStep%s_Expect_AllPopulatedNoncurrentSections',
     async (step) => {
       // Arrange
-      render(Page);
+      render(Page, { data: pageData });
       await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
       uiStore.steps.forEach((_, index) => uiStore.updateStep(index, { anyFilled: true }));
 
@@ -156,7 +160,7 @@ describe('/+page.svelte', () => {
 
   it('Summaries_FinalEmptyBooking_Expect_AllSectionsWithMissingWarnings', async () => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
 
     // Act
@@ -170,7 +174,7 @@ describe('/+page.svelte', () => {
 
   it('SlotSummary_UnsavedSelection_Expect_CurrentInventoryLabelsInsteadOfSavedSlots', async () => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     const savedSlot = {
       id: 'saved',
@@ -204,7 +208,7 @@ describe('/+page.svelte', () => {
     ['Kinder', 'qa-children-form'],
   ])('SummaryEdit_%s_Expect_MatchingForm', async (title, form) => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     uiStore.setCanJumpToAnyStep(true);
     uiStore.setStep(4);
@@ -219,7 +223,7 @@ describe('/+page.svelte', () => {
 
   it('SummaryEdit_DirtyBooking_Expect_CancelRetainsAndAcceptanceDiscardsWithoutSaving', async () => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     bookingStore.updateFromDatabase({ present_location: 'Saved gift location' });
     bookingStore.updateField('present_location', 'Unsaved gift location');
@@ -257,7 +261,7 @@ describe('/+page.svelte', () => {
     ['/legal', '/privacy'],
   ])('Footer_Links%s%s_Expect_OnlyConfiguredLinksAndSeparator', async (legal, privacy) => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
 
     // Act
@@ -290,7 +294,7 @@ describe('/+page.svelte', () => {
   it('Initialization_FailureThenRetry_Expect_ConfigReloadedAndFormRestored', async () => {
     // Arrange
     vi.mocked(sendRequest).mockRejectedValueOnce({ message: 'Configuration unavailable' });
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-error-retry')).toBeVisible();
 
     // Act
@@ -304,7 +308,7 @@ describe('/+page.svelte', () => {
 
   it('ErrorDismissal_Callback_Expect_RecoveryCallbackPreserved', async () => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     const recover = vi.fn();
     uiStore.setError({ message: 'Recoverable error' }, false, recover);
@@ -323,7 +327,7 @@ describe('/+page.svelte', () => {
     const initialTime_ms = Date.parse('2099-11-30T23:59:59Z');
     vi.setSystemTime(initialTime_ms);
     const clock = vi.spyOn(derivedStores, 'setCurrentTime');
-    const { unmount } = await render(Page);
+    const { unmount } = await render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     optionsStore.update({
       route_planning_deadline: new SvelteDate(initialTime_ms + 1000),
@@ -374,7 +378,7 @@ describe('/+page.svelte', () => {
     },
   ])('Submission_Step$stepApiFailure_Expect_CurrentPayloadWithoutAdvancement', async (scenario) => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     uiStore.setBookingId('saved-booking');
     bookingStore.updateFromDatabase({
@@ -407,7 +411,7 @@ describe('/+page.svelte', () => {
 
   it('ChildrenSkip_UnsavedNotes_Expect_SharedDiscardNavigationWithoutSave', async () => {
     // Arrange
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     uiStore.setCanJumpToAnyStep(true);
     uiStore.setStep(3);
@@ -425,7 +429,7 @@ describe('/+page.svelte', () => {
   });
 
   async function createNewBooking(): Promise<void> {
-    render(Page);
+    render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     vi.mocked(sendRequest).mockResolvedValue({ data: { documentId: 'new-booking' } });
     await page.getByTestId('qa-contact-first-name').fill('Alex');

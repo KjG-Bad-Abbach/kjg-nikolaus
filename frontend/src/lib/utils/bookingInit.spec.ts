@@ -6,6 +6,7 @@ import {
   loadBookingData,
   fetchAndUpdateTimeSlots,
   handleStepChange,
+  type InitializeParams,
 } from './bookingInit';
 import type { UIStore } from '$lib/stores/uiStore.svelte';
 import type { OptionsStore } from '$lib/stores/optionsStore.svelte';
@@ -14,6 +15,7 @@ import type { ValidationStore } from '$lib/stores/validationStore.svelte';
 import type { Config, Booking, TimeSlot, ApiError } from '$lib/types/booking';
 import { SvelteDate } from 'svelte/reactivity';
 import { sendRequest } from '$lib/api/client';
+import { initializeBrowserApiConfig, type PublicApiConfig } from '$lib/config';
 import { bookingStore } from '$lib/stores/bookingStore.svelte';
 
 // Mock the bookingApi module
@@ -34,9 +36,16 @@ describe('bookingInit', () => {
   let mockBookingStore: BookingStore;
   let mockValidationStore: ValidationStore;
   let originalWindow: typeof window;
+  let mockPublicConfig: PublicApiConfig;
+  let initialization: InitializeParams;
+  let configurationCount = 0;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mockPublicConfig = {
+      externalApiBaseUrl: `https://booking-api-${++configurationCount}.example`,
+      externalApiToken: '',
+    };
 
     // Save original window
     originalWindow = global.window;
@@ -58,7 +67,12 @@ describe('bookingInit', () => {
     mockOptionsStore = {
       id: null,
       max_time_slots: 3,
-      update: vi.fn(),
+      update: vi.fn((config: Config): void => {
+        mockOptionsStore.id = config.id;
+      }),
+      reset: vi.fn((): void => {
+        mockOptionsStore.id = null;
+      }),
     } as unknown as OptionsStore;
 
     // Mock Booking Store
@@ -75,6 +89,12 @@ describe('bookingInit', () => {
     mockValidationStore = {
       clearAll: vi.fn(),
     } as unknown as ValidationStore;
+    initialization = {
+      uiStore: mockUIStore,
+      optionsStore: mockOptionsStore,
+      bookingStore: mockBookingStore,
+      validationStore: mockValidationStore,
+    };
   });
 
   afterEach(() => {
@@ -84,20 +104,35 @@ describe('bookingInit', () => {
   });
 
   describe('initializeBooking', () => {
-    it.each(['API_BASE_URL', 'API_TOKEN'] as const)(
-      'InitializeBooking_EmptyBrowser%s_Expect_BuildFallbackOnFirstConfigRequest',
-      async (emptyField) => {
+    it.each(['FirstMount', 'Remount', 'ClearedOverride'])(
+      'InitializeBooking_%s_Expect_ExplicitAuthenticationOnNativeConfigRequest',
+      async (state) => {
         // Arrange
         const api = await vi.importActual<typeof import('./bookingApi')>('./bookingApi');
         const { loadConfig } = await import('./bookingApi');
-        vi.mocked(loadConfig).mockImplementationOnce(api.loadConfig);
-        const token = 'build-token';
+        vi.mocked(loadConfig).mockImplementation(api.loadConfig);
+        const token = 'public-override-token';
+        const provisionedToken = 'native-provisioned-token';
         const requests: { url?: string; authorization?: string; status: number }[] = [];
         const server = createServer((request, response) => {
-          const status = request.headers.authorization === `Bearer ${token}` ? 200 : 401;
+          const isConfigRequest = request.url === '/api/config?populate=*';
+          const expectedToken = state === 'ClearedOverride' ? provisionedToken : token;
+          const authorized =
+            request.headers.authorization === `Bearer ${isConfigRequest ? token : expectedToken}`;
+          const status =
+            authorized || (isConfigRequest && !request.headers.authorization) ? 200 : 401;
           requests.push({ url: request.url, authorization: request.headers.authorization, status });
           response.writeHead(status, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ data: { id: 1 } }));
+          response.end(
+            JSON.stringify({
+              data: {
+                id: '1',
+                api_token: provisionedToken,
+                route_planning_deadline: null,
+                final_deadline: null,
+              },
+            }),
+          );
         });
         await new Promise<void>((resolve, reject) => {
           server.once('error', reject);
@@ -105,38 +140,62 @@ describe('bookingInit', () => {
         });
         const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
         try {
-          vi.stubEnv('VITE_API_BASE_URL', baseUrl);
-          vi.stubEnv('VITE_API_TOKEN', token);
+          mockPublicConfig = {
+            externalApiBaseUrl: baseUrl,
+            externalApiToken: token,
+          };
           global.window = {
             location: { search: '' },
-            API_BASE_URL: baseUrl,
-            API_TOKEN: token,
-            [emptyField]: '',
           } as unknown as Window & typeof globalThis;
           const fetchRequest = vi.fn(global.fetch);
           vi.stubGlobal('fetch', fetchRequest);
 
           // Act
-          await initializeBooking({
-            uiStore: mockUIStore,
-            optionsStore: mockOptionsStore,
-            bookingStore: mockBookingStore,
-            validationStore: mockValidationStore,
-          });
+          await initializeBooking(initialization, mockPublicConfig);
+          if (state === 'ClearedOverride') {
+            mockPublicConfig = { ...mockPublicConfig, externalApiToken: '' };
+          }
+          if (state !== 'FirstMount') {
+            await initializeBooking(initialization, mockPublicConfig);
+          }
+          await sendRequest({ url: '/api/bookings/bootstrap-check' });
 
           // Assert
-          expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(`${baseUrl}/api/config?populate=*`, {
+          const configRequestCount = state === 'ClearedOverride' ? 2 : 1;
+          const expectedToken = state === 'ClearedOverride' ? provisionedToken : token;
+          expect(fetchRequest).toHaveBeenCalledTimes(configRequestCount + 1);
+          expect(fetchRequest).toHaveBeenNthCalledWith(1, `${baseUrl}/api/config?populate=*`, {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
             },
           });
+          expect(fetchRequest).toHaveBeenLastCalledWith(`${baseUrl}/api/bookings/bootstrap-check`, {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${expectedToken}`,
+            },
+          });
           expect(requests).toEqual([
             { url: '/api/config?populate=*', authorization: `Bearer ${token}`, status: 200 },
+            ...(state === 'ClearedOverride'
+              ? [{ url: '/api/config?populate=*', authorization: undefined, status: 200 }]
+              : []),
+            {
+              url: '/api/bookings/bootstrap-check',
+              authorization: `Bearer ${expectedToken}`,
+              status: 200,
+            },
           ]);
-          expect(mockOptionsStore.update).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
-          expect(mockUIStore.setError).toHaveBeenCalledExactlyOnceWith(null);
+          expect(loadConfig).toHaveBeenCalledTimes(configRequestCount);
+          expect(mockOptionsStore.update).toHaveBeenCalledTimes(configRequestCount);
+          expect(mockOptionsStore.update).toHaveBeenCalledWith(
+            expect.objectContaining({ id: '1' }),
+          );
+          expect(mockUIStore.setError).toHaveBeenCalledTimes(state === 'FirstMount' ? 1 : 2);
+          expect(mockUIStore.setError).toHaveBeenLastCalledWith(null);
         } finally {
           await new Promise<void>((resolve, reject) => {
             server.close((error) => (error ? reject(error) : resolve()));
@@ -148,76 +207,102 @@ describe('bookingInit', () => {
 
     it.each([
       {
-        state: 'ConfigConfiguration_Expect_CorrectPrecedence',
-        browser: {},
-        build: {},
-        expected: { token: 'config-token', url: 'https://config.example' },
+        state: 'EmptyOverride_Expect_ProvisionedToken',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'none',
+        expectedToken: 'config-token',
       },
       {
-        state: 'BuildConfiguration_Expect_CorrectPrecedence',
-        browser: {},
-        build: { token: 'build-token', url: 'https://build.example' },
-        expected: { token: 'build-token', url: 'https://build.example' },
+        state: 'PublicOverride_Expect_OverridePrecedence',
+        override: 'public-token',
+        provisioned: 'config-token',
+        repeat: 'none',
+        expectedToken: 'public-token',
       },
       {
-        state: 'EmptyBuildConfiguration_Expect_ResponseFallback',
-        browser: {},
-        build: { token: '', url: '' },
-        expected: { token: 'config-token', url: 'https://config.example' },
+        state: 'MissingProvisionedToken_Expect_UnauthenticatedRequest',
+        override: '',
+        provisioned: undefined,
+        repeat: 'none',
+        expectedToken: '',
       },
       {
-        state: 'BrowserConfiguration_Expect_CorrectPrecedence',
-        browser: { token: 'browser-token', url: 'https://browser.example' },
-        build: { token: 'build-token', url: 'https://build.example' },
-        expected: { token: 'browser-token', url: 'https://browser.example' },
+        state: 'EmptyProvisionedToken_Expect_UnauthenticatedRequest',
+        override: '',
+        provisioned: '',
+        repeat: 'none',
+        expectedToken: '',
       },
       {
-        state: 'EmptyBrowserConfiguration_Expect_BuildFallback',
-        browser: { token: '', url: '' },
-        build: { token: 'build-token', url: 'https://build.example' },
-        expected: { token: 'build-token', url: 'https://build.example' },
+        state: 'Remount_Expect_ProvisionedTokenRetained',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'remount',
+        expectedToken: 'config-token',
       },
       {
-        state: 'EmptyBrowserAndBuildConfiguration_Expect_ResponseFallback',
-        browser: { token: '', url: '' },
-        build: { token: '', url: '' },
-        expected: { token: 'config-token', url: 'https://config.example' },
+        state: 'Remount_Expect_PublicOverrideRetained',
+        override: 'public-token',
+        provisioned: 'config-token',
+        repeat: 'remount',
+        expectedToken: 'public-token',
       },
       {
-        state: 'MixedConfiguration_Expect_IndependentFieldPrecedence',
-        browser: { token: 'browser-token' },
-        build: { url: 'https://build.example' },
-        expected: { token: 'browser-token', url: 'https://build.example' },
+        state: 'ConfigRetry_Expect_ProvisionedTokenAdopted',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'retry',
+        expectedToken: 'config-token',
       },
       {
-        state: 'MixedEmptyToken_Expect_BuildTokenAndBrowserBaseUrl',
-        browser: { token: '', url: 'https://browser.example' },
-        build: { token: 'build-token', url: '' },
-        expected: { token: 'build-token', url: 'https://browser.example' },
+        state: 'ConfigRetry_Expect_PublicOverrideRetained',
+        override: 'public-token',
+        provisioned: 'config-token',
+        repeat: 'retry',
+        expectedToken: 'public-token',
       },
       {
-        state: 'MixedEmptyBaseUrl_Expect_BrowserTokenAndResponseBaseUrl',
-        browser: { token: 'browser-token', url: '' },
-        build: { token: '', url: '' },
-        expected: { token: 'browser-token', url: 'https://config.example' },
+        state: 'ChangedUrlWithLoadedOptions_Expect_NewProvisionedToken',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'changed-url',
+        expectedToken: 'replacement-provisioned-token',
       },
-    ])('InitializeBooking_$state', async ({ browser, build, expected }) => {
+      {
+        state: 'ChangedOverrideWithLoadedOptions_Expect_NewToken',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'changed-token',
+        expectedToken: 'replacement-token',
+      },
+      {
+        state: 'ClearedOverrideWithLoadedOptions_Expect_ProvisionedTokenAdopted',
+        override: 'public-token',
+        provisioned: 'config-token',
+        repeat: 'cleared-token',
+        expectedToken: 'replacement-provisioned-token',
+      },
+      {
+        state: 'FailedReconfigurationRetry_Expect_NewProvisionedToken',
+        override: '',
+        provisioned: 'config-token',
+        repeat: 'changed-url-retry',
+        expectedToken: 'replacement-provisioned-token',
+      },
+    ])('InitializeBooking_$state', async ({ override, provisioned, repeat, expectedToken }) => {
       // Arrange
       const { loadConfig } = await import('./bookingApi');
-      vi.stubEnv('VITE_API_TOKEN', build.token);
-      vi.stubEnv('VITE_API_BASE_URL', build.url);
+      mockPublicConfig.externalApiToken = override;
       const fetchRequest = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ data: {} }),
       });
       vi.stubGlobal('fetch', fetchRequest);
-      const browserConfig = {
+      global.window = {
         location: { search: '' },
-        API_TOKEN: browser.token,
-        API_BASE_URL: browser.url,
-      };
-      global.window = browserConfig as unknown as Window & typeof globalThis;
-      vi.mocked(loadConfig).mockResolvedValue({
+      } as unknown as Window & typeof globalThis;
+      const config: Config = {
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),
@@ -227,45 +312,167 @@ describe('bookingInit', () => {
         introduction_text: [],
         privacy_policy_link: null,
         legal_notice_link: null,
-        api_token: 'config-token',
-        api_base_url: 'https://config.example',
-      });
+        api_token: provisioned,
+        external_api_base_url: 'https://config.example',
+      };
+      vi.mocked(loadConfig).mockResolvedValue(config);
+      const error = { message: 'Temporary configuration failure' };
+      if (repeat === 'retry') vi.mocked(loadConfig).mockRejectedValueOnce(error);
+      const replacementConfig = {
+        ...config,
+        id: 'replacement-config',
+        max_time_slots: 5,
+        api_token: repeat === 'retry' ? provisioned : 'replacement-provisioned-token',
+      };
 
       // Act
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
+      if (repeat !== 'none') {
+        if (repeat.startsWith('changed-url')) {
+          mockPublicConfig = {
+            ...mockPublicConfig,
+            externalApiBaseUrl: 'https://replacement.example',
+          };
+        }
+        if (repeat === 'changed-token') {
+          mockPublicConfig = { ...mockPublicConfig, externalApiToken: 'replacement-token' };
+        }
+        if (repeat === 'cleared-token') {
+          mockPublicConfig = { ...mockPublicConfig, externalApiToken: '' };
+        }
+        vi.mocked(loadConfig).mockResolvedValue(replacementConfig);
+        if (repeat === 'changed-url-retry') vi.mocked(loadConfig).mockRejectedValueOnce(error);
+        await initializeBooking(initialization, mockPublicConfig);
+        if (repeat === 'changed-url-retry') {
+          expect(mockOptionsStore.id).toBeNull();
+          await initializeBooking(initialization, mockPublicConfig);
+        }
+      }
       await sendRequest({ url: '/api/bookings/bootstrap-check' });
 
       // Assert
-      expect(browserConfig.API_TOKEN).toBe(expected.token);
-      expect(browserConfig.API_BASE_URL).toBe(expected.url);
+      const expectedConfigCalls =
+        repeat === 'changed-url-retry' ? 3 : repeat === 'none' || repeat === 'remount' ? 1 : 2;
+      expect(loadConfig).toHaveBeenCalledTimes(expectedConfigCalls);
+      expect(mockOptionsStore.update).toHaveBeenCalledTimes(
+        expectedConfigCalls - (repeat === 'retry' || repeat === 'changed-url-retry' ? 1 : 0),
+      );
+      expect(mockOptionsStore.update).toHaveBeenLastCalledWith(
+        expectedConfigCalls > 1 ? replacementConfig : config,
+      );
+      if (repeat === 'retry' || repeat === 'changed-url-retry') {
+        expect(mockUIStore.setError).toHaveBeenCalledWith(error, true);
+      }
+      expect(mockUIStore.setError).toHaveBeenLastCalledWith(null);
       expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(
-        `${expected.url}/api/bookings/bootstrap-check`,
+        `${mockPublicConfig.externalApiBaseUrl}/api/bookings/bootstrap-check`,
         {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(expected.token ? { Authorization: `Bearer ${expected.token}` } : {}),
+            ...(expectedToken ? { Authorization: `Bearer ${expectedToken}` } : {}),
           },
         },
       );
     });
+
+    it('InitializeBooking_ChangedOrigin_Expect_NewConfigReadWithoutPreviousToken', async () => {
+      // Arrange
+      const api = await vi.importActual<typeof import('./bookingApi')>('./bookingApi');
+      const { loadConfig } = await import('./bookingApi');
+      vi.mocked(loadConfig).mockImplementation(api.loadConfig);
+      global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
+      const previousBaseUrl = mockPublicConfig.externalApiBaseUrl;
+      const replacementBaseUrl = 'https://replacement.example';
+      const fetchRequest = vi.fn();
+      for (const apiToken of ['previous-origin-token', 'replacement-origin-token']) {
+        fetchRequest.mockResolvedValueOnce(
+          Response.json({
+            data: {
+              id: '1',
+              api_token: apiToken,
+              route_planning_deadline: null,
+              final_deadline: null,
+            },
+          }),
+        );
+      }
+      fetchRequest.mockResolvedValueOnce(Response.json({ data: {} }));
+      vi.stubGlobal('fetch', fetchRequest);
+
+      // Act
+      await initializeBooking(initialization, mockPublicConfig);
+      mockPublicConfig = { ...mockPublicConfig, externalApiBaseUrl: replacementBaseUrl };
+      await initializeBooking(initialization, mockPublicConfig);
+      await sendRequest({ url: '/api/bookings/new-origin-check' });
+
+      // Assert
+      expect(fetchRequest.mock.calls).toEqual([
+        [
+          `${previousBaseUrl}/api/config?populate=*`,
+          { method: 'GET', headers: { 'Content-Type': 'application/json' } },
+        ],
+        [
+          `${replacementBaseUrl}/api/config?populate=*`,
+          { method: 'GET', headers: { 'Content-Type': 'application/json' } },
+        ],
+        [
+          `${replacementBaseUrl}/api/bookings/new-origin-check`,
+          {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer replacement-origin-token',
+            },
+          },
+        ],
+      ]);
+      expect(mockOptionsStore.update).toHaveBeenCalledTimes(2);
+      expect(mockUIStore.setError).toHaveBeenLastCalledWith(null);
+    });
+
+    it.each([
+      { state: 'Empty', externalApiBaseUrl: '', optionsId: null },
+      { state: 'Whitespace', externalApiBaseUrl: ' \t ', optionsId: null },
+      { state: 'Empty', externalApiBaseUrl: '', optionsId: '1' },
+      { state: 'Whitespace', externalApiBaseUrl: ' \t ', optionsId: '1' },
+    ])(
+      'InitializeBooking($state, $optionsId)_Expect_ErrorBeforeFetch',
+      async ({ externalApiBaseUrl, optionsId }) => {
+        // Arrange
+        const api = await vi.importActual<typeof import('./bookingApi')>('./bookingApi');
+        const { loadConfig } = await import('./bookingApi');
+        vi.mocked(loadConfig).mockImplementation(api.loadConfig);
+        mockPublicConfig = {
+          externalApiBaseUrl,
+          externalApiToken: 'public-token',
+        };
+        mockOptionsStore.id = optionsId;
+        global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
+        const fetchRequest = vi.fn();
+        vi.stubGlobal('fetch', fetchRequest);
+
+        // Act
+        await initializeBooking(initialization, mockPublicConfig);
+
+        // Assert
+        expect(loadConfig).not.toHaveBeenCalled();
+        expect(fetchRequest).not.toHaveBeenCalled();
+        expect(mockUIStore.setError).toHaveBeenLastCalledWith(
+          new Error('PUBLIC_EXTERNAL_API_BASE_URL is required'),
+          true,
+        );
+        expect(mockUIStore.setLoading).toHaveBeenLastCalledWith(false);
+      },
+    );
 
     it('InitializeBooking_UnsavedChangesCallback_Expect_CurrentStoreChangeState', async () => {
       // Arrange
       const { registerCheckUnsavedChanges } = await import('./unsavedChanges');
       mockOptionsStore.id = '1';
       global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      initializeBrowserApiConfig(mockPublicConfig);
+      await initializeBooking(initialization, mockPublicConfig);
       const checkChanges = vi.mocked(registerCheckUnsavedChanges).mock.calls[0][0];
 
       // Act
@@ -300,12 +507,7 @@ describe('bookingInit', () => {
         location: { search: '' },
       } as unknown as Window & typeof globalThis;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
 
       expect(mockUIStore.setLoading).toHaveBeenCalledWith(true);
       expect(mockUIStore.setLoading).toHaveBeenCalledWith(false);
@@ -333,12 +535,7 @@ describe('bookingInit', () => {
         location: { search: '' },
       } as unknown as Window & typeof globalThis;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
 
       expect(mockUIStore.setView).toHaveBeenCalledWith('steps');
     });
@@ -393,12 +590,7 @@ describe('bookingInit', () => {
         location: { search: '?id=booking-1' },
       } as unknown as Window & typeof globalThis;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
 
       expect(mockUIStore.setBookingId).toHaveBeenCalledWith('booking-1');
       expect(mockUIStore.setView).toHaveBeenCalledWith('steps');
@@ -407,32 +599,40 @@ describe('bookingInit', () => {
     it('should not load when already loading', async () => {
       mockUIStore.isLoading = true;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
 
       expect(mockBookingStore.reset).not.toHaveBeenCalled();
     });
 
     it('should skip config loading when already loaded', async () => {
+      // Arrange
       const { loadConfig } = await import('./bookingApi');
       mockOptionsStore.id = '1';
+      mockPublicConfig.externalApiToken = 'public-token';
+      const fetchRequest = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+      vi.stubGlobal('fetch', fetchRequest);
 
       global.window = {
         location: { search: '' },
       } as unknown as Window & typeof globalThis;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      // Act
+      initializeBrowserApiConfig(mockPublicConfig);
+      await initializeBooking(initialization, mockPublicConfig);
+      await sendRequest({ url: '/api/bookings/cached-config-check' });
 
+      // Assert
       expect(loadConfig).not.toHaveBeenCalled();
+      expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(
+        `${mockPublicConfig.externalApiBaseUrl}/api/bookings/cached-config-check`,
+        {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer public-token',
+          },
+        },
+      );
     });
 
     it('should handle errors gracefully', async () => {
@@ -444,18 +644,14 @@ describe('bookingInit', () => {
         location: { search: '' },
       } as unknown as Window & typeof globalThis;
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      await initializeBooking(initialization, mockPublicConfig);
 
       expect(mockUIStore.setLoading).toHaveBeenCalledWith(false);
       expect(mockUIStore.setError).toHaveBeenCalledWith(error, true);
     });
 
     it('should handle SSR environment (no window)', async () => {
+      // Arrange
       const { loadConfig } = await import('./bookingApi');
       const mockConfig: Config = {
         id: '1',
@@ -467,23 +663,36 @@ describe('bookingInit', () => {
         introduction_text: [],
         privacy_policy_link: null,
         legal_notice_link: null,
+        api_token: 'server-provisioned-token',
       };
 
       vi.mocked(loadConfig).mockResolvedValue(mockConfig);
+      global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
+      const browserPublicConfig = { ...mockPublicConfig };
+      initializeBrowserApiConfig(browserPublicConfig);
+      const fetchRequest = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+      vi.stubGlobal('fetch', fetchRequest);
 
       // No window in SSR
       global.window = undefined as unknown as Window & typeof globalThis;
+      mockPublicConfig.externalApiBaseUrl = '';
 
-      await initializeBooking({
-        uiStore: mockUIStore,
-        optionsStore: mockOptionsStore,
-        bookingStore: mockBookingStore,
-        validationStore: mockValidationStore,
-      });
+      // Act
+      await initializeBooking(initialization, mockPublicConfig);
+      global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
+      await sendRequest({ url: '/api/bookings/after-ssr-check' });
 
+      // Assert
       expect(mockUIStore.setLoading).toHaveBeenCalledWith(true);
       expect(mockUIStore.setLoading).toHaveBeenCalledWith(false);
       expect(mockOptionsStore.update).toHaveBeenCalled();
+      expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(
+        `${browserPublicConfig.externalApiBaseUrl}/api/bookings/after-ssr-check`,
+        {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
     });
   });
 
@@ -496,6 +705,8 @@ describe('bookingInit', () => {
       vi.mocked(loadTimeSlots)
         .mockImplementationOnce(api.loadTimeSlots)
         .mockImplementationOnce(api.loadTimeSlots);
+      global.window = { location: { search: '' } } as unknown as Window & typeof globalThis;
+      initializeBrowserApiConfig(mockPublicConfig);
       bookingStore.reset();
       const rawSlots = Array.from({ length: 26 }, (_, index) => ({
         id: index + 1,
@@ -520,8 +731,6 @@ describe('bookingInit', () => {
         fetchRequest.mockResolvedValueOnce(Response.json(response));
       }
       vi.stubGlobal('fetch', fetchRequest);
-      vi.stubEnv('VITE_API_BASE_URL', '');
-      vi.stubEnv('VITE_API_TOKEN', '');
 
       // Act
       await loadBookingData({
@@ -554,11 +763,14 @@ describe('bookingInit', () => {
       expect(bookingStore.hasChanges()).toBe(false);
       expect(bookingStore.availableTimeSlots[0].available_reservations).toBe(1);
       expect(fetchRequest).toHaveBeenCalledTimes(6);
-      expect(fetchRequest).toHaveBeenLastCalledWith('/api/bookings/booking-1', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: { time_slots: ['slot-26'] } }),
-      });
+      expect(fetchRequest).toHaveBeenLastCalledWith(
+        `${mockPublicConfig.externalApiBaseUrl}/api/bookings/booking-1`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: { time_slots: ['slot-26'] } }),
+        },
+      );
     });
 
     it('should load booking and update stores', async () => {

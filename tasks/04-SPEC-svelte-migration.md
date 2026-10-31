@@ -77,7 +77,7 @@ flowchart TD
 - **State management**: Svelte writable stores encapsulate global booking state, deadlines, and async status. Derived stores expose computed flags (e.g., `canEditRoutePlanning`, `isSubmitting`). Store hydrating actions will load initial data from the API and expose methods (`setStep`, `updateField`, `refreshDeadlines`).
 - **Data fetching**: Extract existing `fetch` logic into `lib/api/bookingClient.ts` (TypeScript) with typed DTOs mirroring Strapi responses. Use `onMount` within `App.svelte` to initialize stores.
 - **Styling**: Reuse Tailwind configuration; integrate with Svelte via `@sveltejs/vite-plugin-svelte` and Tailwind PostCSS pipeline. Preserve all existing class names to guarantee identical rendering.
-- **Templating**: Replace Blade-like `mix()` helpers with Vite asset handling, ensuring environment variables flow through Vite (`VITE_API_BASE_URL`, `VITE_API_TOKEN`) and are surfaced on `window` only if required by tests.
+- **Templating**: Use Vite asset handling and SvelteKit runtime page data for `PUBLIC_EXTERNAL_API_BASE_URL` and `PUBLIC_EXTERNAL_API_TOKEN`; browser configuration stays module-owned, not on `window`.
 
 ## Performance and Complexity
 
@@ -89,18 +89,19 @@ flowchart TD
 
 - Browsers: Latest Chrome, Firefox, Edge, and Safari ≥16 (matching current support). Ensure graceful behavior on iOS Safari.
 - SPA remains rooted at `/` with client-side navigation only; deep links are not introduced.
-- Environment variables remain configured through `.env` → `pnpm dev/build`; Docker workflows updated to use new build commands.
+- Vite development reads local environment files; Node deployments receive runtime environment values.
+  URL changes require restarting processes or recreating containers, not rebuilding browser assets.
 
 ## Security, Privacy, and Compliance
 
-- Preserve existing token handling: no secrets embedded in bundles; rely on environment variables injected at build time.
+- Keep secrets out of browser bundles and page data; supply the browser-public token through runtime configuration and keep private credentials server-only.
 - Ensure form validation parity to prevent new data quality issues.
 - Audit new dependencies for license compatibility (MIT/Apache preferred).
 
 ## Test Plan
 
 - Run existing Playwright regression and scenario suites unchanged; adjust selectors only when structural shifts necessitate it.
-- Add Svelte component-level unit tests (via `@testing-library/svelte`) for core interactions (step transitions, API fetch fallback) while keeping total coverage consistent.
+- Add Svelte component-level unit tests (via `@testing-library/svelte`) for core interactions (step transitions, API initialization and error handling) while keeping total coverage consistent.
 - Smoke-test API integrations against Strapi staging; validate Mailhog notification flows manually.
 - Capture before/after visual snapshots to confirm pixel parity.
 
@@ -137,7 +138,7 @@ Before starting the migration, ensure:
 - Old Alpine.js frontend moved to `frontend-alpine.js/` ✓
 - New Svelte project initialized in `frontend/` with passing tests ✓
 - Tailwind custom color palette migrated from `frontend-alpine.js/tailwind.config.js` to new Svelte setup
-- Environment variables configured (`.env` with `VITE_API_BASE_URL`, `VITE_API_TOKEN`)
+- Explicit runtime API configuration supplied as described in the [frontend setup guide](../frontend/README.md).
 
 ### Development Commands
 
@@ -286,8 +287,8 @@ export interface Config {
   privacy_policy_link: string | null;
   legal_notice_link: string | null;
   api_token?: string;
-  base_url?: string;
-  api_base_url?: string;
+  external_frontend_url?: string | null;
+  external_api_base_url?: string | null;
 }
 
 export interface Step {
