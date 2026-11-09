@@ -444,6 +444,9 @@ flowchart TD
 
 ## Implementation Phases
 
+The phase breakdown below is historical and superseded by [the current implementation plan](0005-admin-booking-management.md).
+Use that plan for implementation order and completion tracking; the requirements above remain authoritative for product behavior.
+
 This feature is complex enough to benefit from phased implementation. Each phase is independently testable and deployable, delivering incremental value.
 
 ### Phase 1: Backend Foundation & Authentication
