@@ -1,6 +1,5 @@
 /**
  * Date formatting utilities
- * Migrated from Alpine.js frontend (lines 1930-1967)
  * German locale date/time formatting with timezone awareness
  */
 

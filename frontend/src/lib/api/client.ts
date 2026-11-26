@@ -1,6 +1,5 @@
 /**
  * API Client utility
- * Migrated from Alpine.js frontend (lines 1777-1878)
  * Handles HTTP requests to Strapi backend with automatic token injection
  */
 

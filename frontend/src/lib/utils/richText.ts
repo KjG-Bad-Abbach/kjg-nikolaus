@@ -1,6 +1,5 @@
 /**
  * Rich text styles and URL policy
- * Migrated from Alpine.js frontend (lines 1969-2109)
  * Shared configuration for rendering Strapi rich text blocks
  */
 

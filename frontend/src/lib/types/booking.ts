@@ -1,6 +1,5 @@
 /**
  * TypeScript type definitions for the booking system
- * Migrated from Alpine.js frontend to Svelte
  */
 
 import type { SvelteDate } from 'svelte/reactivity';

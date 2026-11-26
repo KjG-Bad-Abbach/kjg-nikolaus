@@ -12,7 +12,6 @@
     children?: Snippet;
   };
 
-  // Props matching the Alpine.js implementation
   const {
     currentStep,
     totalSteps,
@@ -40,7 +39,6 @@
 </script>
 
 <!--
-  Based on lines 104-224 in frontend-alpine.js/src/index.html
   Navigation container with Previous/Next buttons and step list
 -->
 <div class="flex w-full max-w-5xl items-center gap-2">

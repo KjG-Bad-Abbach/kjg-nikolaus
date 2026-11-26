@@ -11,7 +11,6 @@
     onClick?: (index: number) => void;
   };
 
-  // Props matching the Alpine.js implementation
   const {
     index,
     name,
@@ -30,7 +29,6 @@
 </script>
 
 <!--
-  Based on lines 143-193 in frontend-alpine.js/src/index.html
   Individual step indicator with number/checkmark
 -->
 <li class="group bg-java" data-testid={testId ? `qa-step-${testId}` : undefined}>

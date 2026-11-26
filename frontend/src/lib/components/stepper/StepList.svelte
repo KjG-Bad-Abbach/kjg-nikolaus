@@ -9,7 +9,6 @@
     onStepClick?: (index: number) => void;
   };
 
-  // Props matching the Alpine.js implementation
   const { steps, currentStep, canJumpToAnyStep = false, onStepClick }: Props = $props();
 
   function handleStepClick(index: number) {
@@ -20,7 +19,6 @@
 </script>
 
 <!--
-  Based on lines 134-195 in frontend-alpine.js/src/index.html
   Horizontal progress bar with step indicators
 -->
 <div

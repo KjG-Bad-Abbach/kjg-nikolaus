@@ -1,6 +1,5 @@
 /**
  * Object utility functions
- * Migrated from Alpine.js frontend (lines 1880-1919)
  */
 
 /**

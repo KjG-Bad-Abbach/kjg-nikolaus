@@ -1,6 +1,5 @@
 /**
  * Unsaved changes detection utility
- * Migrated from Alpine.js frontend (lines 2111-2139)
  * Browser beforeunload and popstate event handlers
  */
 
