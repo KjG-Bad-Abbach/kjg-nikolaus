@@ -57,7 +57,9 @@ describe("Relation schema transition", () => {
             time_slots: original.slots.map(({ documentId }) => ({
               documentId,
             })),
-            confirmation: { assigned_time_slot_overwrite: "After sunset" },
+            confirmation: {
+              assigned_time_slot_overwrite: "2026-12-06T18:30:00.000Z",
+            },
           });
           const history = original.history.filter(
             (entry) => entry.booking?.documentId === booking.documentId,
@@ -87,7 +89,7 @@ describe("Relation schema transition", () => {
         for (const [index, confirmation] of original.confirmations.entries()) {
           expect(confirmation).toMatchObject({
             assigned_time_slot: { documentId: original.slots[0].documentId },
-            assigned_time_slot_overwrite: "After sunset",
+            assigned_time_slot_overwrite: "2026-12-06T18:30:00.000Z",
             additional_hint_type: index === 0 ? "text" : "rich",
             additional_hint_text: "Ring twice\nUse the side entrance",
             additional_hint_rich: [

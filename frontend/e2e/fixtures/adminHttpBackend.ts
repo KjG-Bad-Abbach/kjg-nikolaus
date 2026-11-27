@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
 
 export const ADMIN_BACKEND_PORT = 13479;
@@ -101,11 +102,18 @@ type AdminTimeSlot = Pick<
 interface AdminConfirmationPatch {
   booking: string;
   assigned_time_slot?: string | null;
-  assigned_time_slot_overwrite?: string;
+  assigned_time_slot_overwrite?: string | null;
   additional_hint_text?: string;
 }
 
 const customizationFields = ['assigned_time_slot_overwrite', 'additional_hint_text'];
+
+function assertCustomizationField(field: string, value: unknown): void {
+  assert.ok(customizationFields.includes(field));
+  if (field === 'assigned_time_slot_overwrite')
+    assert.ok(value === null || isAppointmentTimestamp(value));
+  else assert.equal(typeof value, 'string');
+}
 
 export function createAdminScenario(): AdminScenario {
   const timeSlots = Array.from({ length: 3 }, (_, index) => ({
@@ -508,7 +516,7 @@ export async function startAdminHttpBackend(
               data.assigned_time_slot === null || typeof data.assigned_time_slot === 'string',
             );
           for (const field of customizationFields)
-            if (field in data) assert.equal(typeof data[field], 'string');
+            if (field in data) assertCustomizationField(field, data[field]);
         } else if (stage === 'preview' || stage === 'send-emails') {
           const ids = new Set(scenario.bookings.map((booking) => booking.documentId));
           assert.deepEqual(
@@ -535,8 +543,7 @@ export async function startAdminHttpBackend(
             assert.ok(customization && typeof customization === 'object');
             assert.ok(!Array.isArray(customization));
             for (const [field, value] of Object.entries(customization)) {
-              assert.ok(customizationFields.includes(field));
-              assert.equal(typeof value, 'string');
+              assertCustomizationField(field, value);
             }
           }
           if (stage === 'preview') assert.ok(ids.has(body.bookingId as string));
@@ -669,7 +676,7 @@ export async function startAdminHttpBackend(
           respond(response, 403, { error: { status: 403, message: 'Admin required' } });
           return;
         }
-        const customizations = body.customizations as Record<string, Record<string, string>>;
+        const customizations = body.customizations as Record<string, Record<string, string | null>>;
         const results: Record<string, AdminSendResult> = {};
         for (const id of body.bookingIds as string[]) {
           const booking = scenario.bookings.find(({ documentId }) => documentId === id)!;
@@ -680,7 +687,11 @@ export async function startAdminHttpBackend(
           };
           if (
             Object.entries(customizations[id] ?? {}).some(
-              ([field, value]) => value !== (customization[field] ?? ''),
+              ([field, value]) =>
+                value !==
+                (field === 'assigned_time_slot_overwrite'
+                  ? customization[field]
+                  : (customization[field] ?? '')),
             )
           ) {
             results[id] = {
@@ -740,7 +751,9 @@ export async function startAdminHttpBackend(
         const slot = scenario.timeSlots.find((entry) => entry.documentId === slotId);
         const slotChanged = (previous?.assigned_time_slot?.documentId ?? null) !== slotId;
         const overwrite =
-          data.assigned_time_slot_overwrite ?? previous?.assigned_time_slot_overwrite ?? null;
+          data.assigned_time_slot_overwrite === undefined
+            ? (previous?.assigned_time_slot_overwrite ?? null)
+            : data.assigned_time_slot_overwrite;
         const hint = data.additional_hint_text ?? previous?.additional_hint_text ?? null;
         const changed =
           slotChanged ||

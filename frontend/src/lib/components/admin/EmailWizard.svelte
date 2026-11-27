@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import { beforeNavigate } from '$app/navigation';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { AdminBooking } from '$lib/types/admin';
@@ -87,6 +88,7 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Edit identities are metadata, not reactive UI state.
   const fieldEdits = new Map<string, FieldEdits>();
   const deferredRecoveryIds = new SvelteSet<string>();
+  const invalidRecoveryIds = new SvelteSet<string>();
   // Successful network acknowledgments awaiting local cleanup are not scheduler work.
   const cleanupDebt = new SvelteMap<string, FieldEdits>();
   let recoveryReady = $state(false);
@@ -321,15 +323,31 @@
     if (!recoveryError) await flushCustomizations(null);
   }
 
+  function validRecoveredAppointment(bookingId: string, edits: FieldEdits): boolean {
+    const edit = edits.assigned_time_slot_overwrite;
+    if (edit && edit.value !== null && !isAppointmentTimestamp(edit.value)) {
+      invalidRecoveryIds.add(bookingId);
+      return false;
+    }
+    invalidRecoveryIds.delete(bookingId);
+    return true;
+  }
+
   function recoverDrafts(): void {
     try {
       const drafts = readCustomizationDrafts(window.localStorage, draftOwnerId);
       recoveryError = null;
       deferredRecoveryIds.clear();
+      invalidRecoveryIds.clear();
       for (const draft of drafts) {
         if (fieldEdits.has(draft.bookingId)) continue;
         const booking = bookings.find((booking) => booking.documentId === draft.bookingId);
-        if (!canEdit || !booking || needsConfirmationWarning(booking)) {
+        if (
+          !validRecoveredAppointment(draft.bookingId, draft.fields) ||
+          !canEdit ||
+          !booking ||
+          needsConfirmationWarning(booking)
+        ) {
           deferredRecoveryIds.add(draft.bookingId);
           continue;
         }
@@ -349,8 +367,10 @@
       );
       if (!draft) {
         deferredRecoveryIds.delete(bookingId);
+        invalidRecoveryIds.delete(bookingId);
         return;
       }
+      if (!validRecoveredAppointment(bookingId, draft.fields)) return;
       const booking = bookings.find((booking) => booking.documentId === bookingId);
       if (!booking) return;
       if (needsConfirmationWarning(booking)) {
@@ -368,9 +388,16 @@
   function changeCustomization(
     bookingId: string,
     field: keyof BookingCustomization,
-    value: string,
+    value: string | null,
   ): boolean {
     if (!canCustomizeBooking(bookingId)) return false;
+    if (
+      field === 'assigned_time_slot_overwrite' &&
+      value !== null &&
+      !isAppointmentTimestamp(value)
+    )
+      return false;
+    if (field === 'additional_hint_text' && value === null) return false;
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
     const edits = { [field]: { value, version: crypto.randomUUID() } };
     if (needsConfirmationWarning(booking) && !approvedBookings.has(bookingId)) {
@@ -710,6 +737,13 @@
         betroffener ausgewählter Buchungen vor der Vorschau oder dem Versand wieder her; andere
         Buchungen können weiterbearbeitet werden.
       </p>
+      {#if invalidRecoveryIds.size > 0}
+        <p role="alert">
+          Ein Entwurf enthält einen ungültigen Termin. Entferne den betroffenen Browserentwurf in
+          den Website-Daten oder melde dich ab und bestätige das Verwerfen der Entwürfe. Lade die
+          Seite danach neu und wähle den Termin erneut; ungültige Termine werden nicht gespeichert.
+        </p>
+      {/if}
       {#each [...deferredRecoveryIds] as bookingId (bookingId)}
         {@const booking = bookings.find((booking) => booking.documentId === bookingId)}
         <button

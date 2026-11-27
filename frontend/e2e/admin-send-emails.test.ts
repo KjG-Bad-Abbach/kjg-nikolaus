@@ -119,9 +119,11 @@ test.describe('Admin Send Emails Workflow', () => {
     const card = page.getByTestId(`booking-card-${graceId}`);
     await expect(card.getByTestId(`booking-name-${graceId}`)).toHaveText('Grace Bravo');
     await expect(card.getByTestId(`booking-email-${graceId}`)).toHaveText('acorn@example.test');
-    await expect(
-      card.getByRole('textbox', { name: 'Zeitslot-Text überschreiben (optional)', exact: true }),
-    ).toBeEditable();
+    const appointmentOverwrite = card.getByLabel('Termin überschreiben (optional)', {
+      exact: true,
+    });
+    await expect(appointmentOverwrite).toBeEditable();
+    await expect(appointmentOverwrite).toHaveAttribute('type', 'datetime-local');
     await expect(
       card.getByRole('textbox', { name: 'Zusätzlicher Hinweis (optional)', exact: true }),
     ).toBeEditable();

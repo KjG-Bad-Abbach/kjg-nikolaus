@@ -255,7 +255,7 @@ describe('save customization callback', () => {
       const props = vi.mocked(EmailWizard).mock.calls.at(-1)![1];
       // Act
       const result = props.onSaveCustomization('booking-a', {
-        assigned_time_slot_overwrite: 'Evening',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
       });
       // Assert
       await expect(result).rejects.toThrow(message);

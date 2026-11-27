@@ -19,7 +19,7 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{present_location}}`                                        | -             | Subject, Body | Location of the gifts                                                       |
 | `{{assigned_time_slot}}`                                      | -             | Subject, Body | Assigned slot start, or its custom override when populated                  |
 | `{{assigned_time_slot_original}}`                             | -             | Subject, Body | Assigned slot start without the override                                    |
-| `{{assigned_time_slot_overwrite}}`                            | -             | Subject, Body | Custom slot text; empty when unset                                          |
+| `{{assigned_time_slot_overwrite}}`                            | -             | Subject, Body | Formatted appointment override; empty when unset                            |
 | `{{children_count}}`                                          | -             | Subject, Body | Number of children                                                          |
 | `{{children_names}}`                                          | -             | Subject, Body | Comma-separated child names                                                 |
 | `{{children_list}}`                                           | -             | Subject, Body | Generated list of child names                                               |
@@ -32,6 +32,11 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{todo_list}}`                                               | -             | Subject, Body | Required actions, or a message that none remain                             |
 
 Confirmation slot times and deadlines use the time zone supplied by the admin workflow.
+An override is a nullable timestamp, not template text.
+When populated, `{{assigned_time_slot}}` and `{{assigned_time_slot_overwrite}}` show the same full German weekday, zero-padded date including year, and 24-hour time.
+Clearing it with `null` restores the original slot for `{{assigned_time_slot}}` and empties the override-only placeholder.
+`{{assigned_time_slot_original}}` always retains the original slot and its existing format.
+Malformed saved overrides stop preview and delivery with a repair message.
 Warnings and actions check contact details, address, children and their details, slot preferences, and the location of gifts.
 
 ## Bodies preserve generated formatting

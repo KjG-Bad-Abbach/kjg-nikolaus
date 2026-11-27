@@ -6,9 +6,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { factories, type Core } from '@strapi/strapi';
 import { trim } from '@kjg/booking-completion/string';
+import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import {
+  ConfirmationInputError,
   ConfirmationNotFoundError,
   hasMissingConfirmationTemplates,
+  normalizeConfirmationAppointment,
   renderConfirmationEmail,
   validatePreviewConfirmation,
   validateSendConfirmations,
@@ -132,10 +135,16 @@ export default factories.createCoreService(
             };
             continue;
           }
+          const savedAppointment = normalizeConfirmationAppointment(
+            booking.confirmation,
+            booking.documentId
+          );
           const customization = params.customizations?.[bookingId] ?? {};
           if (
-            Object.entries(customization).some(
-              ([field, value]) => value !== (booking.confirmation[field] ?? '')
+            Object.entries(customization).some(([field, value]) =>
+              field === 'assigned_time_slot_overwrite'
+                ? normalizeAppointmentTimestamp(value) !== savedAppointment
+                : value !== (booking.confirmation[field] ?? '')
             )
           ) {
             results[bookingId] = {
@@ -172,8 +181,11 @@ export default factories.createCoreService(
             });
           if (saved?.confirmation_sent !== true) throw new Error('Sent flag was not persisted.');
           results[bookingId] = { success: true };
-        } catch {
-          results[bookingId] = sendFailure(strapi, transportInvoked);
+        } catch (error) {
+          results[bookingId] =
+            !transportInvoked && error instanceof ConfirmationInputError
+              ? { success: false, error: error.message }
+              : sendFailure(strapi, transportInvoked);
         }
       }
       return { results };

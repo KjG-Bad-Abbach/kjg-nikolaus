@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import {
+    formatAppointmentTimestamp,
+    isAppointmentTimestamp,
+  } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
@@ -105,6 +109,7 @@
       {@const isSelected = isBookingSelected(booking.documentId)}
       {@const canSelect = canSelectBooking(booking)}
       {@const statusText = getStatusText(booking)}
+      {@const overwrite = booking.confirmation?.assigned_time_slot_overwrite}
 
       <div
         class="flex items-center gap-3 rounded-lg border p-3 {isSelected
@@ -130,11 +135,15 @@
           <div class="mt-1 text-xs text-gray-500">{statusText}</div>
         </div>
 
-        {#if booking.confirmation?.assigned_time_slot}
+        {#if overwrite != null && !isAppointmentTimestamp(overwrite)}
+          <p role="alert" class="text-sm text-red-800">
+            Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.
+          </p>
+        {:else if booking.confirmation?.assigned_time_slot}
           <div class="text-right text-sm text-gray-600">
             <div class="font-medium">
-              {#if booking.confirmation.assigned_time_slot_overwrite}
-                {booking.confirmation.assigned_time_slot_overwrite}
+              {#if overwrite != null && timeZone}
+                {formatAppointmentTimestamp(overwrite, timeZone)}
               {:else if timeZone}
                 {new Date(booking.confirmation.assigned_time_slot.start).toLocaleString('de-DE', {
                   timeZone,

@@ -10,6 +10,18 @@ Native one-to-one relation replacement can detach an existing confirmation, so t
 Preserve record/document identifiers, component data, preference ordering, assignments, sent flags and history links when changing schemas.
 Keep history serialization in the [booking service](../src/api/booking/services/booking.ts), preserving its stored JSON representation.
 
+## Appointment overrides are nullable datetimes
+
+`booking-confirmation.assigned_time_slot_overwrite` stores an optional appointment instant.
+Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it; omitted fields retain saved values.
+See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax and hint-clearing rules.
+
+The [startup migration](migrations/2026.11.27T00.00.00.appointment-timestamps.js) runs before Strapi's automatic schema synchronization, not during application bootstrap.
+It validates existing rows before updating any override, maps missing/empty values to `NULL`, and normalizes valid instants to UTC before the column conversion.
+Unexpected nonempty text aborts startup with the table, numeric ID and document ID.
+Repair that record with an explicit timestamp or `NULL`, then restart; the migration does not guess an appointment from prose.
+All unrelated booking, relation, sent-status and raw history data must remain unchanged.
+
 <a id="existing-users-remain-but-human-sessions-change"></a>
 
 ## Startup provisioning owns managed grants
@@ -26,6 +38,7 @@ Run from `backend/`:
 
 ```sh
 pnpm exec vitest run tests/integration/relationTransition.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/appointmentTransition.test.ts --pool=forks --maxWorkers=1
 pnpm test
 pnpm exec tsc --noEmit --incremental false
 ```
@@ -48,7 +61,8 @@ Check its baseline fixtures and expected changes before selecting source; the fi
 When extending the transition, predict intentional changes explicitly instead of excluding tables or normalizing unrelated differences.
 Validate newly generated identifiers and require the complete expected snapshot to remain unchanged after restart.
 
-Export only the trusted baseline's `backend/src/`, `backend/config/` and `backend/package.json` into a separate directory.
+Export the trusted baseline's `backend/src/`, `backend/config/` and `backend/package.json` into a separate directory.
+Include `backend/database/migrations/` when present; older exports without that optional directory remain valid.
 Do not copy `.env`, production databases, uploads or `node_modules`, and do not install baseline dependencies.
 The harness executes both source versions using the installed runtime; missing inputs or incompatible versions fail the check.
 

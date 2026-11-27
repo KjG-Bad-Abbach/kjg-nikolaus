@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
@@ -11,7 +13,7 @@
     onCustomizationChange: (
       bookingId: string,
       field: keyof BookingCustomization,
-      value: string,
+      value: string | null,
     ) => boolean;
   }
 
@@ -19,23 +21,71 @@
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | undefined>();
+  const inputErrors = new SvelteMap<string, string>();
   onMount(() => {
     timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   });
 
-  function getCustomizationValue(booking: AdminBooking, field: keyof BookingCustomization): string {
-    const customization = customizations.get(booking.documentId);
-    return customization?.[field] ?? booking.confirmation?.[field] ?? '';
-  }
-
-  function changeValue(
+  function getCustomizationValue(
     booking: AdminBooking,
     field: keyof BookingCustomization,
-    target: HTMLInputElement | HTMLTextAreaElement,
-  ): void {
-    if (!onCustomizationChange(booking.documentId, field, target.value)) {
+  ): string | null {
+    const value = customizations.get(booking.documentId)?.[field];
+    return value !== undefined ? value : (booking.confirmation?.[field] ?? null);
+  }
+
+  function appointmentError(booking: AdminBooking): string | undefined {
+    const override = getCustomizationValue(booking, 'assigned_time_slot_overwrite');
+    const timestamp = override ?? booking.confirmation?.assigned_time_slot?.start;
+    if (timestamp !== undefined && !isAppointmentTimestamp(timestamp)) {
+      return 'Der gespeicherte Termin ist ungültig. Wähle Datum und Uhrzeit neu oder leere das Feld, um den Standard-Zeitslot wiederherzustellen.';
+    }
+    return inputErrors.get(booking.documentId);
+  }
+
+  function localAppointmentValue(booking: AdminBooking): string {
+    if (!timeZone) return '';
+    const timestamp =
+      getCustomizationValue(booking, 'assigned_time_slot_overwrite') ??
+      booking.confirmation?.assigned_time_slot?.start;
+    if (!isAppointmentTimestamp(timestamp)) return '';
+    const date = new Date(timestamp);
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    const calendarDate = `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const clockTime = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const seconds_s = date.getSeconds();
+    const milliseconds_ms = date.getMilliseconds();
+    const precision =
+      seconds_s || milliseconds_ms
+        ? `:${pad(seconds_s)}${milliseconds_ms ? `.${String(milliseconds_ms).padStart(3, '0')}` : ''}`
+        : '';
+    return `${calendarDate}T${clockTime}${precision}`;
+  }
+
+  function changeAppointment(booking: AdminBooking, target: HTMLInputElement): void {
+    const date = target.value ? new Date(target.value) : null;
+    const timestamp = date && Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    if (!target.validity.valid || (date && !isAppointmentTimestamp(timestamp))) {
+      inputErrors.set(
+        booking.documentId,
+        'Gib ein gültiges Datum und eine gültige Uhrzeit ein oder leere das Feld vollständig.',
+      );
+      return;
+    }
+    inputErrors.delete(booking.documentId);
+    if (
+      !onCustomizationChange(booking.documentId, 'assigned_time_slot_overwrite', timestamp) ||
+      !date
+    ) {
       // Keep unapproved input out of the controlled display as well as the autosave queue.
-      target.value = getCustomizationValue(booking, field);
+      target.value = localAppointmentValue(booking);
+    }
+  }
+
+  function changeValue(booking: AdminBooking, target: HTMLTextAreaElement): void {
+    if (!onCustomizationChange(booking.documentId, 'additional_hint_text', target.value)) {
+      // Keep unapproved input out of the controlled display as well as the autosave queue.
+      target.value = getCustomizationValue(booking, 'additional_hint_text') ?? '';
     }
   }
 
@@ -101,19 +151,22 @@
                 for={'overwrite-' + booking.documentId}
                 class="mb-1 block text-sm font-medium text-gray-700"
               >
-                Zeitslot-Text überschreiben (optional)
+                Termin überschreiben (optional)
               </label>
               <input
                 id={'overwrite-' + booking.documentId}
                 data-testid={'timeslot-overwrite-input-' + booking.documentId}
-                type="text"
+                type="datetime-local"
+                step="0.001"
                 disabled={!canEdit(booking.documentId)}
-                value={getCustomizationValue(booking, 'assigned_time_slot_overwrite')}
-                oninput={(e) =>
-                  changeValue(booking, 'assigned_time_slot_overwrite', e.currentTarget)}
-                placeholder="z.B. Freitag, 5. Dezember um 19:30 Uhr"
+                value={localAppointmentValue(booking)}
+                oninput={(e) => changeAppointment(booking, e.currentTarget)}
+                aria-invalid={!!appointmentError(booking)}
                 class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
               />
+              {#if appointmentError(booking)}
+                <p role="alert" class="mt-1 text-sm text-red-800">{appointmentError(booking)}</p>
+              {/if}
               <p data-testid="timeslot-overwrite-helper" class="mt-1 text-xs text-gray-500">
                 Falls leer, wird der Standard-Zeitslot verwendet
               </p>
@@ -131,8 +184,8 @@
                 id={'hint-' + booking.documentId}
                 data-testid={'additional-hint-textarea-' + booking.documentId}
                 disabled={!canEdit(booking.documentId)}
-                value={getCustomizationValue(booking, 'additional_hint_text')}
-                oninput={(e) => changeValue(booking, 'additional_hint_text', e.currentTarget)}
+                value={getCustomizationValue(booking, 'additional_hint_text') ?? ''}
+                oninput={(e) => changeValue(booking, e.currentTarget)}
                 placeholder="z.B. Bitte Glocke läuten oder besondere Anweisungen"
                 rows="3"
                 class="w-full resize-none rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"

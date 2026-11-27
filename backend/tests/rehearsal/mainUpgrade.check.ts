@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import { createHash } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +12,14 @@ import defaults from "../../src/locales/de.json";
 const rehearsalTimeout_ms = 120000;
 const rehearsalTime_ms = Date.parse("2026-11-16T12:00:00.000Z");
 const syntheticPassword = "Synthetic-rehearsal-password-42!";
+const appointmentOverrides = [
+  {
+    before: "2026-12-06T19:30:00.123+01:00",
+    after: "2026-12-06T18:30:00.123Z",
+  },
+  { before: "", after: null },
+  { before: null, after: null },
+] as const;
 const requiredPortalActions = [
   "api::config.config.find",
   "api::booking.booking.find",
@@ -47,6 +56,19 @@ async function seedUpgradeRecords(
   app: Core.Strapi,
 ): Promise<ExistingAuthentication> {
   await seedRecords(app);
+  const confirmations = await app
+    .documents("api::booking-confirmation.booking-confirmation")
+    .findMany({ sort: "id:asc" });
+  for (const [index, confirmation] of confirmations.entries()) {
+    await app
+      .documents("api::booking-confirmation.booking-confirmation")
+      .update({
+        documentId: confirmation.documentId,
+        data: {
+          assigned_time_slot_overwrite: appointmentOverrides[index].before,
+        },
+      });
+  }
   const config = await app.documents("api::config.config").findFirst();
   const blocks: Data.ContentType<"api::config.config">["confirmation_email_body_template"] =
     [
@@ -172,11 +194,93 @@ async function readSnapshot(app: Core.Strapi): Promise<Snapshot> {
   return { records: await readRecords(app), objects, rows };
 }
 
+function applyAppointmentTransition(expected: Snapshot): void {
+  expect(expected.records.confirmations).toHaveLength(
+    appointmentOverrides.length,
+  );
+  for (const [
+    index,
+    confirmation,
+  ] of expected.records.confirmations.entries()) {
+    const { before, after } = appointmentOverrides[index];
+    expect(confirmation.assigned_time_slot_overwrite).toBe(before);
+    confirmation.assigned_time_slot_overwrite = after;
+    const row = expected.rows.booking_confirmations.find(
+      ({ id }) => id === confirmation.id,
+    );
+    expect(row.assigned_time_slot_overwrite).toBe(before);
+    row.assigned_time_slot_overwrite = after;
+    const booking = expected.records.bookings.find(
+      ({ confirmation: linked }) =>
+        linked?.documentId === confirmation.documentId,
+    );
+    if (booking) {
+      expect(booking.confirmation.assigned_time_slot_overwrite).toBe(before);
+      booking.confirmation.assigned_time_slot_overwrite = after;
+    }
+  }
+
+  const table = expected.objects.find(
+    ({ type, name }) => type === "table" && name === "booking_confirmations",
+  );
+  const oldColumn = "`assigned_time_slot_overwrite` varchar(255) NULL";
+  expect(table.sql).toContain(oldColumn);
+  table.sql = table.sql.replace(
+    oldColumn,
+    "`assigned_time_slot_overwrite` datetime NULL",
+  );
+
+  expect(expected.rows.strapi_database_schema).toHaveLength(1);
+  const stored = expected.rows.strapi_database_schema[0];
+  const schema = JSON.parse(stored.schema as string);
+  const columns = schema.tables.find(
+    ({ name }) => name === "booking_confirmations",
+  ).columns;
+  const appointment = columns.find(
+    ({ name }) => name === "assigned_time_slot_overwrite",
+  );
+  const datetime = columns.find(({ name }) => name === "created_at");
+  expect(appointment).toMatchObject({ type: "string", args: [] });
+  expect(datetime.type).toBe("datetime");
+  appointment.type = datetime.type;
+  appointment.args = structuredClone(datetime.args);
+  stored.schema = JSON.stringify(schema);
+  stored.hash = createHash("sha256")
+    .update(
+      JSON.stringify({
+        ...schema,
+        tables: schema.tables.toSorted((left, right) =>
+          left.name.localeCompare(right.name),
+        ),
+      }),
+    )
+    .digest("hex");
+  const sequence = expected.rows.sqlite_sequence.find(
+    ({ name }) => name === "strapi_database_schema",
+  );
+  stored.id = (sequence.seq as number) + 1;
+  sequence.seq = stored.id;
+
+  expect(expected.rows.strapi_migrations).toEqual([]);
+  expect(
+    expected.rows.sqlite_sequence.some(
+      ({ name }) => name === "strapi_migrations",
+    ),
+  ).toBe(false);
+  expected.rows.strapi_migrations.push({
+    id: 1,
+    name: "2026.11.27T00.00.00.appointment-timestamps.js",
+    time: rehearsalTime_ms,
+  });
+  expected.rows.sqlite_sequence.push({ name: "strapi_migrations", seq: 1 });
+}
+
 function expectedLatestSnapshot(
   baseline: Snapshot,
   upgraded: Snapshot,
 ): Snapshot {
   const expected = structuredClone(baseline);
+  applyAppointmentTransition(expected);
   expect(expected.rows.configs).toHaveLength(1);
   const config = expected.rows.configs[0];
   expect(config.verification_email_body_template).toBe("[]");
@@ -184,7 +288,7 @@ function expectedLatestSnapshot(
     defaults.verification_email_body_template,
   );
   // Strapi persists its source schema in the core store, independently of SQLite
-  // DDL. Only the two intentional relation declarations and their __schema__ copies change.
+  // DDL. Only the relation/appointment declarations and their __schema__ copies change.
   const schemaRow = expected.rows.strapi_core_store_settings.find(
     (row) => row.key === "strapi_content_types_schema",
   );
@@ -197,6 +301,14 @@ function expectedLatestSnapshot(
       expect(schema.attributes[attribute].relation).toBe("oneToOne");
       schema.attributes[attribute].relation = "manyToOne";
     }
+  }
+  const confirmationUid = "api::booking-confirmation.booking-confirmation";
+  for (const schema of [
+    schemas[confirmationUid],
+    schemas[confirmationUid].__schema__,
+  ]) {
+    expect(schema.attributes.assigned_time_slot_overwrite.type).toBe("string");
+    schema.attributes.assigned_time_slot_overwrite.type = "datetime";
   }
   schemaRow.value = JSON.stringify(schemas);
 
@@ -268,7 +380,11 @@ function expectedLatestSnapshot(
   }
   permissionSequence.seq = permissionId + missingActions.length;
   linkSequence.seq = linkId + missingActions.length;
-  for (const table of ["up_permissions", "up_permissions_role_lnk"]) {
+  for (const table of [
+    "up_permissions",
+    "up_permissions_role_lnk",
+    "sqlite_sequence",
+  ]) {
     expected.rows[table].sort((left, right) =>
       JSON.stringify(left).localeCompare(JSON.stringify(right)),
     );
@@ -325,6 +441,9 @@ describe("Actual main to latest preservation rehearsal", () => {
         baseline = await createDisposableStrapi({
           sourceBackendDirectory: baselineDirectory,
         });
+        // The historical source uses the URL names that preceded the current runtime contract.
+        process.env.BASE_URL = process.env.EXTERNAL_FRONTEND_URL;
+        process.env.API_BASE_URL = process.env.PUBLIC_EXTERNAL_API_BASE_URL;
         let app = await baseline.load();
         // A fresh DB's second boot normalizes component ID metadata and records the
         // upload plugin's one-time media-library notice, before preservation fixtures.

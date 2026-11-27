@@ -1,0 +1,91 @@
+import { createRequire } from 'node:module';
+import { describe, expect, it } from 'vitest';
+import * as installedAppointment from '@kjg/booking-completion/appointment';
+
+const canonicalAppointment = createRequire(import.meta.url)(
+  '../../../../shared/booking-completion/appointment.js',
+) as typeof installedAppointment;
+
+describe.each([
+  ['installed package', installedAppointment],
+  ['canonical shared source', canonicalAppointment],
+])('appointment timestamps (%s)', (_, appointment) => {
+  it.each([
+    ['2028-02-29T19:30:00.123+01:00', '2028-02-29T18:30:00.123Z'],
+    ['2026-12-06T18:30:00Z', '2026-12-06T18:30:00.000Z'],
+    ['2026-12-06T18:30:00.1Z', '2026-12-06T18:30:00.100Z'],
+    ['2026-12-06T18:30:00.12Z', '2026-12-06T18:30:00.120Z'],
+    ['2026-12-06T18:30:00-05:00', '2026-12-06T23:30:00.000Z'],
+  ])(
+    'NormalizeAppointmentTimestamp_%s_Expect_CanonicalInstantAndEquivalentDisplay',
+    (value, expected) => {
+      // Arrange
+      const timestamp = value;
+      // Act
+      const valid = appointment.isAppointmentTimestamp(timestamp);
+      const normalized = appointment.normalizeAppointmentTimestamp(timestamp);
+      const originalDisplay = appointment.formatAppointmentTimestamp(timestamp, 'Europe/Berlin');
+      const canonicalDisplay = appointment.formatAppointmentTimestamp(expected, 'Europe/Berlin');
+      // Assert
+      expect(valid).toBe(true);
+      expect(normalized).toBe(expected);
+      expect(originalDisplay).toBe(canonicalDisplay);
+    },
+  );
+
+  it.each([
+    undefined,
+    12,
+    '',
+    'After sunset',
+    '2026-12-06T18:30',
+    '2026-02-29T18:30:00Z',
+    '2026-02-30T18:30:00Z',
+    '2026-12-06T24:00:00Z',
+    '2026-12-06T18:60:00Z',
+    '2026-12-06T18:30:60Z',
+    '2026-12-06T18:30:00+24:00',
+    '2026-12-06T18:30:00+01:60',
+    '2026-12-06T18:30:00.1234Z',
+  ])('AppointmentTimestamp_%j_Expect_RejectionWithoutTruncationOrFormatting', (value) => {
+    // Arrange
+    const timestamp = value;
+    // Act
+    const valid = appointment.isAppointmentTimestamp(timestamp);
+    // Assert
+    expect(valid).toBe(false);
+    expect(() => appointment.normalizeAppointmentTimestamp(timestamp)).toThrow(TypeError);
+    if (typeof timestamp === 'string') {
+      expect(() => appointment.formatAppointmentTimestamp(timestamp, 'Europe/Berlin')).toThrow(
+        TypeError,
+      );
+    }
+  });
+
+  it.each([
+    ['Europe/Berlin', 'Sonntag 06.12.2026 um 00:30 Uhr'],
+    ['Asia/Tokyo', 'Sonntag 06.12.2026 um 08:30 Uhr'],
+    ['America/New_York', 'Samstag 05.12.2026 um 18:30 Uhr'],
+  ])('FormatAppointmentTimestamp_%s_Expect_LocalizedInstant', (timeZone, expected) => {
+    // Arrange
+    const timestamp = '2026-12-05T23:30:00.000Z';
+    // Act
+    const formatted = appointment.formatAppointmentTimestamp(timestamp, timeZone);
+    // Assert
+    expect(formatted).toBe(expected);
+    expect(formatted).not.toContain(timestamp);
+  });
+
+  it('AppointmentTimestamp_Null_Expect_ClearWithoutEpochFallback', () => {
+    // Arrange
+    const timestamp = null;
+    // Act
+    const valid = appointment.isAppointmentTimestamp(timestamp);
+    const normalized = appointment.normalizeAppointmentTimestamp(timestamp);
+    const formatted = appointment.formatAppointmentTimestamp(timestamp, 'Europe/Berlin');
+    // Assert
+    expect(valid).toBe(false);
+    expect(normalized).toBeNull();
+    expect(formatted).toBe('');
+  });
+});

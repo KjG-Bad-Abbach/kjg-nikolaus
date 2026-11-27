@@ -19,6 +19,8 @@ const remainingDebounce_ms = autosaveDebounce_ms - beforeDebounce_ms;
 const draftPrefix = 'kjg:admin-customization:';
 const graceDraftKey = `${draftPrefix}${JSON.stringify([41, graceId])}`;
 const unsavedHint = 'Private unsaved hint\nSecond line';
+const appointmentInput = '2024-12-06T19:30';
+const appointmentTimestamp = '2024-12-06T18:30:00.000Z';
 
 async function readWorkflowStorage(page: Page): Promise<Record<string, string>> {
   return page.evaluate(
@@ -38,7 +40,7 @@ async function createFailedGraceDraft(
     action: 'fail',
     failure: { stage: 'assignment', outcome: 503, once: false },
   });
-  await page.getByTestId(`timeslot-overwrite-input-${graceId}`).fill('Unsaved time override');
+  await page.getByTestId(`timeslot-overwrite-input-${graceId}`).fill(appointmentInput);
   await page.getByTestId(`additional-hint-textarea-${graceId}`).fill(unsavedHint);
   const stored = await readWorkflowStorage(page);
   expect(Object.keys(stored).sort()).toEqual([graceDraftKey, `${draftPrefix}owner`].sort());
@@ -47,7 +49,7 @@ async function createFailedGraceDraft(
     userId: 41,
     bookingId: graceId,
     fields: {
-      assigned_time_slot_overwrite: { value: 'Unsaved time override', version: expect.any(String) },
+      assigned_time_slot_overwrite: { value: appointmentTimestamp, version: expect.any(String) },
       additional_hint_text: { value: unsavedHint, version: expect.any(String) },
     },
   });
@@ -172,7 +174,7 @@ test.describe('Canonical protected email preview', () => {
       firstFields.additional_hint_text.version,
     );
     expect(latestFields.assigned_time_slot_overwrite).toEqual({
-      value: '',
+      value: null,
       version: expect.any(String),
     });
     expect(latestFields.assigned_time_slot_overwrite.version).not.toBe(
@@ -213,7 +215,7 @@ test.describe('Canonical protected email preview', () => {
       await expect(page).toHaveURL(/\/admin$/);
       await page.goto('/admin/send-emails');
       if (account === 'same') {
-        await reopenGraceCustomization(page, unsavedHint, 'Unsaved time override');
+        await reopenGraceCustomization(page, unsavedHint, appointmentInput);
         expect(await readWorkflowStorage(page)).toEqual(stored);
         expect(alerts).toEqual([]);
       } else {
@@ -418,7 +420,7 @@ test.describe('Canonical protected email preview', () => {
       page.on('dialog', (dialog) => dialog.accept());
       try {
         await otherPage.goto('/admin/send-emails');
-        await reopenGraceCustomization(otherPage, unsavedHint, 'Unsaved time override');
+        await reopenGraceCustomization(otherPage, unsavedHint, appointmentInput);
         await otherPage
           .getByTestId(`additional-hint-textarea-${graceId}`)
           .fill('Queued edit from the old account page');
@@ -512,7 +514,9 @@ test.describe('Canonical protected email preview', () => {
         browserPosts.push({ url: request.url(), authorization: request.headers().authorization });
     });
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await page.getByTestId(`timeslot-overwrite-input-${graceId}`).fill('Reviewed slot override');
+    const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
+    await expect(overwrite).toHaveAttribute('type', 'datetime-local');
+    await overwrite.fill(appointmentInput);
     await page.getByTestId(`additional-hint-textarea-${graceId}`).fill('First line\nSecond line');
     // Act
     await page.clock.runFor(autosaveDebounce_ms);
@@ -523,7 +527,7 @@ test.describe('Canonical protected email preview', () => {
       {
         data: {
           booking: graceId,
-          assigned_time_slot_overwrite: 'Reviewed slot override',
+          assigned_time_slot_overwrite: appointmentTimestamp,
           additional_hint_text: 'First line\nSecond line',
         },
       },
@@ -536,13 +540,17 @@ test.describe('Canonical protected email preview', () => {
       documentId: `confirmation-${graceId}`,
       confirmation_sent: false,
       assigned_time_slot: null,
-      assigned_time_slot_overwrite: 'Reviewed slot override',
+      assigned_time_slot_overwrite: appointmentTimestamp,
       additional_hint_text: 'First line\nSecond line',
     });
     expect(emailRequests(savedSnapshot, previewPath)).toEqual([]);
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     // Assert
     await expectCanonicalPreview(page, 'Grace');
+    await expect(page.getByTestId('email-preview-slot-warning')).toContainText(
+      'Freitag 06.12.2024 um 19:30 Uhr',
+    );
+    await expect(page.getByTestId('email-preview-details')).not.toContainText(appointmentTimestamp);
     await expect(page.getByTestId('email-preview')).toContainText(
       /informativ.*zuletzt gespeicherte Änderungen haben Vorrang/is,
     );
@@ -595,14 +603,14 @@ test.describe('Canonical protected email preview', () => {
       documentId: 'admin-confirmation-grace',
       assigned_time_slot: scenario.timeSlots[0],
       confirmation_sent: false,
-      assigned_time_slot_overwrite: 'Saved slot text',
+      assigned_time_slot_overwrite: appointmentTimestamp,
       additional_hint_text: 'Original hint',
     };
     await adminBackend({ action: 'reset', scenario });
     await openGraceCustomization(page);
     const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
     const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-    await expect(overwrite).toHaveValue('Saved slot text');
+    await expect(overwrite).toHaveValue(appointmentInput);
     await expect(hint).toHaveValue('Original hint');
     // Act
     await hint.fill('Updated hint');
@@ -625,7 +633,7 @@ test.describe('Canonical protected email preview', () => {
     await page.reload();
     await selectBooking(page, 'Grace Bravo');
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue('Saved slot text');
+    await expect(overwrite).toHaveValue(appointmentInput);
     await expect(hint).toHaveValue('Updated hint');
     await hint.clear();
     await page.clock.runFor(autosaveDebounce_ms);
@@ -644,8 +652,27 @@ test.describe('Canonical protected email preview', () => {
     await page.reload();
     await selectBooking(page, 'Grace Bravo');
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue('Saved slot text');
+    await expect(overwrite).toHaveValue(appointmentInput);
     await expect(hint).toHaveValue('');
+    // Act
+    await overwrite.clear();
+    await page.clock.runFor(autosaveDebounce_ms);
+    await expect(page.getByTestId('autosave-success')).toBeVisible();
+    // Assert
+    const restored = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(restored, customizationPath).at(-1)?.body).toEqual({
+      data: { booking: graceId, assigned_time_slot_overwrite: null },
+    });
+    expect(restored.bookings[1].confirmation).toEqual({
+      ...scenario.bookings[1].confirmation,
+      assigned_time_slot_overwrite: null,
+      additional_hint_text: '',
+    });
+    await expect(overwrite).toHaveValue('2030-12-05T18:00');
+    await page.reload();
+    await selectBooking(page, 'Grace Bravo');
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await expect(overwrite).toHaveValue('2030-12-05T18:00');
   });
 
   test('failed customization flush blocks preview and retains the field until explicit retry saves it', async ({
@@ -711,7 +738,7 @@ test.describe('Canonical protected email preview', () => {
     const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
     const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
     // Act
-    await overwrite.fill('Saved slot override');
+    await overwrite.fill(appointmentInput);
     await hint.fill('First hint');
     await page.clock.runFor(autosaveDebounce_ms);
     // Assert
@@ -734,7 +761,7 @@ test.describe('Canonical protected email preview', () => {
       .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
       .toBe(1);
     try {
-      await expect(overwrite).toHaveValue('Saved slot override');
+      await expect(overwrite).toHaveValue(appointmentInput);
       await expect(hint).toHaveValue('Latest hint');
       await expect(page.getByTestId('autosave-loading')).toBeVisible();
       await expect(page.getByTestId('autosave-success')).toBeHidden();
@@ -743,7 +770,7 @@ test.describe('Canonical protected email preview', () => {
         {
           data: {
             booking: graceId,
-            assigned_time_slot_overwrite: 'Saved slot override',
+            assigned_time_slot_overwrite: appointmentTimestamp,
             additional_hint_text: 'First hint',
           },
         },
@@ -766,7 +793,7 @@ test.describe('Canonical protected email preview', () => {
     await page.reload();
     await selectBooking(page, 'Grace Bravo');
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue('Saved slot override');
+    await expect(overwrite).toHaveValue(appointmentInput);
     await expect(hint).toHaveValue('Latest hint');
   });
 

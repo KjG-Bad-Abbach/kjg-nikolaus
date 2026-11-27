@@ -416,12 +416,17 @@ describe('BookingSelector', () => {
 
     it('BookingSelector_AssignmentOverride_Expect_OverrideDisplayed', async () => {
       // Arrange
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: 'Europe/Berlin',
+      });
       const bookingsWithOverwrite = [
         {
           ...mockBookings[0],
           confirmation: {
             ...mockBookings[0].confirmation!,
-            assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+            assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
           },
         },
       ];
@@ -435,8 +440,53 @@ describe('BookingSelector', () => {
       });
 
       // Assert
-      await expect.element(page.getByText('Freitag 19:30 Uhr')).toBeInTheDocument();
+      await expect
+        .element(page.getByText('Freitag 06.12.2024 um 19:30 Uhr', { exact: true }))
+        .toBeInTheDocument();
+      await expect.element(page.getByText('2024-12-06T18:30:00.000Z')).not.toBeInTheDocument();
     });
+
+    it.each(['', 'Freitag 19:30 Uhr'])(
+      'BookingSelector_MalformedOverride_%s_Expect_ActionableErrorWithoutRawValueOrSlotFallback',
+      async (overwrite) => {
+        // Arrange
+        const booking = {
+          ...mockBookings[0],
+          confirmation: {
+            ...mockBookings[0].confirmation!,
+            assigned_time_slot_overwrite: overwrite,
+          },
+        };
+        const slotLabel = new Date(booking.confirmation.assigned_time_slot!.start).toLocaleString(
+          'de-DE',
+          {
+            weekday: 'short',
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          },
+        );
+
+        // Act
+        render(BookingSelector, {
+          maxTimeSlots: 3,
+          bookings: [booking],
+          visibleBookings: [booking],
+          totalBookings: 1,
+        });
+
+        // Assert
+        await expect
+          .element(page.getByRole('alert'))
+          .toHaveTextContent(
+            'Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.',
+          );
+        await expect.element(page.getByText(slotLabel, { exact: true })).not.toBeInTheDocument();
+        if (overwrite)
+          await expect.element(page.getByText(overwrite, { exact: true })).not.toBeInTheDocument();
+      },
+    );
   });
 
   describe('edge cases', () => {

@@ -5,6 +5,7 @@ import {
   readFile,
   readdir,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -274,6 +275,23 @@ export async function createDisposableStrapi({
       path.join(directory, "src"),
       sourceBackendDirectory,
     );
+    const migrationsDirectory = path.join(
+      sourceBackendDirectory,
+      "database/migrations",
+    );
+    const migrations = await stat(migrationsDirectory).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
+    if (migrations) {
+      await compileSource(
+        migrationsDirectory,
+        path.join(directory, "database/migrations"),
+        sourceBackendDirectory,
+      );
+    }
     await writeConfiguration(directory, sourceBackendDirectory);
     if (databaseSnapshot) {
       await copyFile(databaseSnapshot, path.join(directory, "bookings.sqlite"));

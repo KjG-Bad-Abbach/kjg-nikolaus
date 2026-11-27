@@ -17,6 +17,10 @@
     "./email": {
       "types": "./email.d.ts",
       "default": "./email.js"
+    },
+    "./appointment": {
+      "types": "./appointment.d.ts",
+      "default": "./appointment.js"
     }
   },
   "files": [
@@ -25,6 +29,8 @@
     "string.js",
     "string.d.ts",
     "email.js",
-    "email.d.ts"
+    "email.d.ts",
+    "appointment.js",
+    "appointment.d.ts"
   ]
 }

@@ -464,7 +464,7 @@ export interface ApiBookingConfirmationBookingConfirmation
       'manyToOne',
       'api::time-slot.time-slot'
     >;
-    assigned_time_slot_overwrite: Schema.Attribute.String;
+    assigned_time_slot_overwrite: Schema.Attribute.DateTime;
     booking: Schema.Attribute.Relation<'oneToOne', 'api::booking.booking'>;
     confirmation_sent: Schema.Attribute.Boolean &
       Schema.Attribute.Required &

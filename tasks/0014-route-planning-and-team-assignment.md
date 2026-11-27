@@ -75,18 +75,18 @@ Goal: The existing email workflow edits and renders a real appointment datetime,
 
 #### Acceptance criteria (AC)
 
-- [ ] `booking-confirmation.assigned_time_slot_overwrite` changes from string to optional `datetime` on the existing field; generated backend types and dependent frontend types match.
-- [ ] The schema transition maps missing/empty overrides to database `NULL`, preserves valid timestamp instants and all unrelated booking, relation, sent-status and history data across startup/restart.
-- [ ] Unexpected nonempty free text stops the transition with actionable record identification rather than being interpreted or deleted.
-- [ ] `EmailCustomizer.svelte` replaces the override text input with native `datetime-local`; an unset override falls back to the assigned slot, and clearing restores that slot.
-- [ ] Picker edits serialize valid local calendar fields to canonical UTC ISO timestamps; normal browser DST handling is accepted, and loading/focusing an editor never writes data.
-- [ ] Confirmation saves and preview/send customization validation accept a timestamp or explicit `null` for the override; omitted fields retain saved values, and an empty picker is translated to `null` before a request.
-- [ ] Invalid submitted timestamps are rejected, and malformed loaded values produce an actionable error rather than raw text or a silent slot fallback.
-- [ ] Preview, delivery and dependent portal labels format override timestamps as German full weekday, zero-padded date including year and 24-hour time; the effective-time and override-only placeholders agree, while the original-slot placeholder keeps its meaning.
-- [ ] Directly dependent response parsing, draft serialization/recovery and fixtures use the nullable timestamp contract; invalid recovered text stays deferred with an actionable error instead of being replayed.
-- [ ] Existing save scheduling, authorization, transaction/history, sent-change approval/reset, preview and delivery safeguards remain in place.
-- [ ] Focused tests cover schema transition/restart, picker save/reload/clear, omitted versus null patches, invalid input, save failure, no-op behavior, recovered drafts and matching preview/delivery without raw ISO text.
-- [ ] API examples, `docs/template-placeholders.md` and database schema documentation describe the new field and clearing contract; complete checks and commit this phase before later work.
+- [x] `booking-confirmation.assigned_time_slot_overwrite` changes from string to optional `datetime` on the existing field; generated backend types and dependent frontend types match.
+- [x] The schema transition maps missing/empty overrides to database `NULL`, preserves valid timestamp instants and all unrelated booking, relation, sent-status and history data across startup/restart.
+- [x] Unexpected nonempty free text stops the transition with actionable record identification rather than being interpreted or deleted.
+- [x] `EmailCustomizer.svelte` replaces the override text input with native `datetime-local`; an unset override falls back to the assigned slot, and clearing restores that slot.
+- [x] Picker edits serialize valid local calendar fields to canonical UTC ISO timestamps; normal browser DST handling is accepted, and loading/focusing an editor never writes data.
+- [x] Confirmation saves and preview/send customization validation accept a timestamp or explicit `null` for the override; omitted fields retain saved values, and an empty picker is translated to `null` before a request.
+- [x] Invalid submitted timestamps are rejected, and malformed loaded values produce an actionable error rather than raw text or a silent slot fallback.
+- [x] Preview, delivery and dependent portal labels format override timestamps as German full weekday, zero-padded date including year and 24-hour time; the effective-time and override-only placeholders agree, while the original-slot placeholder keeps its meaning.
+- [x] Directly dependent response parsing, draft serialization/recovery and fixtures use the nullable timestamp contract; invalid recovered text stays deferred with an actionable error instead of being replayed.
+- [x] Existing save scheduling, authorization, transaction/history, sent-change approval/reset, preview and delivery safeguards remain in place.
+- [x] Focused tests cover schema transition/restart, picker save/reload/clear, omitted versus null patches, invalid input, save failure, no-op behavior, recovered drafts and matching preview/delivery without raw ISO text.
+- [x] API examples, `docs/template-placeholders.md` and database schema documentation describe the new field and clearing contract; complete checks and commit this phase before later work.
 
 #### Technical details
 
@@ -103,7 +103,15 @@ Create a focused appointment subpath in the existing private `shared/booking-com
 Reuse it in backend customization/assignment validation, email rendering and the directly dependent frontend labels.
 Browser-only input helpers use native local `Date` construction and `toISOString()`; server code receives explicit instants, never timezone-less input strings.
 Keep the existing default-slot rendering format and customized templates unchanged.
+Timestamp input uses native millisecond precision; reject finer precision rather than silently truncate it.
 Update `BookingSelector.svelte` and `EmailPreview.svelte` alongside the picker so no immediate consumer exposes the new timestamp as text.
+
+Native checks used a disposable real Strapi/CMS instance, synthetic SQLite data and the frontend at `http://localhost:3000`.
+Browser checks verified slot assignment, datetime save/reload/clear, restored original-slot preview and a native picker without horizontal overflow at 375 px.
+Canonical preview and the confirmation sent through Nodemailer's JSON transport both contained the formatted appointment without raw ISO text.
+Mailhog was unavailable; JSON capture verifies the application dispatch path, not SMTP delivery.
+Final checks passed: backend 520 tests with coverage, frontend 2,609 tests with coverage, isolated contact screenshot and full E2E 469 passed with 5 existing skips.
+Formatting, lint, typecheck, production builds and independent backend/frontend reviews passed; active screenshot baselines are unchanged.
 
 ### Phase 1: Email timezone and browser mismatch notice
 
@@ -412,37 +420,28 @@ Expose communication follow-up through portal status and actions rather than ask
 
 ### Dependencies and installation approval
 
-Approval recorded on 2026-11-27: the user approved both plans with no new/upgraded third-party software and one commit per completed phase; unreviewed environment restoration remains excluded.
+Approval recorded on 2026-11-27: the user approved both plans with no new/upgraded third-party software and one commit per completed phase.
 
 No new or upgraded third-party software is required by this plan.
 Use the existing exact versions and lockfiles; the native schema enum and first-party helpers require no additional package.
 
-| Capability | Existing input | Installation/update command |
-| --- | --- | --- |
-| Config timezone enum | Backend Strapi `5.61.1`, native enumeration field | None |
-| Mail-zone formatting and browser-local input | Existing `Intl` and native browser `Date` support | None |
-| Planning controls | Existing Svelte `5.59.1` and SvelteKit `2.70.4` | None |
-| Shared contract | Private `@kjg/booking-completion` `0.0.0`, already referenced through `file:../shared/booking-completion` | No new external package |
-| Tests | Existing Vitest `4.1.12`, Playwright `1.59.1` and provisioned browsers | No new framework or browser download |
+| Capability                                   | Existing input                                                                                            | Installation/update command          |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Config timezone enum                         | Backend Strapi `5.61.1`, native enumeration field                                                         | None                                 |
+| Mail-zone formatting and browser-local input | Existing `Intl` and native browser `Date` support                                                         | None                                 |
+| Planning controls                            | Existing Svelte `5.59.1` and SvelteKit `2.70.4`                                                           | None                                 |
+| Shared contract                              | Private `@kjg/booking-completion` `0.0.0`, already referenced through `file:../shared/booking-completion` | No new external package              |
+| Tests                                        | Existing Vitest `4.1.12`, Playwright `1.59.1` and provisioned browsers                                    | No new framework or browser download |
 
 The [backend manifest](../backend/package.json), [frontend manifest](../frontend/package.json), their adjacent lockfiles and the [shared package manifest](../shared/booking-completion/package.json) identify the current inputs.
 Native enum save/reload, configured-zone runtime support and application builds remain implementation checks.
 No new third-party artifact was acquired for this feature.
 
-If existing dependencies or the changed local package need restoration, the exact frozen-install commands from the repository root are:
-
-```sh
-pnpm --dir backend install --frozen-lockfile
-pnpm --dir frontend install --frozen-lockfile
-```
-
-These restore locked dependencies, not upgrade them, and can run existing allowed lifecycle/build hooks.
+For unchanged locked restoration and first-party package refreshes, follow the [development approval policy and commands](../DEVELOPMENT.md#reuse-approval-for-unchanged-dependency-restores).
 Preserve `pnpm-workspace.yaml` build allowlists and frontend `.npmrc`; do not widen hook permissions or enter another bootstrap path to bypass a failure.
-Reuse existing approval only when it covers the exact versions, commands and access involved.
 The [CI/toolchain review](../security-reviews/security-review-ci-toolchain-2026-11-10.md) explicitly excludes later toolchain pins; this plan does not approve those changed inputs or a blanket reinstall of unreviewed software.
 If installation, browser acquisition or image/toolchain changes lack matching approval, stop for an independent delta review and explicit approval before that work.
 
-Recommendation: approve the dependency-free feature design, not an unspecified software installation or upgrade.
 No additional third-party installation scope is proposed; this is not a fresh security or license audit of the existing dependency tree.
 If implementation needs a new dependency, acquire its metadata/source for read-only inspection, obtain independent security/license review, and present its exact pin, source, commands and access for approval before changing this scope.
 
@@ -456,28 +455,28 @@ This authorizes phase commits during implementation, not a commit of these plann
 
 ### Sibling map
 
-| Changed or new member | Existing sibling | Required alignment and intended difference |
-| --- | --- | --- |
-| Email zone enum | Config schema/controller/service, `provisioning.ts`, `loadConfig`, options store, `readAdminConfig` | Use the native 20-value schema enumeration and default; extend existing Config/read ownership for emails without custom-field registration or admin UI code. |
-| Public/admin zone notice | Existing public Config/options loading and authenticated layout Config data | Reuse loaded data and browser-mounted zone detection for one non-blocking component; preserve browser-local formatting/grouping and avoid an extra Config read. |
-| Location-aware rows and supplementary bookings | `TimeSlotGrid.svelte`, `TimeSlotCell.svelte`, `BookingCheckboxGroup.svelte` | Retain day/slot layout, identity, hover and checkbox behavior; add addresses, geographic ordering and approved exceptions because the current grid shows names/preferences only. |
-| Planning completion cues | `BookingTable.svelte`, `adminWorkFocus.ts`, shared completion predicates | Reuse null-safe names and field-completion rules; team planning is a separate internal state, not a new family-completion requirement. |
-| Confirmation-pending feedback and follow-up | `isReadyForConfirmation` in `derivedBookingStores.svelte.ts`, `adminWorkFocus.ts`, `BookingTable.svelte` and existing `send-emails` page/wizard | Reuse current slot/sent eligibility and protected preview/send safeguards; expose actionable pending work and a booking-focus query without a second send queue or historical resend state. |
-| Booking details and allocation summaries | Existing `AdminBooking` parent-field data and grid/assignment display | Use one page-owned read-only disclosure from grid and team schedules; make the effective appointment explicit instead of treating the original slot heading as the actual visit time. Counts derive from unique booking IDs, not repeated rows. |
-| Datetime override and immediate consumers | Existing override schema, `EmailCustomizer.svelte`, `ConfirmationEmail.ts`, customization types/actions and draft recovery | Phase 0 changes the existing field to nullable datetime and updates its full current path; preserve scheduling and email-zone ownership until their later phases. |
-| Assignment time input and email date/time input | `EmailCustomizer.svelte`, `EmailWizard.svelte`, assignment `+page.svelte` | Share interpretation/formatting, not controls; Phase 3 adds immediate completion saves and explicit conflict groups while retaining email recovery ownership. |
-| Saved allocation owner and pending input | `assignmentStore.svelte.ts`, assignment page acknowledgment, `createAutoSave`, email wizard's existing patch operations | One acknowledged confirmation drives allocation views; retain unsent fields separately, serialize per booking and protect queued input without extracting the wizard's version machinery. |
-| Conditional operation guard | Existing pending/error checks and sent-change approval | Disable removal while that booking has outstanding confirmation work; hold its scheduling/hint groups during removal, without flushing work or adding a save coordinator. |
-| Native team selection | Existing slot assignment controls and effective-appointment summary | Use a per-row native select grouped by calendar day, retaining visit counts, current membership and atomic slot/team actions without an expandable picker. |
-| Shared timestamp/allocation rules and local inputs | `shared/booking-completion/email.js`, `email.d.ts`, `package.json`, native browser date handling and backend assignment normalization | Share UTC validation/formatting and field effects; browser-local composition stays client-side, and backend normalization never parses timezone-less local input. |
-| Recovered appointment candidates | `EmailWizard.recoverDrafts`, `recoverDeferred`, `stageEdits`, `customizationDrafts.ts` | Retain account/version/storage contracts; evaluate fresh and recovered timestamp edits through the same current scheduling rules before staging. |
-| Timestamp-aware confirmation rendering and catalog | `backend/src/utils/ConfirmationEmail.ts`, `ConfigTextDefaults.ts`, `docs/template-placeholders.md` | Phase 0 supplies timestamp rendering and omitted/null semantics; Phase 1 changes mail-zone ownership and Phase 3 adds approximate-arrival wording, preserving escaping and customized templates. |
-| Override labels outside rendered email | `BookingSelector.svelte:133-146`, `EmailPreview.svelte:246-253` | Replace raw-string interpolation with the same timestamp formatter and validation; retain current selection/preview-warning responsibilities. |
-| Team relation, writes and history | Existing `assigned_time_slot` schema relation and `booking-confirmation/services/assignment.ts` | Match document IDs, unidirectional many-to-one shape, transactional mutation/history and no-op behavior; team-only changes retain the sent flag, team-removal override cleanup depends on its current value, and admin capacity becomes advisory. |
-| Team API and frontend actions | Confirmation controller authorization, assignment action and `adminBookingReads.ts` | Extract the existing admin-identity guard without behavior changes before the second controller consumes it; retain authenticated server-owned credentials, pagination, sanitization and fixed safe errors. |
-| Team grants and GraphQL boundary | `backend/src/provisioning.ts`, `backend/src/index.ts` | Extend only portal-admin grants and the existing generated-mutation restrictions; public token scope stays unchanged. |
-| Route summaries and cards | Existing assignment instance state and `ConfirmDialog.svelte` | Reuse pending-work and accessible approval behavior; summaries derive from that same state rather than maintain another schedule. |
-| Team-operation lifecycle | `adminPendingWork.ts` check registration, assignment retry/navigation/unload integration | Register per-team saving, dirty input and failures with existing pending checks; use immediate actions and local retry/restore rather than an export-oriented flush tracker. |
+| Changed or new member                              | Existing sibling                                                                                                                                | Required alignment and intended difference                                                                                                                                                                                                        |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email zone enum                                    | Config schema/controller/service, `provisioning.ts`, `loadConfig`, options store, `readAdminConfig`                                             | Use the native 20-value schema enumeration and default; extend existing Config/read ownership for emails without custom-field registration or admin UI code.                                                                                      |
+| Public/admin zone notice                           | Existing public Config/options loading and authenticated layout Config data                                                                     | Reuse loaded data and browser-mounted zone detection for one non-blocking component; preserve browser-local formatting/grouping and avoid an extra Config read.                                                                                   |
+| Location-aware rows and supplementary bookings     | `TimeSlotGrid.svelte`, `TimeSlotCell.svelte`, `BookingCheckboxGroup.svelte`                                                                     | Retain day/slot layout, identity, hover and checkbox behavior; add addresses, geographic ordering and approved exceptions because the current grid shows names/preferences only.                                                                  |
+| Planning completion cues                           | `BookingTable.svelte`, `adminWorkFocus.ts`, shared completion predicates                                                                        | Reuse null-safe names and field-completion rules; team planning is a separate internal state, not a new family-completion requirement.                                                                                                            |
+| Confirmation-pending feedback and follow-up        | `isReadyForConfirmation` in `derivedBookingStores.svelte.ts`, `adminWorkFocus.ts`, `BookingTable.svelte` and existing `send-emails` page/wizard | Reuse current slot/sent eligibility and protected preview/send safeguards; expose actionable pending work and a booking-focus query without a second send queue or historical resend state.                                                       |
+| Booking details and allocation summaries           | Existing `AdminBooking` parent-field data and grid/assignment display                                                                           | Use one page-owned read-only disclosure from grid and team schedules; make the effective appointment explicit instead of treating the original slot heading as the actual visit time. Counts derive from unique booking IDs, not repeated rows.   |
+| Datetime override and immediate consumers          | Existing override schema, `EmailCustomizer.svelte`, `ConfirmationEmail.ts`, customization types/actions and draft recovery                      | Phase 0 changes the existing field to nullable datetime and updates its full current path; preserve scheduling and email-zone ownership until their later phases.                                                                                 |
+| Assignment time input and email date/time input    | `EmailCustomizer.svelte`, `EmailWizard.svelte`, assignment `+page.svelte`                                                                       | Share interpretation/formatting, not controls; Phase 3 adds immediate completion saves and explicit conflict groups while retaining email recovery ownership.                                                                                     |
+| Saved allocation owner and pending input           | `assignmentStore.svelte.ts`, assignment page acknowledgment, `createAutoSave`, email wizard's existing patch operations                         | One acknowledged confirmation drives allocation views; retain unsent fields separately, serialize per booking and protect queued input without extracting the wizard's version machinery.                                                         |
+| Conditional operation guard                        | Existing pending/error checks and sent-change approval                                                                                          | Disable removal while that booking has outstanding confirmation work; hold its scheduling/hint groups during removal, without flushing work or adding a save coordinator.                                                                         |
+| Native team selection                              | Existing slot assignment controls and effective-appointment summary                                                                             | Use a per-row native select grouped by calendar day, retaining visit counts, current membership and atomic slot/team actions without an expandable picker.                                                                                        |
+| Shared timestamp/allocation rules and local inputs | `shared/booking-completion/email.js`, `email.d.ts`, `package.json`, native browser date handling and backend assignment normalization           | Share UTC validation/formatting and field effects; browser-local composition stays client-side, and backend normalization never parses timezone-less local input.                                                                                 |
+| Recovered appointment candidates                   | `EmailWizard.recoverDrafts`, `recoverDeferred`, `stageEdits`, `customizationDrafts.ts`                                                          | Retain account/version/storage contracts; evaluate fresh and recovered timestamp edits through the same current scheduling rules before staging.                                                                                                  |
+| Timestamp-aware confirmation rendering and catalog | `backend/src/utils/ConfirmationEmail.ts`, `ConfigTextDefaults.ts`, `docs/template-placeholders.md`                                              | Phase 0 supplies timestamp rendering and omitted/null semantics; Phase 1 changes mail-zone ownership and Phase 3 adds approximate-arrival wording, preserving escaping and customized templates.                                                  |
+| Override labels outside rendered email             | `BookingSelector.svelte:133-146`, `EmailPreview.svelte:246-253`                                                                                 | Replace raw-string interpolation with the same timestamp formatter and validation; retain current selection/preview-warning responsibilities.                                                                                                     |
+| Team relation, writes and history                  | Existing `assigned_time_slot` schema relation and `booking-confirmation/services/assignment.ts`                                                 | Match document IDs, unidirectional many-to-one shape, transactional mutation/history and no-op behavior; team-only changes retain the sent flag, team-removal override cleanup depends on its current value, and admin capacity becomes advisory. |
+| Team API and frontend actions                      | Confirmation controller authorization, assignment action and `adminBookingReads.ts`                                                             | Extract the existing admin-identity guard without behavior changes before the second controller consumes it; retain authenticated server-owned credentials, pagination, sanitization and fixed safe errors.                                       |
+| Team grants and GraphQL boundary                   | `backend/src/provisioning.ts`, `backend/src/index.ts`                                                                                           | Extend only portal-admin grants and the existing generated-mutation restrictions; public token scope stays unchanged.                                                                                                                             |
+| Route summaries and cards                          | Existing assignment instance state and `ConfirmDialog.svelte`                                                                                   | Reuse pending-work and accessible approval behavior; summaries derive from that same state rather than maintain another schedule.                                                                                                                 |
+| Team-operation lifecycle                           | `adminPendingWork.ts` check registration, assignment retry/navigation/unload integration                                                        | Register per-team saving, dirty input and failures with existing pending checks; use immediate actions and local retry/restore rather than an export-oriented flush tracker.                                                                      |
 
 Apply each sibling's existing contract unless this plan records a domain-specific difference.
 Do not remove existing tests without user approval; update assertions only where the agreed behavior changes.

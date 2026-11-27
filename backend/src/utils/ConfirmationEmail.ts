@@ -5,13 +5,18 @@ import {
   isStreetAddressComplete,
 } from '@kjg/booking-completion';
 import { isFilled, trim } from '@kjg/booking-completion/string';
+import {
+  formatAppointmentTimestamp,
+  isAppointmentTimestamp,
+  normalizeAppointmentTimestamp,
+} from '@kjg/booking-completion/appointment';
 import { selectConfigTextDefaults } from './ConfigTextDefaults';
 import { renderRichTextEmail, richContent } from './RichTextEmail';
 
 export { hasMissingConfirmationTemplates } from '@kjg/booking-completion/email';
 
 export interface ConfirmationCustomization {
-  assigned_time_slot_overwrite?: string;
+  assigned_time_slot_overwrite?: string | null;
   additional_hint_text?: string;
 }
 
@@ -30,6 +35,19 @@ export interface SendConfirmationEmailsParams {
 export class ConfirmationInputError extends Error {}
 
 export class ConfirmationNotFoundError extends Error {}
+
+export function normalizeConfirmationAppointment(
+  confirmation: { documentId?: string; assigned_time_slot_overwrite?: unknown } | null | undefined,
+  bookingId: string
+): string | null {
+  try {
+    return normalizeAppointmentTimestamp(confirmation?.assigned_time_slot_overwrite ?? null);
+  } catch {
+    throw new ConfirmationInputError(
+      `Invalid appointment timestamp on confirmation ${confirmation?.documentId ?? bookingId}. Ask an administrator to repair it before previewing or sending.`
+    );
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return (
@@ -56,14 +74,25 @@ export function validateConfirmationTimeZone(value: unknown): asserts value is s
   }
 }
 
-function validateCustomization(value: unknown): asserts value is ConfirmationCustomization {
+export function validateConfirmationCustomization(
+  value: unknown
+): asserts value is ConfirmationCustomization {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ['assigned_time_slot_overwrite', 'additional_hint_text']) ||
-    Object.values(value).some((field) => typeof field !== 'string')
+    ('additional_hint_text' in value && typeof value.additional_hint_text !== 'string')
   ) {
     throw new ConfirmationInputError(
-      'Customization must contain only plain-text override and hint fields.'
+      'Customization must contain only an appointment timestamp or null and a plain-text hint.'
+    );
+  }
+  if (
+    'assigned_time_slot_overwrite' in value &&
+    value.assigned_time_slot_overwrite !== null &&
+    !isAppointmentTimestamp(value.assigned_time_slot_overwrite)
+  ) {
+    throw new ConfirmationInputError(
+      'Provide an appointment timestamp with an explicit UTC offset or null to clear it.'
     );
   }
 }
@@ -79,7 +108,7 @@ export function validatePreviewConfirmation(
     throw new ConfirmationInputError('A valid bookingId is required.');
   }
   validateConfirmationTimeZone(value.timeZone);
-  if (value.customization !== undefined) validateCustomization(value.customization);
+  if (value.customization !== undefined) validateConfirmationCustomization(value.customization);
 }
 
 export function validateSendConfirmations(
@@ -103,7 +132,7 @@ export function validateSendConfirmations(
     for (const [bookingId, customization] of Object.entries(value.customizations)) {
       if (!isBookingId(bookingId))
         throw new ConfirmationInputError('Customization booking identifier is invalid.');
-      validateCustomization(customization);
+      validateConfirmationCustomization(customization);
     }
   }
 }
@@ -212,9 +241,12 @@ export function renderConfirmationEmail(
   const presentLocation = normalizedText(booking.present_location);
   const confirmation = { ...booking.confirmation, ...customization };
   // Determine time slot display text.
-  // Only supplied fields overlay saved customization; an empty override restores the assigned slot.
+  // Only supplied fields overlay saved customization; a null override restores the assigned slot.
   const originalSlot = formatSlot(confirmation.assigned_time_slot?.start, timeZone);
-  const overwrite = textValue(confirmation.assigned_time_slot_overwrite);
+  const overwrite = formatAppointmentTimestamp(
+    normalizeConfirmationAppointment(confirmation, booking.documentId),
+    timeZone
+  );
   const assignedSlot = overwrite || originalSlot;
   // Build children names and count.
   const childrenNames = children.map((child: any) => child.name);

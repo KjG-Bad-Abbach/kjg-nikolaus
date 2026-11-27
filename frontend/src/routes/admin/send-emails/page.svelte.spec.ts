@@ -2,6 +2,7 @@ import { page } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
+import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type { AdminBooking } from '$lib/types/admin';
 import SendEmailsPage from './+page.svelte';
 import type { PageData } from './$types';
@@ -107,7 +108,7 @@ async function openPreview(): Promise<void> {
   const hint = page.getByTestId('additional-hint-textarea-booking-a');
   await hint.fill('Temporary');
   await hint.fill('');
-  await page.getByTestId('timeslot-overwrite-input-booking-b').fill('Evening');
+  await page.getByTestId('timeslot-overwrite-input-booking-b').fill('2026-12-06T19:30');
   await next.click();
 }
 
@@ -284,10 +285,16 @@ describe('customization autosave action integration', () => {
       });
       const current = structuredClone(data);
       current.bookings[0].confirmation!.additional_hint_text = 'Saved hint';
-      current.bookings[0].confirmation!.assigned_time_slot_overwrite = 'Saved time';
+      current.bookings[0].confirmation!.assigned_time_slot_overwrite = new Date(
+        2026,
+        11,
+        6,
+        19,
+        30,
+      ).toISOString();
       savedFields.set('booking-a', {
         additional_hint_text: 'Saved hint',
-        assigned_time_slot_overwrite: 'Saved time',
+        assigned_time_slot_overwrite: new Date(2026, 11, 6, 19, 30).toISOString(),
       });
       let resolveRetry!: (response: Response) => void;
       let retryOptions: RequestInit | undefined;
@@ -334,7 +341,7 @@ describe('customization autosave action integration', () => {
       // Act
       await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
       await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
-      await overwrite.fill('Newer time');
+      await overwrite.fill('2026-12-07T20:15');
       resolveRetry(customized(retryOptions));
 
       // Assert
@@ -348,9 +355,9 @@ describe('customization autosave action integration', () => {
       expect(patches).toEqual([
         { additional_hint_text: '' },
         { additional_hint_text: '' },
-        { assigned_time_slot_overwrite: 'Newer time' },
+        { assigned_time_slot_overwrite: new Date(2026, 11, 7, 20, 15).toISOString() },
       ]);
-      await expect.element(overwrite).toHaveValue('Newer time');
+      await expect.element(overwrite).toHaveValue('2026-12-07T20:15');
       await expect.element(hint).toHaveValue('');
 
       // Act
@@ -363,12 +370,17 @@ describe('customization autosave action integration', () => {
       const previewForm = previewRequests()[0][1]?.body as FormData;
       expect(JSON.parse(previewForm.get('customization') as string)).toEqual({});
       expect(savedFields.get('booking-a')).toEqual({
-        assigned_time_slot_overwrite: 'Newer time',
+        assigned_time_slot_overwrite: new Date(2026, 11, 7, 20, 15).toISOString(),
         additional_hint_text: '',
       });
       await expect
         .element(page.getByTestId('email-preview-slot-warning'))
-        .toHaveTextContent('Newer time');
+        .toHaveTextContent(
+          formatAppointmentTimestamp(
+            new Date(2026, 11, 7, 20, 15).toISOString(),
+            Intl.DateTimeFormat().resolvedOptions().timeZone,
+          ),
+        );
       await expect.element(page.getByTestId('email-preview-hint-warning')).not.toBeInTheDocument();
     },
   );
@@ -1051,7 +1063,9 @@ describe('canonical preview callback', () => {
     expect(switched.get('customization')).toBe(JSON.stringify({}));
     await expect
       .element(page.getByTestId('email-preview-slot-warning'))
-      .toHaveTextContent('Evening');
+      .toHaveTextContent(
+        formatAppointmentTimestamp(new Date(2026, 11, 6, 19, 30).toISOString(), 'Asia/Tokyo'),
+      );
     expect(switched.get('timeZone')).toBe('Asia/Tokyo');
     expect(sendRequests()).toHaveLength(0);
   });

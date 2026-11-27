@@ -55,7 +55,7 @@ function setup(): any {
     confirmation: {
       documentId: 'confirmation',
       assigned_time_slot: { start: '2026-12-05T23:30:00.000Z' },
-      assigned_time_slot_overwrite: ' Saved slot ',
+      assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
       additional_hint_text: 'Saved hint\nSecond line',
       confirmation_sent: true,
     },
@@ -183,7 +183,7 @@ describe('Canonical confirmation pipeline', () => {
       'World',
       'Dog',
       'Ring bell',
-      'Saved slot',
+      'Sonntag 06.12.2026 um 19:30 Uhr',
       'Saved hint',
       'Sonntag 6.12. um 00:30 Uhr',
       '29.03.2026 03:30 Uhr',
@@ -206,15 +206,15 @@ describe('Canonical confirmation pipeline', () => {
   });
 
   it.each([
-    [undefined, 'Saved slot', 'Saved hint'],
-    [{ additional_hint_text: '' }, 'Saved slot', null],
-    [{ assigned_time_slot_overwrite: '' }, 'Sonntag 6.12. um 00:30 Uhr', 'Saved hint'],
+    [undefined, 'Sonntag 06.12.2026 um 19:30 Uhr', 'Saved hint'],
+    [{ additional_hint_text: '' }, 'Sonntag 06.12.2026 um 19:30 Uhr', null],
+    [{ assigned_time_slot_overwrite: null }, 'Sonntag 6.12. um 00:30 Uhr', 'Saved hint'],
     [
       {
-        assigned_time_slot_overwrite: 'Draft slot',
+        assigned_time_slot_overwrite: '2026-12-07T19:00:00.000Z',
         additional_hint_text: 'Draft\nHint',
       },
-      'Draft slot',
+      'Montag 07.12.2026 um 20:00 Uhr',
       'Draft',
     ],
   ])(
@@ -288,6 +288,44 @@ describe('Canonical confirmation pipeline', () => {
     }
   );
 
+  it.each(
+    ['After sunset', '', '2026-02-30T18:30:00Z', '2026-12-06T18:30'].flatMap((value) =>
+      [
+        undefined,
+        { assigned_time_slot_overwrite: null },
+        { assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z' },
+      ].map((customization) => ({ value, customization }))
+    )
+  )(
+    'PreviewAndSend_MalformedStoredOverride_%j_Expect_ActionableFailureWithoutDelivery',
+    async ({ value, customization }) => {
+      // Arrange
+      const f = setup();
+      const confirmationId = 'damaged-confirmation';
+      const repairMessage = expect.stringMatching(
+        new RegExp(`appointment.*${confirmationId}.*repair`, 'i')
+      );
+      f.booking.confirmation.documentId = confirmationId;
+      f.booking.confirmation.assigned_time_slot_overwrite = value;
+      const ctx = f.context({ bookingId: 'booking', timeZone });
+      // Act
+      await f.controller.previewEmail(ctx);
+      const sent = await f.service.sendConfirmationEmails({
+        bookingIds: ['booking'],
+        timeZone,
+        customizations: customization === undefined ? undefined : { booking: customization },
+      });
+      // Assert
+      expect(ctx.badRequest).toHaveBeenCalledWith(repairMessage);
+      expect(sent.results.booking).toMatchObject({
+        success: false,
+        error: repairMessage,
+      });
+      expect(f.send).not.toHaveBeenCalled();
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['previewEmail', 'sendEmails'])(
     '%s_NonAdmin_Expect_AuthorizationBeforeBodyAccess',
     async (action) => {
@@ -352,6 +390,10 @@ describe('Canonical confirmation pipeline', () => {
     ['unsupported rich hint field', 'booking', { additional_hint_rich: [] }],
     ['null customization value', 'booking', { additional_hint_text: null }],
     ['numeric customization value', 'booking', { assigned_time_slot_overwrite: 12 }],
+    ['empty timestamp', 'booking', { assigned_time_slot_overwrite: '' }],
+    ['free-text timestamp', 'booking', { assigned_time_slot_overwrite: 'After sunset' }],
+    ['local timestamp', 'booking', { assigned_time_slot_overwrite: '2026-12-06T18:30' }],
+    ['impossible date', 'booking', { assigned_time_slot_overwrite: '2026-02-30T18:30:00Z' }],
     ['object customization value', 'booking', { additional_hint_text: { text: 'Hint' } }],
   ])(
     'PreviewAndSend_%s_Expect_ServiceRejectionBeforeProtectedWork',
@@ -495,7 +537,7 @@ describe('Canonical confirmation pipeline', () => {
         'Buchung bestätigt!',
         'Hallo Alex Example,',
         'vielen Dank für die Auswahl der Zeitslots. Wir haben für dich folgenden Zeitslot eingeplant:',
-        ' Saved slot ',
+        'Sonntag 06.12.2026 um 19:30 Uhr',
         defaults.confirmation_email_body_template.at(-1)!.children[0].text,
       ]) {
         expect(ctx.body.html).toContain(message);
@@ -640,11 +682,11 @@ describe('Canonical confirmation pipeline', () => {
       // Arrange
       const f = setup();
       f.booking.confirmation.assigned_time_slot.start = start;
-      f.booking.confirmation.assigned_time_slot_overwrite = '';
+      f.booking.confirmation.assigned_time_slot_overwrite = null;
       const ctx = f.context({
         bookingId: 'booking',
         timeZone: zone,
-        customization: { assigned_time_slot_overwrite: '' },
+        customization: { assigned_time_slot_overwrite: null },
       });
       // Act
       await f.controller.previewEmail(ctx);
@@ -652,7 +694,7 @@ describe('Canonical confirmation pipeline', () => {
         f.context({
           bookingIds: ['booking'],
           timeZone: zone,
-          customizations: { booking: { assigned_time_slot_overwrite: '' } },
+          customizations: { booking: { assigned_time_slot_overwrite: null } },
         })
       );
       // Assert
@@ -1018,8 +1060,8 @@ describe('Canonical confirmation pipeline', () => {
     ['zip_code', '12345'],
     ['place', 'Town'],
     ['present_location', 'Hall'],
-    ['assigned_time_slot', ' Saved slot '],
-    ['assigned_time_slot_overwrite', ' Saved slot '],
+    ['assigned_time_slot', 'Sonntag 06.12.2026 um 19:30 Uhr'],
+    ['assigned_time_slot_overwrite', 'Sonntag 06.12.2026 um 19:30 Uhr'],
     ['assigned_time_slot_original', 'Sonntag 6.12. um 00:30 Uhr'],
     ['children_count', '1'],
     ['children_names', 'Sam'],
@@ -1071,11 +1113,11 @@ describe('Canonical confirmation pipeline', () => {
     }
     f.send.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('Sensitive SMTP error'));
     const customizations = Object.fromEntries(
-      ids.map((id) => [
+      ids.map((id, index) => [
         id,
         {
           additional_hint_text: `Hint ${id}`,
-          assigned_time_slot_overwrite: `Slot ${id}`,
+          assigned_time_slot_overwrite: `2026-12-0${index + 6}T18:30:00.000Z`,
         },
       ])
     );
@@ -1102,9 +1144,9 @@ describe('Canonical confirmation pipeline', () => {
       expect(email.to).toBe(id === 'booking' ? 'alex@example.invalid' : `${id}@example.invalid`);
       expect(email.subject).toBe(`Confirmation ${id === 'booking' ? 'Alex' : id} <plain>`);
       expect(email.html).toContain(`Hint ${id}`);
-      expect(email.html).toContain(`Slot ${id}`);
+      expect(email.html).toContain(`0${index + 6}.12.2026 um 19:30 Uhr`);
       expect(email.text).toContain(`Hint ${id}`);
-      expect(email.text).toContain(`Slot ${id}`);
+      expect(email.text).toContain(`0${index + 6}.12.2026 um 19:30 Uhr`);
     }
     expect(f.update.mock.calls.map(([input]) => input.documentId)).toEqual([
       'confirmation',
@@ -1153,7 +1195,7 @@ describe('Canonical confirmation pipeline', () => {
     const savedBooking = structuredClone(f.booking);
     const savedConfig = structuredClone(f.config);
     savedBooking.confirmation.assigned_time_slot.start = '2026-12-07T18:00:00.000Z';
-    savedBooking.confirmation.assigned_time_slot_overwrite = '';
+    savedBooking.confirmation.assigned_time_slot_overwrite = null;
     savedBooking.confirmation.additional_hint_text = 'Latest saved hint';
     savedConfig.confirmation_email_subject_template = 'Latest template {{first_name}}';
     savedConfig.confirmation_email_body_template = [
@@ -1168,10 +1210,10 @@ describe('Canonical confirmation pipeline', () => {
     expect(sent.subject).toBe('Latest template Alex');
     expect(sent.html).toContain('Latest Montag 7.12. um 19:00 Uhr / Latest saved hint');
     expect(sent.text).toContain('Latest Montag 7.12. um 19:00 Uhr / Latest saved hint');
-    expect(sent.html).not.toContain('Saved slot');
+    expect(sent.html).not.toContain('Sonntag 06.12.2026 um 19:30 Uhr');
     expect(sent.html).not.toContain('Saved hint');
     expect(preview.body).toEqual(reviewed);
-    expect(reviewed.html).toContain('Saved slot');
+    expect(reviewed.html).toContain('Sonntag 06.12.2026 um 19:30 Uhr');
     expect(reviewed.html).toContain('Saved hint');
   });
 
@@ -1205,33 +1247,34 @@ describe('Canonical confirmation pipeline', () => {
     [
       {},
       {
-        assigned_time_slot_overwrite: ' Saved slot ',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_text: 'Saved hint\nSecond line',
       },
       true,
     ],
     [
       { assigned_time_slot_overwrite: null, additional_hint_text: null },
-      { assigned_time_slot_overwrite: '', additional_hint_text: '' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
     ],
     [
       { assigned_time_slot_overwrite: undefined, additional_hint_text: undefined },
-      { assigned_time_slot_overwrite: '', additional_hint_text: '' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
     ],
     [
-      { assigned_time_slot_overwrite: '', additional_hint_text: '' },
-      { assigned_time_slot_overwrite: '', additional_hint_text: '' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: '' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
     ],
     [
-      { assigned_time_slot_overwrite: ' \n ', additional_hint_text: ' \n ' },
-      { assigned_time_slot_overwrite: ' \n ', additional_hint_text: ' \n ' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: ' \n ' },
+      { assigned_time_slot_overwrite: null, additional_hint_text: ' \n ' },
       true,
     ],
-    [{}, { assigned_time_slot_overwrite: 'Saved slot' }, false],
-    [{}, { assigned_time_slot_overwrite: 'Unsaved slot' }, false],
+    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00+01:00' }, true],
+    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00.000Z' }, false],
+    [{}, { assigned_time_slot_overwrite: null }, false],
     [{}, { additional_hint_text: 'Unsaved hint' }, false],
     [{}, { additional_hint_text: '' }, false],
     [{ additional_hint_text: null }, { additional_hint_text: 'Stale hint' }, false],

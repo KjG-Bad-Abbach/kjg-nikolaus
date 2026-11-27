@@ -1,8 +1,11 @@
 import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
 
-export type CustomizationFieldEdits = Partial<
-  Record<keyof BookingCustomization, { value: string; version: string }>
->;
+export type CustomizationFieldEdits = {
+  [Field in keyof BookingCustomization]?: {
+    value: Exclude<BookingCustomization[Field], undefined>;
+    version: string;
+  };
+};
 
 export interface CustomizationDraft {
   schema: 1;
@@ -54,7 +57,10 @@ function validateFields(fields: unknown): asserts fields is CustomizationFieldEd
         !FIELD_NAMES.includes(field as keyof BookingCustomization) ||
         !isRecord(edit) ||
         !hasExactKeys(edit, ['value', 'version']) ||
-        typeof edit.value !== 'string' ||
+        !(
+          typeof edit.value === 'string' ||
+          (field === 'assigned_time_slot_overwrite' && edit.value === null)
+        ) ||
         typeof edit.version !== 'string' ||
         edit.version.length === 0,
     )
