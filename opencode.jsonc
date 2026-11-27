@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "cwd": "frontend",
+        "command": [
+          "env",
+          "-i",
+          "PATH={env:PATH}",
+          "HOME={env:HOME}",
+          "TMPDIR=/tmp/nix-shell.5hAyUh/opencode",
+          "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
+          "node",
+          "-e",
+          "const r=require('node:module').createRequire(require.resolve('playwright/package.json'));const {program}=r('playwright-core/lib/cli/program');r('playwright-core/lib/tools/mcp/program').decorateMCPCommand(program);program.parseAsync(['node','mcp','--headless','--isolated','--executable-path',r('playwright-core').chromium.executablePath()]);",
+        ],
+      },
+    },
+  },
+}
