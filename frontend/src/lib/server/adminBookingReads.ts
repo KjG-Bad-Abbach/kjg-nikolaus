@@ -18,6 +18,7 @@ interface CollectionPage<T> {
 }
 
 export interface AdminBusinessConfig {
+  time_zone: string;
   max_time_slots: number;
   route_planning_deadline: string | null;
   final_deadline: string | null;
@@ -170,7 +171,11 @@ function bookingConfig(config: Record<string, unknown>): AdminBusinessConfig {
   if (typeof maxTimeSlots !== 'number' || !Number.isInteger(maxTimeSlots) || maxTimeSlots < 1) {
     throw new Error('Invalid admin configuration');
   }
+  if (typeof config.time_zone !== 'string' || !config.time_zone.trim()) {
+    throw new Error('Die konfigurierte E-Mail-Zeitzone fehlt. Bitte prüfe die Konfiguration.');
+  }
   return {
+    time_zone: config.time_zone,
     max_time_slots: maxTimeSlots,
     route_planning_deadline: validDate(config.route_planning_deadline)
       ? config.route_planning_deadline
@@ -212,7 +217,7 @@ export async function readAdminBookings(context: AdminReadContext): Promise<Admi
 export async function readAdminConfig(context: AdminReadContext): Promise<AdminBusinessConfig> {
   // Fetch config for max_time_slots and route_planning_deadline
   const response = await context.fetch(
-    `${context.internalApiBaseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template`,
+    `${context.internalApiBaseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
     context.options,
   );
   if (!response.ok) throw new Error('Failed to load configuration');

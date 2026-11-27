@@ -35,6 +35,7 @@ const routePlanning: AdminBooking = {
   present_location: '',
 };
 const config = {
+  time_zone: 'Europe/Berlin',
   max_time_slots: 2,
   route_planning_deadline: assignedSlot.start,
   final_deadline: assignedSlot.end,

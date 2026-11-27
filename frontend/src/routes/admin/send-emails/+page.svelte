@@ -227,6 +227,7 @@
       bind:allBookings
       {visibleBookings}
       maxTimeSlots={data.config.max_time_slots}
+      mailTimeZone={data.config.time_zone}
       routePlanningDeadline={data.config.route_planning_deadline}
       onSaveCustomization={(bookingId, patch) => handleSaveCustomization(bookingId, patch, ownerId)}
       onPreviewEmail={handlePreviewEmail}

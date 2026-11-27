@@ -119,19 +119,19 @@ Goal: Emails use a configured timezone while browser-local pages clearly identif
 
 #### Acceptance criteria (AC)
 
-- [ ] Config gains required `time_zone` as a native Strapi enumeration with the 20 values below, defaulting to `Europe/Berlin`; the existing Config screen uses Strapi's built-in field.
-- [ ] Existing Config rows receive the schema default only when the value is missing; valid configured values and all existing UTC timestamps remain unchanged on startup/restart.
-- [ ] Content Manager and direct Config writes enforce the schema enum; email operations report actionable errors for missing, unlisted or runtime-unsupported configuration rather than silently use another zone.
-- [ ] Public Config loading and the whitelisted authenticated Config projection expose `time_zone`; state remains request/instance-owned rather than a process-global mutable formatting setting.
-- [ ] Public booking and admin slot labels/grouping, summaries, dates and inputs retain browser-local behavior; changing the email timezone does not change their stored timestamps or reinterpret displayed appointments.
-- [ ] Both public booking and authenticated admin pages show one concise non-blocking notice when the detected browser timezone identifier differs from the configured email timezone, naming both zones.
-- [ ] The notice appears after browser/config data is known, without guessing during SSR; a mismatch does not disable editing, booking, preview or sending.
-- [ ] Preview and delivery use the DB-configured zone; existing explicit `timeZone` request fields must match it and cannot override Config.
-- [ ] The rendered email preview uses the configured mail timezone while surrounding portal dates remain browser-local; review/send guards compare the mail zone rather than requiring the browser zone to match.
-- [ ] A stale mail-zone request requires refreshed data/preview before dispatch; changing Config affects email formatting, never saved instants or team calendar labels.
-- [ ] Absolute deadline comparisons retain their instant-based behavior, and SSR retains existing browser-zone-neutral presentation.
-- [ ] Tests verify matching/mismatching-zone notices in both page families, continued operation despite a mismatch, configured-zone email formatting, enum/default validation and preserved timestamps with different browser/server zones.
-- [ ] Native Config Content Manager save/reload and backend/admin builds verify the enum field and persisted value against the installed Strapi version.
+- [x] Config gains required `time_zone` as a native Strapi enumeration with the 20 values below, defaulting to `Europe/Berlin`; the existing Config screen uses Strapi's built-in field.
+- [x] Existing Config rows receive the schema default only when the value is missing; valid configured values and all existing UTC timestamps remain unchanged on startup/restart.
+- [x] Content Manager and direct Config writes enforce the schema enum; email operations report actionable errors for missing, unlisted or runtime-unsupported configuration rather than silently use another zone.
+- [x] Public Config loading and the whitelisted authenticated Config projection expose `time_zone`; state remains request/instance-owned rather than a process-global mutable formatting setting.
+- [x] Public booking and admin slot labels/grouping, summaries, dates and inputs retain browser-local behavior; changing the email timezone does not change their stored timestamps or reinterpret displayed appointments.
+- [x] Both public booking and authenticated admin pages show one concise non-blocking notice when the detected browser timezone identifier differs from the configured email timezone, naming both zones.
+- [x] The notice appears after browser/config data is known, without guessing during SSR; a mismatch does not disable editing, booking, preview or sending.
+- [x] Preview and delivery use the DB-configured zone; existing explicit `timeZone` request fields must match it and cannot override Config.
+- [x] The rendered email preview uses the configured mail timezone while surrounding portal dates remain browser-local; review/send guards compare the mail zone rather than requiring the browser zone to match.
+- [x] A stale mail-zone request requires refreshed data/preview before dispatch; changing Config affects email formatting, never saved instants or team calendar labels.
+- [x] Absolute deadline comparisons retain their instant-based behavior, and SSR retains existing browser-zone-neutral presentation; when browser-zone detection is unavailable, deadline dates show an actionable neutral message without changing countdowns, status or permissions.
+- [x] Tests verify matching/mismatching-zone notices in both page families, continued operation despite a mismatch, configured-zone email formatting, enum/default validation and preserved timestamps with different browser/server zones.
+- [x] Native Config Content Manager save/reload and backend/admin builds verify the enum field and persisted value against the installed Strapi version.
 
 #### Technical details
 
@@ -168,8 +168,19 @@ Reuse `loadConfig`/the options store and `readAdminConfig` for configuration own
 Use one small notice component from the public-booking and authenticated-admin boundaries, receiving their existing loaded Config value; do not fetch Config again just for the notice.
 Compare zone identifiers, not just their current UTC offsets; add no blocking mismatch policy.
 Leave the existing public/admin browser-local formatting and grouping helpers in place.
+If browser-zone detection is unavailable, deadline cards show a timezone-unavailable/reload message instead of formatting in a guessed zone.
+Countdowns and deadline gates still use the stored UTC instant; this fallback does not substitute Berlin, UTC or the mail zone.
 Retain preview/send's explicit-zone wire shape, but source it from Config and check it against the current DB value before rendering/transport.
 Update the API reference, mail-zone architecture contract and `docs/template-placeholders.md` while preserving the browser-local UI contract.
+
+Native Content Manager checks verified all 20 choices and a saved/reloaded `America/New_York` value.
+With a UTC browser, the live portal retained browser-local inputs/details and one non-blocking notice while preview and approved JSON-transport dispatch used New York time.
+The public notice remained usable without horizontal overflow at 375 px.
+Historical SQLite upgrade/restart checks preserved complete domain and unrelated auth snapshots, accounting only for the Config schema/default and native replacements of its three Content Manager field grants.
+Final checks passed: backend 550 tests with coverage; frontend 2,636 tests with coverage; full E2E 481 passed with 5 existing skips.
+The Chromium native-validation screenshot passed unchanged after closing the MCP browser, then the full rerun passed; active baselines are unchanged.
+Formatting, lint, typecheck, builds and independent backend/frontend reviews passed with no open findings.
+PostgreSQL preservation, real SMTP delivery and unavailable security scanners remain unverified.
 
 ### Phase 2: Location-aware slot assignment
 

@@ -8,6 +8,7 @@ import type { SvelteDate } from 'svelte/reactivity';
 
 export interface Options {
   id: string | null;
+  time_zone: string | null;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
   route_planning_deadline: SvelteDate | null;
@@ -19,6 +20,7 @@ export interface Options {
 
 class OptionsStore {
   id = $state<string | null>(null);
+  time_zone = $state<string | null>(null);
   show_search_for_time_slots = $state(false);
   max_time_slots = $state(3);
   route_planning_deadline = $state<SvelteDate | null>(null);
@@ -32,6 +34,7 @@ class OptionsStore {
    */
   update(data: Partial<Options>) {
     if (data.id !== undefined) this.id = data.id;
+    if (data.time_zone !== undefined) this.time_zone = data.time_zone;
     if (data.show_search_for_time_slots !== undefined)
       this.show_search_for_time_slots = data.show_search_for_time_slots;
     if (data.max_time_slots !== undefined) this.max_time_slots = data.max_time_slots;
@@ -48,6 +51,7 @@ class OptionsStore {
    */
   reset() {
     this.id = null;
+    this.time_zone = null;
     this.show_search_for_time_slots = false;
     this.max_time_slots = 3;
     this.route_planning_deadline = null;

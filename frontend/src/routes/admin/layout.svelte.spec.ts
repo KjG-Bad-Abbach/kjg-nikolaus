@@ -74,6 +74,7 @@ const layoutData: ComponentProps<typeof AdminLayout>['data'] = {
   bookings: [],
   bookingsError: null,
   config: {
+    time_zone: 'Europe/Berlin',
     max_time_slots: 1,
     route_planning_deadline: '2026-12-01T12:00:00Z',
     final_deadline: '2026-12-04T12:00:00Z',
@@ -133,6 +134,7 @@ function wizardFixture(): {
         allBookings: [booking],
         visibleBookings: [booking],
         maxTimeSlots: config.max_time_slots,
+        mailTimeZone: config.time_zone,
         routePlanningDeadline: config.route_planning_deadline,
         onSaveCustomization: save,
         onReconcileSentStatus: vi.fn().mockResolvedValue({}),
@@ -207,6 +209,44 @@ describe('AdminLayout', () => {
   });
 
   it.each([
+    { browserZone: 'Europe/Berlin', mailZone: 'Europe/Berlin', notice: false },
+    { browserZone: 'Europe/Paris', mailZone: 'Europe/Berlin', notice: true },
+    { browserZone: 'Asia/Tokyo', mailZone: 'Europe/Berlin', notice: true },
+    { browserZone: '', mailZone: 'Europe/Berlin', notice: false },
+    { browserZone: 'Asia/Tokyo', mailZone: null, notice: false },
+  ])(
+    'ZoneNotice_Browser$browserZone_Mail$mailZone_Expect_NonBlocking$notice',
+    async ({ browserZone, mailZone, notice }) => {
+      // Arrange
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: browserZone,
+      });
+
+      // Act
+      render(AdminLayout, {
+        data: {
+          ...layoutData,
+          config: mailZone === null ? null : { ...layoutData.config!, time_zone: mailZone },
+        },
+        children,
+      });
+
+      // Assert
+      const zoneNotice = page.getByTestId('time-zone-notice');
+      if (notice) {
+        await expect.element(zoneNotice).toHaveTextContent(browserZone);
+        await expect.element(zoneNotice).toHaveTextContent(mailZone!);
+        expect(zoneNotice.elements()).toHaveLength(1);
+      } else {
+        await expect.element(zoneNotice).not.toBeInTheDocument();
+      }
+      await expect.element(page.getByText('Admin route content')).toBeVisible();
+    },
+  );
+
+  it.each([
     ['/admin', true, false],
     ['/admin/assign-slots', true, true],
     ['/admin/send-emails', true, true],
@@ -219,6 +259,11 @@ describe('AdminLayout', () => {
     async (routeId, signedIn, showBack) => {
       // Arrange
       navigation.setRoute(routeId);
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: 'Asia/Tokyo',
+      });
 
       // Act
       render(AdminLayout, {
@@ -241,6 +286,8 @@ describe('AdminLayout', () => {
         await expect.element(summary).toHaveTextContent('Routenplanungsfrist');
         await expect.element(summary).toHaveTextContent('Endgültige Änderungsfrist');
       } else await expect.element(summary).not.toBeInTheDocument();
+      if (!signedIn || routeId === '/admin/login')
+        await expect.element(page.getByTestId('time-zone-notice')).not.toBeInTheDocument();
       if (showBack) {
         await expect.element(back).toHaveAttribute('href', '/admin');
 

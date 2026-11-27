@@ -31,7 +31,10 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{warnings_list}}`                                           | -             | Subject, Body | Missing-information warnings, or a message that all information is complete |
 | `{{todo_list}}`                                               | -             | Subject, Body | Required actions, or a message that none remain                             |
 
-Confirmation slot times and deadlines use the time zone supplied by the admin workflow.
+Confirmation slot times, appointment overrides and deadlines use `Config.time_zone`, selected in **Strapi Content Manager → Config**.
+Its default is `Europe/Berlin`; available identifiers come from the native [Config schema](../backend/src/api/config/content-types/config/schema.json).
+Changing this setting changes email formatting, not stored appointment/deadline instants or browser-local page dates and inputs.
+Refresh configuration and preview after a change before sending.
 An override is a nullable timestamp, not template text.
 When populated, `{{assigned_time_slot}}` and `{{assigned_time_slot_overwrite}}` show the same full German weekday, zero-padded date including year, and 24-hour time.
 Clearing it with `null` restores the original slot for `{{assigned_time_slot}}` and empties the override-only placeholder.

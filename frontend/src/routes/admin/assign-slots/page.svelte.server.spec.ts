@@ -40,6 +40,7 @@ describe('AssignmentPage SSR', () => {
       bookingsError: null,
       configError: null,
       config: {
+        time_zone: 'Europe/Berlin',
         max_time_slots: 1,
         route_planning_deadline: '2026-11-16T00:00:00Z',
         final_deadline: null,

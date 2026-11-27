@@ -11,6 +11,7 @@ import DeadlineSummary from './DeadlineSummary.svelte';
  * Tests deadline countdown functionality and status display
  */
 const config: AdminBusinessConfig = {
+  time_zone: 'Europe/Berlin',
   max_time_slots: 1,
   route_planning_deadline: '2024-12-07T13:30:00Z',
   final_deadline: '2024-12-08T13:30:00Z',
@@ -195,6 +196,35 @@ describe('DeadlineSummary', () => {
     render(DeadlineSummary, props);
 
     // Assert
+    const planning = page.getByTestId('planning-deadline-card');
+    const final = page.getByTestId('final-deadline-card');
+    await expect.element(planning).toHaveClass('bg-gray-50');
+    await expect.element(planning.getByTestId('countdown-timer')).toHaveTextContent('abgelaufen');
+    await expect.element(final).toHaveClass('bg-blue-50');
+    await expect.element(final.getByTestId('countdown-timer')).toHaveTextContent('1 T 0 Std 0 Min');
+  });
+
+  it('DeadlineSummary_MissingBrowserZone_Expect_NeutralDateWithUnchangedInstantCountdownAndStatus', async () => {
+    // Arrange
+    vi.setSystemTime(new Date(config.route_planning_deadline!));
+    const dateTimeFormatter = Intl.DateTimeFormat;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
+      const formatter = new dateTimeFormatter(locales, options);
+      const resolved = formatter.resolvedOptions();
+      formatter.resolvedOptions = () => ({ ...resolved, timeZone: '' });
+      return formatter;
+    });
+
+    // Act
+    render(DeadlineSummary, props);
+
+    // Assert
+    for (const cardId of cardIds) {
+      await expect
+        .element(page.getByTestId(cardId))
+        .toHaveTextContent('Browser-Zeitzone nicht verfügbar. Bitte lade die Seite neu.');
+      await expect.element(page.getByTestId(cardId)).not.toHaveTextContent(/Invalid Date|1970/);
+    }
     const planning = page.getByTestId('planning-deadline-card');
     const final = page.getByTestId('final-deadline-card');
     await expect.element(planning).toHaveClass('bg-gray-50');

@@ -6,6 +6,7 @@ import { provision } from "../../src/provisioning";
 import { createDisposableStrapi } from "./disposableStrapi";
 import { readRecords, seedRecords } from "./bookingPersistence";
 import defaults from "../../src/locales/de.json";
+import configSchema from "../../src/api/config/content-types/config/schema.json";
 
 const integrationTimeout_ms = 60000;
 const tokenLifespan_ms = 86400000;
@@ -20,6 +21,114 @@ const expectedTokenActions = [
 ];
 
 describe("Disposable Strapi persistence", () => {
+  it(
+    "Config_NativeEnumAndMissingDefault_Expect_PublicExposureAndUnchangedInstantsAcrossRestart",
+    async () => {
+      // Arrange
+      const fixture = await createDisposableStrapi();
+      try {
+        let app = await fixture.load();
+        const uid = "api::config.config";
+        const config = await app.documents(uid).findFirst();
+        const timeZone = configSchema.attributes.time_zone;
+        const manager = app
+          .plugin("content-manager")
+          .service("document-manager");
+        await seedRecords(app);
+        await provision(app);
+        const records = await readRecords(app);
+        const original = await app.documents(uid).findFirst();
+        // Act / Assert
+        expect(app.getModel(uid).attributes.time_zone).toMatchObject(timeZone);
+        expect(timeZone.enum).toEqual([
+          "UTC",
+          "Europe/Berlin",
+          "Europe/London",
+          "Europe/Paris",
+          "Europe/Madrid",
+          "Europe/Rome",
+          "Europe/Athens",
+          "Europe/Istanbul",
+          "America/New_York",
+          "America/Chicago",
+          "America/Denver",
+          "America/Los_Angeles",
+          "America/Sao_Paulo",
+          "Africa/Johannesburg",
+          "Asia/Dubai",
+          "Asia/Kolkata",
+          "Asia/Bangkok",
+          "Asia/Shanghai",
+          "Asia/Tokyo",
+          "Australia/Sydney",
+        ]);
+        expect(config.time_zone).toBe("Europe/Berlin");
+        for (const zone of timeZone.enum) {
+          await app.documents(uid).update({
+            documentId: config.documentId,
+            data: { time_zone: zone },
+          });
+          expect(
+            (await manager.findOne(config.documentId, uid)).time_zone,
+          ).toBe(zone);
+          await manager.update(config.documentId, uid, {
+            data: { time_zone: zone },
+          });
+          expect((await app.documents(uid).findFirst()).time_zone).toBe(zone);
+        }
+        for (const zone of [null, "", "Europe/Zurich", "Not/AZone", "+03:00"]) {
+          await expect(
+            app.documents(uid).update({
+              documentId: config.documentId,
+              data: { time_zone: zone },
+            }),
+          ).rejects.toThrow();
+          await expect(
+            manager.update(config.documentId, uid, {
+              data: { time_zone: zone },
+            }),
+          ).rejects.toThrow();
+        }
+        // Arrange
+        await app.db.query(uid).update({
+          where: { id: config.id },
+          data: { time_zone: null },
+        });
+        // Act
+        app = await fixture.load();
+        const backfilled = await app.documents(uid).findFirst();
+        app = await fixture.load();
+        // Assert
+        expect(backfilled).toEqual({
+          ...original,
+          time_zone: timeZone.default,
+          updatedAt: expect.any(String),
+          publishedAt: expect.any(String),
+        });
+        expect(await app.documents(uid).findFirst()).toEqual(backfilled);
+        expect(await readRecords(app)).toEqual(records);
+        // Act
+        await app.documents(uid).update({
+          documentId: config.documentId,
+          data: { time_zone: "Asia/Tokyo" },
+        });
+        const saved = await app.documents(uid).findFirst();
+        app = await fixture.load();
+        const response = await app
+          .controller(uid)
+          .find({ query: {}, state: {} });
+        // Assert
+        expect(await app.documents(uid).findFirst()).toEqual(saved);
+        expect(response.data.time_zone).toBe("Asia/Tokyo");
+        expect(await readRecords(app)).toEqual(records);
+        expect(app.server.httpServer.listening).toBe(false);
+      } finally {
+        await fixture.destroy();
+      }
+    },
+    integrationTimeout_ms,
+  );
+
   it(
     "Provision_BlankAndMeaningfulDefaults_Expect_LocalizedBackfillAndExactPreservationAcrossRestart",
     async () => {
@@ -840,6 +949,7 @@ describe("Disposable Strapi persistence", () => {
         await app.documents("api::config.config").update({
           documentId: config.documentId,
           data: {
+            time_zone: "Asia/Tokyo",
             confirmation_email_subject_template: "Confirmation {{first_name}}",
             confirmation_email_body_template: [
               {

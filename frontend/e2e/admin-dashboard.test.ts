@@ -63,6 +63,14 @@ for (const [timeZone, days, labels] of [
       // Act
       await loginAdmin(page);
       // Assert
+      const notice = page.getByTestId('time-zone-notice');
+      if (timeZone === scenario.config.time_zone) {
+        await expect(notice).toHaveCount(0);
+      } else {
+        await expect(notice).toHaveCount(1);
+        await expect(notice).toContainText(timeZone);
+        await expect(notice).toContainText(scenario.config.time_zone);
+      }
       const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
       await expect(inventory.getByRole('heading', { level: 3 })).toHaveText([...days]);
       const slots = inventory.getByRole('listitem');

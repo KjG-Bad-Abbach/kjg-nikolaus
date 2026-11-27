@@ -3,6 +3,7 @@
   import type { PageData } from './$types';
   import { SvelteDate } from 'svelte/reactivity';
   import DeadlineBanner from '$lib/components/DeadlineBanner.svelte';
+  import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import IntroSection from '$lib/components/IntroSection.svelte';
   import StepContainer from '$lib/components/StepContainer.svelte';
   import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
@@ -126,6 +127,8 @@
   <p class="mx-2 text-lg text-calypso">
     Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
   </p>
+
+  <TimeZoneNotice mailTimeZone={optionsStore.time_zone} />
 
   <!-- Introduction View -->
   {#if uiStore.view === 'intro'}

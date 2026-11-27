@@ -33,6 +33,7 @@ describe('/+page.svelte', () => {
       data: {
         id: '1',
         documentId: 'config-1',
+        time_zone: 'Europe/Berlin',
         show_search_for_time_slots: false,
         max_time_slots: 3,
         route_planning_deadline: new SvelteDate('2099-12-01').toISOString(),
@@ -48,6 +49,61 @@ describe('/+page.svelte', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.each([
+    { browserZone: 'Europe/Berlin', mailZone: 'Europe/Berlin', notice: false },
+    { browserZone: 'Europe/Paris', mailZone: 'Europe/Berlin', notice: true },
+    { browserZone: 'Asia/Tokyo', mailZone: 'Europe/Berlin', notice: true },
+    { browserZone: '', mailZone: 'Europe/Berlin', notice: false },
+    { browserZone: 'Asia/Tokyo', mailZone: null, notice: false },
+  ])(
+    'ZoneNotice_WaitsForConfig_Browser$browserZone_Mail$mailZone_Expect_NonBlocking$notice',
+    async ({ browserZone, mailZone, notice }) => {
+      // Arrange
+      let releaseConfig!: () => void;
+      const configReady = new Promise<void>((resolve) => {
+        releaseConfig = resolve;
+      });
+      const configuredResponse = vi.mocked(sendRequest).getMockImplementation()!;
+      vi.mocked(sendRequest).mockImplementationOnce(async (request) => {
+        await configReady;
+        return configuredResponse(request);
+      });
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      const detectBrowserZone = vi
+        .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+        .mockReturnValue({ ...options, timeZone: browserZone });
+
+      // Act
+      render(Page, { data: pageData });
+      const zoneNotice = page.getByTestId('time-zone-notice');
+
+      // Assert
+      try {
+        await expect.poll(() => detectBrowserZone.mock.calls.length).toBeGreaterThan(0);
+        expect(optionsStore.time_zone).toBeNull();
+        await expect.element(zoneNotice).not.toBeInTheDocument();
+      } finally {
+        releaseConfig();
+      }
+
+      // Act
+      await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+      optionsStore.update({ time_zone: mailZone });
+
+      // Assert
+      if (notice) {
+        await expect.element(zoneNotice).toHaveTextContent(browserZone);
+        await expect.element(zoneNotice).toHaveTextContent(mailZone!);
+      } else {
+        await expect.element(zoneNotice).not.toBeInTheDocument();
+      }
+      await page.getByTestId('qa-contact-first-name').fill('Alex');
+      await expect.element(page.getByTestId('qa-contact-first-name')).toHaveValue('Alex');
+      await expect.element(page.getByTestId('qa-contact-submit')).toBeEnabled();
+      expect(sendRequest).toHaveBeenCalledExactlyOnceWith({ url: '/api/config?populate=*' });
+    },
+  );
 
   it('should render main heading', async () => {
     render(Page, { data: pageData });

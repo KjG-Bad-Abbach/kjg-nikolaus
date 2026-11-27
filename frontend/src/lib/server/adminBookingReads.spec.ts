@@ -33,6 +33,7 @@ const booking = {
   },
 };
 const config = {
+  time_zone: 'Europe/Berlin',
   max_time_slots: 2,
   route_planning_deadline: '2026-11-20T00:00:00Z',
 };
@@ -370,6 +371,7 @@ describe('admin read companions', () => {
       'fields[2]': 'final_deadline',
       'fields[3]': 'confirmation_email_subject_template',
       'fields[4]': 'confirmation_email_body_template',
+      'fields[5]': 'time_zone',
     });
     expect(options).toEqual(readContext.options);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -410,6 +412,7 @@ describe('admin read companions', () => {
       const result = await readAdminConfig(readContext);
       // Assert
       expect(result).toEqual({
+        time_zone: config.time_zone,
         max_time_slots: 2,
         route_planning_deadline: routePlanningDeadline,
         final_deadline: finalDeadline,
@@ -433,6 +436,21 @@ describe('admin read companions', () => {
     await expect(result).rejects.toThrow(/Invalid admin (response|configuration)/);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
   });
+
+  it.each([undefined, null, '', ' ', 42])(
+    'ReadAdminConfig_MissingMailZone%j_Expect_ActionableErrorWithoutFallback',
+    async (time_zone) => {
+      // Arrange
+      const readContext = context([Response.json({ data: { ...config, time_zone } })]);
+
+      // Act
+      const result = readAdminConfig(readContext);
+
+      // Assert
+      await expect(result).rejects.toThrow('Die konfigurierte E-Mail-Zeitzone fehlt');
+      expect(readContext.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('ReadAdminConfig_ConfigHttpFailure_Expect_Reject', async () => {
     // Arrange

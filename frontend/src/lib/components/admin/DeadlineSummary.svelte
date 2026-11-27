@@ -31,7 +31,9 @@
     const date =
       timeZone === null
         ? 'Datum wird geladen'
-        : new Date(deadline_ms).toLocaleString('de-DE', { timeZone });
+        : !timeZone
+          ? 'Browser-Zeitzone nicht verfügbar. Bitte lade die Seite neu.'
+          : new Date(deadline_ms).toLocaleString('de-DE', { timeZone });
     if (clock.timestamp_ms === undefined) {
       return { state, date, countdown: 'Zeit wird geladen' };
     }

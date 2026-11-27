@@ -12,6 +12,7 @@ import {
 } from '@kjg/booking-completion/appointment';
 import { selectConfigTextDefaults } from './ConfigTextDefaults';
 import { renderRichTextEmail, richContent } from './RichTextEmail';
+import configSchema from '../api/config/content-types/config/schema.json';
 
 export { hasMissingConfirmationTemplates } from '@kjg/booking-completion/email';
 
@@ -65,13 +66,31 @@ function isBookingId(value: unknown): value is string {
 
 export function validateConfirmationTimeZone(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value || value.trim() !== value || /^[+-]/.test(value)) {
-    throw new ConfirmationInputError('A valid browser IANA timeZone is required.');
+    throw new ConfirmationInputError('A valid IANA timeZone from Config.time_zone is required.');
   }
   try {
     new Intl.DateTimeFormat('de-DE', { timeZone: value });
   } catch {
-    throw new ConfirmationInputError('A valid browser IANA timeZone is required.');
+    throw new ConfirmationInputError(
+      'The requested timeZone is not supported by this server runtime. Refresh Config.time_zone and select a runtime-supported email timezone in Content Manager > Config before previewing or sending.'
+    );
   }
+}
+
+export function configuredConfirmationTimeZone(value: unknown): string {
+  if (typeof value !== 'string' || !configSchema.attributes.time_zone.enum.includes(value)) {
+    throw new ConfirmationInputError(
+      'Config.time_zone is missing or unlisted. Select an email timezone in Content Manager > Config, then refresh data and preview before sending.'
+    );
+  }
+  try {
+    validateConfirmationTimeZone(value);
+  } catch {
+    throw new ConfirmationInputError(
+      'Config.time_zone is not supported by this server runtime. Update the runtime timezone support or select a supported email timezone in Content Manager > Config, then refresh data and preview before sending.'
+    );
+  }
+  return value;
 }
 
 export function validateConfirmationCustomization(
@@ -209,11 +228,10 @@ export function renderConfirmationEmail(
   booking: any,
   customization: ConfirmationCustomization,
   config: any,
-  timeZone: string,
   css: string,
   bookingUrl: string
 ): { subject: string; html: string; text: string } {
-  validateConfirmationTimeZone(timeZone);
+  const timeZone = configuredConfirmationTimeZone(config.time_zone);
   if (!Number.isInteger(config.max_time_slots) || config.max_time_slots < 1)
     throw new Error('Invalid completion configuration');
   const contact = Object.fromEntries(

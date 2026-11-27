@@ -39,6 +39,7 @@
     allBookings: AdminBooking[];
     visibleBookings: AdminBooking[];
     maxTimeSlots: number;
+    mailTimeZone: string;
     routePlanningDeadline: string | null | undefined;
     onSaveCustomization: (
       bookingId: string,
@@ -58,6 +59,7 @@
     allBookings = $bindable(),
     visibleBookings,
     maxTimeSlots,
+    mailTimeZone,
     routePlanningDeadline,
     onSaveCustomization,
     onPreviewEmail,
@@ -73,6 +75,9 @@
   let sendResults = $state<Map<string, EmailSendResult> | null>(null);
   let sendError = $state<string | null>(null);
   let reviewedTimeZone = $state<string | null>(null);
+  $effect(() => {
+    if (reviewedTimeZone !== mailTimeZone) reviewedTimeZone = null;
+  });
   const emailSelectionStore = useEmailSelectionStore();
   const draftOwnerId = untrack(() => userId);
   const clock = useAdminDeadlineClock();
@@ -478,12 +483,12 @@
   }
 
   function getReviewedTimeZone(): string | null {
-    if (reviewedTimeZone && Intl.DateTimeFormat().resolvedOptions().timeZone === reviewedTimeZone) {
+    if (reviewedTimeZone && mailTimeZone === reviewedTimeZone) {
       return reviewedTimeZone;
     }
     reviewedTimeZone = null;
     sendError =
-      'Die Browser-Zeitzone hat sich geändert oder die Vorschau fehlt. Bitte öffne und aktualisiere die Vorschau vor dem Versand.';
+      'Die E-Mail-Zeitzone hat sich geändert oder die Vorschau fehlt. Bitte lade bei geänderter Konfiguration die Seite neu und prüfe die aktuelle Vorschau vor dem Versand.';
     return null;
   }
 
@@ -857,6 +862,7 @@
       <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 3: Vorschau</h2>
       <EmailPreview
         {selectedBookings}
+        {mailTimeZone}
         {onPreviewEmail}
         onReviewedTimeZone={updateReviewedTimeZone}
       />

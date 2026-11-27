@@ -84,7 +84,7 @@ export interface AdminScenario {
     }
   >;
   timeSlots: AdminTimeSlot[];
-  config: Pick<ConfigData, 'id' | 'max_time_slots' | 'route_planning_deadline'> & {
+  config: Pick<ConfigData, 'id' | 'time_zone' | 'max_time_slots' | 'route_planning_deadline'> & {
     documentId: string;
     final_deadline: string;
     confirmation_email_subject_template: string;
@@ -160,6 +160,7 @@ export function createAdminScenario(): AdminScenario {
     config: {
       id: 1,
       documentId: 'admin-config',
+      time_zone: 'Europe/Berlin',
       max_time_slots: 3,
       route_planning_deadline: '2030-11-20T22:00:00.000Z',
       final_deadline: '2030-12-01T22:00:00.000Z',
@@ -247,6 +248,7 @@ export type AdminCommand =
   | { action: 'hold-preview' | 'release-preview' }
   | { action: 'hold-send' | 'release-send' }
   | { action: 'send-result'; bookingId: string; result: AdminSendResult }
+  | { action: 'mail-zone'; timeZone: string }
   | { action: 'role'; role: 'admin' | 'authenticated' }
   | { action: 'expire-access' | 'revoke-refresh' | 'snapshot' | 'finish' };
 
@@ -341,6 +343,9 @@ export async function startAdminHttpBackend(
       assert.equal(typeof input.result.success, 'boolean');
       assert.ok(!input.result.deliveryUncertain || !input.result.success);
       scenario.sendResults[input.bookingId] = structuredClone(input.result);
+    } else if (input.action === 'mail-zone') {
+      new Intl.DateTimeFormat('de-DE', { timeZone: input.timeZone });
+      scenario.config.time_zone = input.timeZone;
     } else if (input.action === 'role') {
       scenario.role = input.role;
       for (const session of sessions) session.role = input.role;
@@ -436,6 +441,7 @@ export async function startAdminHttpBackend(
         if (url.searchParams.has('fields[2]')) fields.push('final_deadline');
         if (url.searchParams.has('fields[3]'))
           fields.push('confirmation_email_subject_template', 'confirmation_email_body_template');
+        if (url.searchParams.has('fields[5]')) fields.push('time_zone');
         assert.deepEqual(
           { ...query },
           Object.fromEntries(fields.map((field, index) => [`fields[${index}]`, field])),
@@ -467,6 +473,7 @@ export async function startAdminHttpBackend(
       } else assert.deepEqual({ ...query }, {});
 
       const body = entry.body as Record<string, unknown>;
+      let mailZoneError: string | undefined;
       if (method === 'POST') assert.equal(request.headers['content-type'], 'application/json');
       else assert.equal(rawBody, '');
       let current: NativeSession | undefined;
@@ -530,6 +537,15 @@ export async function startAdminHttpBackend(
           assert.equal(typeof body.timeZone, 'string');
           assert.ok(body.timeZone && !/^[+-]/.test(body.timeZone as string));
           new Intl.DateTimeFormat('de-DE', { timeZone: body.timeZone as string });
+          if (body.timeZone !== scenario.config.time_zone) {
+            mailZoneError =
+              'Request timeZone differs from current Config.time_zone. Refresh configuration data and preview before sending.';
+          }
+          if (stage === 'preview' && mailZoneError) {
+            entry.status = 400;
+            respond(response, 400, { error: { message: mailZoneError } });
+            return;
+          }
           const customizations =
             stage === 'preview'
               ? body.customization === undefined
@@ -679,6 +695,10 @@ export async function startAdminHttpBackend(
         const customizations = body.customizations as Record<string, Record<string, string | null>>;
         const results: Record<string, AdminSendResult> = {};
         for (const id of body.bookingIds as string[]) {
+          if (mailZoneError) {
+            results[id] = { success: false, error: mailZoneError };
+            continue;
+          }
           const booking = scenario.bookings.find(({ documentId }) => documentId === id)!;
           const customization: Record<string, string | null> = {
             assigned_time_slot_overwrite:

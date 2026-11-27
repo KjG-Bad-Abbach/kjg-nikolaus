@@ -97,6 +97,8 @@ const verificationEmailBodyTemplate: ConfigBlockNode[] = [
 
 const defaultConfig = (): ConfigData => ({
   id: 1,
+  // Match the default Playwright browser zone to preserve existing screenshot baselines.
+  time_zone: 'UTC',
   show_search_for_time_slots: true,
   max_time_slots: 3,
   route_planning_deadline: BASE_ROUTE_DEADLINE,

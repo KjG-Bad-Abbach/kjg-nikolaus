@@ -152,6 +152,82 @@ async function confirmSend(page: Page): Promise<void> {
 test.describe('Canonical protected email preview', () => {
   test.use({ timezoneId: 'Europe/Berlin' });
 
+  test('configured mail zone mismatch keeps local editing and details while preview and dispatch use the loaded mail zone', async ({
+    page,
+    adminBackend,
+  }) => {
+    // Arrange
+    const scenario = customizationScenario();
+    scenario.config.time_zone = 'Asia/Tokyo';
+    scenario.bookings[1].confirmation = {
+      id: 902,
+      documentId: 'admin-confirmation-grace',
+      assigned_time_slot: scenario.timeSlots[0],
+      confirmation_sent: false,
+      assigned_time_slot_overwrite: appointmentTimestamp,
+      additional_hint_text: null,
+    };
+    const mailAppointment = 'Samstag 07.12.2024 um 03:30 Uhr';
+    scenario.previews[graceId] = {
+      subject: 'Configured mail appointment',
+      html: `<!doctype html><html lang="de"><head></head><body><p>${mailAppointment}</p></body></html>`,
+      text: mailAppointment,
+    };
+    await adminBackend({ action: 'reset', scenario });
+    await page.goto('/admin/login');
+    await expect(page.getByTestId('time-zone-notice')).toHaveCount(0);
+
+    // Act
+    await openGraceCustomization(page);
+
+    // Assert
+    const notice = page.getByTestId('time-zone-notice');
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText('Europe/Berlin');
+    await expect(notice).toContainText('Asia/Tokyo');
+    const appointment = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
+    await expect(appointment).toBeEditable();
+    await expect(appointment).toHaveValue(appointmentInput);
+
+    // Act
+    await page
+      .getByTestId(`additional-hint-textarea-${graceId}`)
+      .fill('Mismatch does not block editing');
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+
+    // Assert
+    await expect(page.getByTestId('email-preview-text')).toHaveText(mailAppointment);
+    await expect(
+      page.getByTitle('HTML-E-Mail-Vorschau').contentFrame().getByText(mailAppointment),
+    ).toBeVisible();
+    await expect(page.getByTestId('email-preview-slot-warning')).toContainText(
+      'Freitag 06.12.2024 um 19:30 Uhr',
+    );
+    await expect(page.getByTestId('email-preview-details')).not.toContainText(mailAppointment);
+    await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
+
+    // Act
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await confirmSend(page);
+
+    // Assert
+    await expect(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' })).toBeVisible();
+    const snapshot = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(snapshot, previewPath).map(({ body }) => body)).toEqual([
+      { bookingId: graceId, customization: {}, timeZone: 'Asia/Tokyo' },
+    ]);
+    expect(emailRequests(snapshot, sendPath).map(({ body }) => body)).toEqual([
+      { bookingIds: [graceId], customizations: { [graceId]: {} }, timeZone: 'Asia/Tokyo' },
+    ]);
+    expect(snapshot.deliveries.map(({ timeZone, content }) => ({ timeZone, content }))).toEqual([
+      { timeZone: 'Asia/Tokyo', content: scenario.previews[graceId] },
+    ]);
+    expect(snapshot.bookings[1].confirmation?.assigned_time_slot_overwrite).toBe(
+      appointmentTimestamp,
+    );
+    expect(snapshot.requests.filter(({ path }) => path === '/api/config')).toHaveLength(2);
+  });
+
   test('failed autosave reload restores the latest field versions and explicit empty override without leaking credentials', async ({
     page,
     adminBackend,
@@ -588,7 +664,7 @@ test.describe('Canonical protected email preview', () => {
     expect(
       snapshot.requests.filter((request) => request.path === '/api/config').at(-1)?.query,
     ).toBe(
-      '?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template',
+      '?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone',
     );
   });
 
@@ -881,12 +957,14 @@ test.describe('Canonical protected email preview', () => {
     });
   }
 
-  test('changed current zone blocks both send and retry until preview is refreshed and binds dispatch to the newly reviewed zone', async ({
+  test('browser-zone changes allow dispatch but stale configured mail zones require reload and fresh preview before send or retry', async ({
     page,
     adminBackend,
   }) => {
     // Arrange
     const scenario = createAdminScenario();
+    const staleZoneError =
+      'Fehler: Request timeZone differs from current Config.time_zone. Refresh configuration data and preview before sending.';
     scenario.sendResults[graceId] = { success: false, error: 'Canned delivery failure' };
     await adminBackend({ action: 'reset', scenario });
     await openEmailSelection(page);
@@ -896,44 +974,77 @@ test.describe('Canonical protected email preview', () => {
     await expectCanonicalPreview(page, 'Grace');
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await changeReportedZone(page, 'Asia/Tokyo');
+    await adminBackend({ action: 'mail-zone', timeZone: 'Asia/Tokyo' });
     // Act
     await confirmSend(page);
     // Assert
-    await expect(page.getByText(/Zeitzone/)).toBeVisible();
-    expect(emailRequests(await adminBackend({ action: 'snapshot' }), sendPath)).toEqual([]);
-    await page.getByTestId('email-wizard-progress').getByRole('button').nth(2).click();
-    await expectCanonicalPreview(page, 'Grace');
-    await page.getByRole('button', { name: 'Vorschau aktualisieren', exact: true }).click();
+    await expect(page.getByText(staleZoneError, { exact: true })).toHaveCount(2);
+    await expect(page.getByText(staleZoneError, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Zustellung ungewiss', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', {
+        name: 'Fehlgeschlagene E-Mails erneut versenden (2)',
+        exact: true,
+      }),
+    ).toBeEnabled();
+    const stale = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(stale, sendPath).map(({ status }) => status)).toEqual([200]);
+    expect(stale.deliveries).toEqual([]);
+    expect(stale.bookings).toEqual(scenario.bookings);
+    await page.reload();
+    await selectBooking(page, 'Grace Bravo');
+    await selectBooking(page, 'Zoe Delta');
+    await enterPreview(page);
     await expectCanonicalPreview(page, 'Grace');
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await confirmSend(page);
     await expect(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' })).toBeVisible();
-    expect(
-      emailRequests(await adminBackend({ action: 'snapshot' }), sendPath).map(
-        (request) => request.body,
-      ),
-    ).toEqual([{ bookingIds: [graceId, zoeId], customizations: {}, timeZone: 'Asia/Tokyo' }]);
+    const sent = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(sent, sendPath).map((request) => request.body)).toEqual([
+      { bookingIds: [graceId, zoeId], customizations: {}, timeZone: 'Europe/Berlin' },
+      { bookingIds: [graceId, zoeId], customizations: {}, timeZone: 'Asia/Tokyo' },
+    ]);
     await changeReportedZone(page, 'America/New_York');
+    await adminBackend({ action: 'mail-zone', timeZone: 'America/New_York' });
     await page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }).click();
-    await expect(page.getByText(/Zeitzone/)).toBeVisible();
-    expect(emailRequests(await adminBackend({ action: 'snapshot' }), sendPath)).toHaveLength(1);
-    await page.getByTestId('email-wizard-progress').getByRole('button').nth(2).click();
+    await expect(page.getByText(staleZoneError, { exact: true })).toBeVisible();
+    await expect(page.getByText('Zustellung ungewiss', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('E-Mail versendet', { exact: true })).toHaveCount(1);
+    await expect(
+      page.getByRole('button', {
+        name: 'Fehlgeschlagene E-Mails erneut versenden (1)',
+        exact: true,
+      }),
+    ).toBeEnabled();
+    const staleRetry = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(staleRetry, sendPath).map(({ status }) => status)).toEqual([
+      200, 200, 200,
+    ]);
+    expect(staleRetry.deliveries.map(({ bookingId }) => bookingId)).toEqual([zoeId]);
+    expect(staleRetry.bookings).toEqual(sent.bookings);
+    await page.reload();
+    await selectBooking(page, 'Grace Bravo');
+    await enterPreview(page);
     await expectCanonicalPreview(page, 'Grace');
-    await page.getByRole('button', { name: 'Vorschau aktualisieren', exact: true }).click();
-    await expectCanonicalPreview(page, 'Grace');
-    await page.getByRole('button', { name: 'Zurück zu Ergebnissen', exact: true }).click();
-    const retried = page.waitForResponse(
-      (response) => new URL(response.url()).search === '?/sendEmails',
-    );
-    await page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }).click();
-    await retried;
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await adminBackend({ action: 'send-result', bookingId: graceId, result: { success: true } });
+    await changeReportedZone(page, 'Pacific/Honolulu');
+    await confirmSend(page);
     await expect(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' })).toBeVisible();
     const snapshot = await adminBackend({ action: 'snapshot' });
     expect(emailRequests(snapshot, sendPath).map((request) => request.body)).toEqual([
+      { bookingIds: [graceId, zoeId], customizations: {}, timeZone: 'Europe/Berlin' },
       { bookingIds: [graceId, zoeId], customizations: {}, timeZone: 'Asia/Tokyo' },
+      { bookingIds: [graceId], customizations: {}, timeZone: 'Asia/Tokyo' },
       { bookingIds: [graceId], customizations: {}, timeZone: 'America/New_York' },
     ]);
-    expect(emailRequests(snapshot, previewPath)).toHaveLength(5);
+    expect(emailRequests(snapshot, previewPath)).toHaveLength(3);
+    expect(snapshot.deliveries.map(({ bookingId, timeZone }) => ({ bookingId, timeZone }))).toEqual(
+      [
+        { bookingId: zoeId, timeZone: 'Asia/Tokyo' },
+        { bookingId: graceId, timeZone: 'America/New_York' },
+      ],
+    );
   });
 
   test('independent authenticated pages retain separate selections, draft customizations and preview requests', async ({
