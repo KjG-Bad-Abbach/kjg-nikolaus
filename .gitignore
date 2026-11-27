@@ -2,6 +2,9 @@
 .DS_Store
 .pnpm-store
 
+# Disposable booking review runtimes
+.reviews/booking-runs/
+
 # direnv
 .direnv/
 .env
