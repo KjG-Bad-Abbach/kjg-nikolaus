@@ -3,7 +3,7 @@ import { get, writable, type Readable } from 'svelte/store';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 export interface BookingCustomization {
-  assigned_time_slot_overwrite?: string;
+  assigned_time_slot_overwrite?: string | null;
   additional_hint_text?: string;
 }
 
@@ -59,7 +59,7 @@ interface EmailSelectionStore extends Readable<EmailSelectionState> {
  *
  * // Set customization
  * emailSelectionStore.setCustomization('booking-1', {
- *   assigned_time_slot_overwrite: 'Freitag 19:30 Uhr'
+ *   assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z'
  * });
  *
  * // Check if selected

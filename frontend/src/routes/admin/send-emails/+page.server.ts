@@ -1,5 +1,6 @@
 import type { PageServerLoad, Actions } from './$types';
 import { error, fail } from '@sveltejs/kit';
+import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type {
   BookingCustomization,
   SavedCustomization,
@@ -27,15 +28,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isCustomization(value: unknown): value is BookingCustomization {
-  return (
-    isRecord(value) &&
-    Object.entries(value).every(
-      ([field, content]) =>
-        ['assigned_time_slot_overwrite', 'additional_hint_text'].includes(field) &&
-        typeof content === 'string',
-    )
-  );
+function parseCustomization(value: unknown): BookingCustomization {
+  if (!isRecord(value)) throw new Error('Invalid customization');
+  const customization: BookingCustomization = {};
+  for (const [field, content] of Object.entries(value)) {
+    if (field === 'assigned_time_slot_overwrite') {
+      customization.assigned_time_slot_overwrite = normalizeAppointmentTimestamp(content);
+    } else if (field === 'additional_hint_text' && typeof content === 'string') {
+      customization.additional_hint_text = content;
+    } else {
+      throw new Error('Invalid customization');
+    }
+  }
+  return customization;
 }
 
 function parseTimeZone(value: FormDataEntryValue | null): string {
@@ -60,8 +65,7 @@ function parsePreviewRequest(form: FormData): {
   const timeZone = parseTimeZone(form.get('timeZone'));
   if (overrides === null) return { bookingId, timeZone };
   if (typeof overrides !== 'string') throw new Error('Invalid customization');
-  const customization: unknown = JSON.parse(overrides);
-  if (!isCustomization(customization)) throw new Error('Invalid customization');
+  const customization = parseCustomization(JSON.parse(overrides));
   return { bookingId, customization, timeZone };
 }
 
@@ -91,15 +95,15 @@ function parseSendRequest(form: FormData): {
     throw new Error('Missing send inputs');
   }
   const customizations: unknown = JSON.parse(overrides);
-  if (
-    !isRecord(customizations) ||
-    Object.values(customizations).some((customization) => !isCustomization(customization))
-  ) {
-    throw new Error('Invalid send inputs');
-  }
+  if (!isRecord(customizations)) throw new Error('Invalid send inputs');
   return {
     bookingIds,
-    customizations: customizations as Record<string, BookingCustomization>,
+    customizations: Object.fromEntries(
+      Object.entries(customizations).map(([bookingId, customization]) => [
+        bookingId,
+        parseCustomization(customization),
+      ]),
+    ),
     timeZone,
   };
 }
@@ -122,8 +126,8 @@ function parseCustomizationRequest(form: FormData): {
   if (typeof bookingId !== 'string' || !bookingId.trim() || typeof patch !== 'string') {
     throw new Error('Invalid customization inputs');
   }
-  const customization: unknown = JSON.parse(patch);
-  if (!isCustomization(customization) || Object.keys(customization).length === 0) {
+  const customization = parseCustomization(JSON.parse(patch));
+  if (Object.keys(customization).length === 0) {
     throw new Error('Invalid customization patch');
   }
   return { bookingId: bookingId.trim(), expectedOwnerId: Number(owner), customization };
@@ -139,12 +143,15 @@ function savedCustomization(
   patch: BookingCustomization,
 ): SavedCustomization {
   const saved = isRecord(response) ? response.data : undefined;
+  if (!isRecord(saved)) throw new Error('Invalid customization response');
+  const assignedTimeSlotOverwrite = normalizeAppointmentTimestamp(
+    saved.assigned_time_slot_overwrite,
+  );
+  saved.assigned_time_slot_overwrite = assignedTimeSlotOverwrite;
   if (
-    !isRecord(saved) ||
     typeof saved.documentId !== 'string' ||
     !saved.documentId.trim() ||
     typeof saved.confirmation_sent !== 'boolean' ||
-    !isNullableText(saved.assigned_time_slot_overwrite) ||
     !isNullableText(saved.additional_hint_text) ||
     Object.entries(patch).some(([field, content]) => saved[field] !== content)
   ) {
@@ -154,7 +161,7 @@ function savedCustomization(
     bookingId,
     documentId: saved.documentId,
     confirmationSent: saved.confirmation_sent,
-    assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+    assigned_time_slot_overwrite: assignedTimeSlotOverwrite,
     additional_hint_text: saved.additional_hint_text,
   };
 }

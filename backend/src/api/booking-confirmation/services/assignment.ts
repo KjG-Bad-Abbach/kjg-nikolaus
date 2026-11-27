@@ -1,5 +1,10 @@
 import type { Core, Data } from '@strapi/strapi';
-import type { ConfirmationCustomization } from '../../../utils/ConfirmationEmail';
+import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import {
+  ConfirmationInputError,
+  validateConfirmationCustomization,
+  type ConfirmationCustomization,
+} from '../../../utils/ConfirmationEmail';
 
 const confirmationUid = 'api::booking-confirmation.booking-confirmation';
 const bookingUid = 'api::booking.booking';
@@ -51,7 +56,7 @@ function assignmentInput(
   if (Object.keys(data).some((key) => !allowedFields.includes(key))) {
     throw new AssignmentError(
       'badRequest',
-      'Only assignment and plain-text customization fields may be saved here.'
+      'Only assignment and customization fields may be saved here.'
     );
   }
   const input = data as Record<string, unknown>;
@@ -60,12 +65,22 @@ function assignmentInput(
     patch.assigned_time_slot =
       input.assigned_time_slot === null ? null : documentId(input.assigned_time_slot);
   }
-  for (const field of customizationFields) {
-    if (!(field in input)) continue;
-    if (typeof input[field] !== 'string') {
-      throw new AssignmentError('badRequest', 'Customization values must be plain strings.');
+  const customization = Object.fromEntries(
+    customizationFields.filter((field) => field in input).map((field) => [field, input[field]])
+  );
+  try {
+    validateConfirmationCustomization(customization);
+  } catch (error) {
+    if (error instanceof ConfirmationInputError) {
+      throw new AssignmentError('badRequest', error.message);
     }
-    patch[field] = input[field];
+    throw error;
+  }
+  Object.assign(patch, customization);
+  if ('assigned_time_slot_overwrite' in patch) {
+    patch.assigned_time_slot_overwrite = normalizeAppointmentTimestamp(
+      patch.assigned_time_slot_overwrite
+    );
   }
   return {
     bookingId: creating ? documentId(input.booking) : null,
@@ -159,7 +174,9 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const before = {
         assigned_time_slot: current?.assigned_time_slot?.documentId ?? null,
         confirmation_sent: current?.confirmation_sent ?? false,
-        assigned_time_slot_overwrite: current?.assigned_time_slot_overwrite ?? null,
+        assigned_time_slot_overwrite: normalizeAppointmentTimestamp(
+          current?.assigned_time_slot_overwrite ?? null
+        ),
         additional_hint_text: current?.additional_hint_text ?? null,
       };
       const after = { ...before, ...patch, confirmation_sent: false };

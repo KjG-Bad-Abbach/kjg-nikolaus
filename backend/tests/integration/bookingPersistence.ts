@@ -91,7 +91,7 @@ export async function seedRecords(app: Core.Strapi): Promise<void> {
         data: {
           booking: booking.documentId,
           assigned_time_slot: slots[0].documentId,
-          assigned_time_slot_overwrite: "After sunset",
+          assigned_time_slot_overwrite: "2026-12-06T18:30:00.000Z",
           additional_hint_type: index === 0 ? "text" : "rich",
           additional_hint_text: "Ring twice\nUse the side entrance",
           additional_hint_rich: [

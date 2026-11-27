@@ -8,6 +8,7 @@ import {
   type BookingCustomization,
 } from '$lib/stores/emailSelectionStore.svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 
 vi.mock('$lib/stores/emailSelectionStore.svelte', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/stores/emailSelectionStore.svelte')>();
@@ -77,6 +78,12 @@ const canonicalPreview: EmailPreviewContent = {
   html: backendHtmlFixture('<p>Hallo Max Mustermann,</p><p>Kinder: Anna, Bob</p>'),
   text: 'Hallo Max Mustermann,\nKinder: Anna, Bob',
 };
+
+const overrideTimestamp = '2024-12-06T18:30:00.000Z';
+const overrideLabel = formatAppointmentTimestamp(
+  overrideTimestamp,
+  Intl.DateTimeFormat().resolvedOptions().timeZone,
+);
 
 const detailsSlot = new Date(
   mockBookings[0].confirmation!.assigned_time_slot!.start,
@@ -346,11 +353,11 @@ describe('EmailPreview.svelte', () => {
   }>([
     {
       scenario: 'SlotOverwriteWarning',
-      customization: { assigned_time_slot_overwrite: 'Freitag, 6. Dezember um 18:00 Uhr' },
+      customization: { assigned_time_slot_overwrite: overrideTimestamp },
       content: {
         subject: 'Overwrite',
-        html: backendHtmlFixture('<p>Freitag, 6. Dezember um 18:00 Uhr</p>'),
-        text: 'Freitag, 6. Dezember um 18:00 Uhr',
+        html: backendHtmlFixture(`<p>${overrideLabel}</p>`),
+        text: overrideLabel,
       },
     },
     {
@@ -364,11 +371,11 @@ describe('EmailPreview.svelte', () => {
     },
     {
       scenario: 'OverwritePlaceholder',
-      customization: { assigned_time_slot_overwrite: 'Freitag, 6.12. um 18:00' },
+      customization: { assigned_time_slot_overwrite: overrideTimestamp },
       content: {
         subject: 'Time',
-        html: backendHtmlFixture('<p>Zeit: Freitag, 6.12. um 18:00</p>'),
-        text: 'Zeit: Freitag, 6.12. um 18:00',
+        html: backendHtmlFixture(`<p>Zeit: ${overrideLabel}</p>`),
+        text: `Zeit: ${overrideLabel}`,
       },
     },
     {
@@ -382,23 +389,23 @@ describe('EmailPreview.svelte', () => {
     },
     {
       scenario: 'AssignedSlotOverwrite',
-      customization: { assigned_time_slot_overwrite: 'Custom Time' },
+      customization: { assigned_time_slot_overwrite: overrideTimestamp },
       content: {
         subject: 'Custom time',
-        html: backendHtmlFixture('<p>Time: Custom Time</p>'),
-        text: 'Time: Custom Time',
+        html: backendHtmlFixture(`<p>Time: ${overrideLabel}</p>`),
+        text: `Time: ${overrideLabel}`,
       },
     },
     {
       scenario: 'BothCustomizations',
       customization: {
-        assigned_time_slot_overwrite: 'Custom Time',
+        assigned_time_slot_overwrite: overrideTimestamp,
         additional_hint_text: 'Custom Hint',
       },
       content: {
         subject: 'Both',
-        html: backendHtmlFixture('<p>Custom Time</p><p>Custom Hint</p>'),
-        text: 'Custom Time\nCustom Hint',
+        html: backendHtmlFixture(`<p>${overrideLabel}</p><p>Custom Hint</p>`),
+        text: `${overrideLabel}\nCustom Hint`,
       },
     },
   ])(
@@ -417,9 +424,7 @@ describe('EmailPreview.svelte', () => {
       if (customization.assigned_time_slot_overwrite) {
         await expect
           .element(page.getByTestId('email-preview-slot-warning'))
-          .toHaveTextContent(
-            `Zeitslot überschrieben: ${customization.assigned_time_slot_overwrite}`,
-          );
+          .toHaveTextContent(`Zeitslot überschrieben: ${overrideLabel}`);
       }
       if (customization.additional_hint_text) {
         await expect
@@ -447,26 +452,26 @@ describe('EmailPreview.svelte', () => {
   it.each([
     {
       scenario: 'EmptyOverwrite',
-      patch: { assigned_time_slot_overwrite: '' },
-      overwrite: '',
+      patch: { assigned_time_slot_overwrite: null },
+      overwrite: null,
       hint: 'Saved hint',
     },
     {
       scenario: 'EmptyHint',
       patch: { additional_hint_text: '' },
-      overwrite: 'Saved time',
+      overwrite: overrideLabel,
       hint: '',
     },
     {
       scenario: 'BothEmpty',
-      patch: { assigned_time_slot_overwrite: '', additional_hint_text: '' },
-      overwrite: '',
+      patch: { assigned_time_slot_overwrite: null, additional_hint_text: '' },
+      overwrite: null,
       hint: '',
     },
     {
       scenario: 'NewHint',
       patch: { additional_hint_text: 'Pending hint' },
-      overwrite: 'Saved time',
+      overwrite: overrideLabel,
       hint: 'Pending hint',
     },
   ])(
@@ -474,7 +479,7 @@ describe('EmailPreview.svelte', () => {
     async ({ patch, overwrite, hint }) => {
       // Arrange
       const booking = structuredClone(mockBookings[0]);
-      booking.confirmation!.assigned_time_slot_overwrite = 'Saved time';
+      booking.confirmation!.assigned_time_slot_overwrite = overrideTimestamp;
       booking.confirmation!.additional_hint_text = 'Saved hint';
       const onPreviewEmail = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
       const { store } = renderPreview([booking], onPreviewEmail);
@@ -482,7 +487,7 @@ describe('EmailPreview.svelte', () => {
       const hintWarning = page.getByTestId('email-preview-hint-warning');
 
       // Act / Assert
-      await expect.element(slotWarning).toHaveTextContent('Saved time');
+      await expect.element(slotWarning).toHaveTextContent(overrideLabel);
       await expect.element(hintWarning).toHaveTextContent('Saved hint');
       expect(store.getCustomization(booking.documentId)).toBeUndefined();
 
@@ -495,6 +500,53 @@ describe('EmailPreview.svelte', () => {
       else await expect.element(slotWarning).not.toBeInTheDocument();
       if (hint) await expect.element(hintWarning).toHaveTextContent(hint);
       else await expect.element(hintWarning).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    { source: 'loaded', value: '' },
+    { source: 'loaded', value: 'Freitag 19:30 Uhr' },
+    { source: 'customization', value: '' },
+    { source: 'customization', value: 'Freitag 19:30 Uhr' },
+  ])(
+    'EmailPreview_MalformedOverride($source, $value)_Expect_NoRequestOrReviewUntilCorrected',
+    async ({ source, value }) => {
+      // Arrange
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.assigned_time_slot_overwrite = source === 'loaded' ? value : null;
+      const onPreviewEmail = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
+
+      // Act
+      const { store, onReviewedTimeZone } = renderPreview([booking], onPreviewEmail);
+      if (source === 'customization') {
+        await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBeTruthy();
+        onPreviewEmail.mockClear();
+        store.setCustomization(booking.documentId, { assigned_time_slot_overwrite: value });
+      }
+
+      // Assert
+      await expect
+        .element(page.getByRole('alert'))
+        .toHaveTextContent(
+          'Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.',
+        );
+      expect(onPreviewEmail).not.toHaveBeenCalled();
+      expect(onReviewedTimeZone.mock.calls.at(-1)).toEqual([null]);
+      await expect.element(page.getByTestId('email-preview-body')).not.toBeInTheDocument();
+      await expect.element(page.getByTestId('email-preview-slot-warning')).not.toBeInTheDocument();
+
+      // Act
+      store.setCustomization(booking.documentId, { assigned_time_slot_overwrite: null });
+
+      // Assert
+      await expectContent(canonicalPreview);
+      expect(onPreviewEmail).toHaveBeenCalledWith(
+        booking.documentId,
+        { assigned_time_slot_overwrite: null },
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        expect.any(AbortSignal),
+      );
+      await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBeTruthy();
     },
   );
 

@@ -67,7 +67,7 @@ describe('customizationDrafts', () => {
     expect(storage.length).toBe(7);
   });
 
-  it('writeCustomizationDraft_FieldPatches_Expect_MergedBookingFieldsAndExplicitEmptyValue', () => {
+  it('writeCustomizationDraft_FieldPatches_Expect_MergedBookingFieldsAndExplicitNullValue', () => {
     // Arrange
     const storage = ownedStorage();
     writeCustomizationDraft(storage, 1, 'booking-a', { additional_hint_text: firstEdit });
@@ -75,7 +75,7 @@ describe('customizationDrafts', () => {
 
     // Act
     writeCustomizationDraft(storage, 1, 'booking-a', {
-      assigned_time_slot_overwrite: { value: '', version: 'edit-2' },
+      assigned_time_slot_overwrite: { value: null, version: 'edit-2' },
     });
 
     // Assert
@@ -84,7 +84,7 @@ describe('customizationDrafts', () => {
         ...createDraft(),
         fields: {
           additional_hint_text: firstEdit,
-          assigned_time_slot_overwrite: { value: '', version: 'edit-2' },
+          assigned_time_slot_overwrite: { value: null, version: 'edit-2' },
         },
       },
       { ...createDraft(), bookingId: 'booking-b' },
@@ -295,6 +295,13 @@ describe('customizationDrafts', () => {
     ['empty fields', JSON.stringify({ ...createDraft(), fields: {} })],
     ['unknown field', JSON.stringify({ ...createDraft(), fields: { unknown: firstEdit } })],
     ['null edit', JSON.stringify({ ...createDraft(), fields: { additional_hint_text: null } })],
+    [
+      'null hint',
+      JSON.stringify({
+        ...createDraft(),
+        fields: { additional_hint_text: { ...firstEdit, value: null } },
+      }),
+    ],
     [
       'invalid value',
       JSON.stringify({

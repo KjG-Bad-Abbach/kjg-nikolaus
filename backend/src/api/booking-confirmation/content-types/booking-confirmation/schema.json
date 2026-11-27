@@ -23,16 +23,13 @@
       "target": "api::time-slot.time-slot"
     },
     "assigned_time_slot_overwrite": {
-      "type": "string"
+      "type": "datetime"
     },
     "additional_hint_type": {
       "type": "enumeration",
       "required": true,
       "default": "text",
-      "enum": [
-        "text",
-        "rich"
-      ]
+      "enum": ["text", "rich"]
     },
     "additional_hint_text": {
       "type": "text",

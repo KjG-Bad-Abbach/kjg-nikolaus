@@ -17,6 +17,10 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import {
+    formatAppointmentTimestamp,
+    isAppointmentTimestamp,
+  } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
@@ -41,8 +45,9 @@
       selectionState.customizations.get(selectedBookingForPreview.documentId),
   );
   const slotOverwrite = $derived(
-    customization?.assigned_time_slot_overwrite ??
-      selectedBookingForPreview?.confirmation?.assigned_time_slot_overwrite,
+    customization?.assigned_time_slot_overwrite !== undefined
+      ? customization.assigned_time_slot_overwrite
+      : selectedBookingForPreview?.confirmation?.assigned_time_slot_overwrite,
   );
   const additionalHint = $derived(
     customization?.additional_hint_text ??
@@ -53,6 +58,7 @@
     selectedBookingForPreview && {
       booking: selectedBookingForPreview,
       customization,
+      slotOverwrite,
       refreshCount,
     },
   );
@@ -81,6 +87,10 @@
     const controller = new AbortController();
     async function requestPreview(): Promise<void> {
       try {
+        if (request.slotOverwrite != null && !isAppointmentTimestamp(request.slotOverwrite))
+          throw new Error(
+            'Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.',
+          );
         const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         if (!timeZone)
           throw new Error('Die Browser-Zeitzone fehlt. Bitte lade die Vorschau erneut.');
@@ -243,13 +253,13 @@
             {selectedBookingForPreview.children.map((c) => c.name).join(', ')}
           </div>
         {/if}
-        {#if slotOverwrite}
+        {#if slotOverwrite != null && displayedPreview}
           <div
             class="mt-2 rounded bg-amber-100 p-2 text-amber-700"
             data-testid="email-preview-slot-warning"
           >
             <strong>Zeitslot überschrieben:</strong>
-            {slotOverwrite}
+            {formatAppointmentTimestamp(slotOverwrite, displayedPreview.timeZone)}
           </div>
         {/if}
         {#if additionalHint}

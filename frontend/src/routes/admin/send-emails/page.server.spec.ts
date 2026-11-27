@@ -5,6 +5,16 @@ import { actions, load } from './+page.server';
 import { load as layoutLoad } from '../+layout.server';
 
 const origin = 'http://send-api.test';
+const appointmentTimestamp = '2026-12-06T17:30:00.000Z';
+const offsetAppointmentTimestamp = '2026-12-06T18:30:00+01:00';
+const invalidAppointmentOverrides = [
+  '',
+  'Evening',
+  '2026-12-06T18:30:00',
+  '2026-02-30T18:30:00Z',
+  '2026-12-06T18:30:00.1234Z',
+  '2026-12-06T18:30:00+24:00',
+];
 const user = {
   id: 7,
   username: 'admin',
@@ -14,7 +24,7 @@ const user = {
 const fields = {
   bookingIds: JSON.stringify(['booking-a', 'booking-b']),
   customizations: JSON.stringify({
-    'booking-a': { additional_hint_text: '', assigned_time_slot_overwrite: 'Evening' },
+    'booking-a': { additional_hint_text: '', assigned_time_slot_overwrite: appointmentTimestamp },
     'booking-b': {},
   }),
   timeZone: 'Asia/Tokyo',
@@ -516,6 +526,33 @@ describe('send emails action', () => {
   );
 
   it.each([
+    [
+      'offset timestamp',
+      { assigned_time_slot_overwrite: offsetAppointmentTimestamp },
+      appointmentTimestamp,
+    ],
+    ['explicit null', { assigned_time_slot_overwrite: null }, null],
+    ['omitted override', { additional_hint_text: '' }, undefined],
+  ])('SendEmails_%s_Expect_CanonicalOverrideBeforeDispatch', async (_, customization, expected) => {
+    // Arrange
+    const event = request('private-jwt', [Response.json(user), Response.json({ results })], {
+      ...fields,
+      customizations: JSON.stringify({ 'booking-a': customization, 'booking-b': {} }),
+    });
+    // Act
+    const result = await actions.sendEmails(event);
+    // Assert
+    expect(result).toEqual({ success: true, results });
+    expect(event.fetch).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String(vi.mocked(event.fetch).mock.calls[1][1]?.body));
+    expect(body.customizations).toEqual({
+      'booking-a':
+        expected === undefined ? customization : { assigned_time_slot_overwrite: expected },
+      'booking-b': {},
+    });
+  });
+
+  it.each([
     ['success without error', { success: true }, { success: true }],
     [
       'failure with error',
@@ -962,7 +999,10 @@ describe('reconcile sent status action', () => {
   );
 });
 
-const customizationPatch = { additional_hint_text: '', assigned_time_slot_overwrite: 'A\nB' };
+const customizationPatch = {
+  additional_hint_text: '',
+  assigned_time_slot_overwrite: appointmentTimestamp,
+};
 const customizationFields = {
   bookingId: 'booking-a',
   expectedOwnerId: String(user.id),
@@ -1050,10 +1090,10 @@ describe('save customization action', () => {
     ],
     [
       'omitted hint',
-      { assigned_time_slot_overwrite: '' },
+      { assigned_time_slot_overwrite: null },
       {
         ...savedConfirmation,
-        assigned_time_slot_overwrite: '',
+        assigned_time_slot_overwrite: null,
         additional_hint_text: 'Retained',
         confirmation_sent: true,
       },
@@ -1212,7 +1252,10 @@ describe('save customization action', () => {
         ['missing overwrite', { ...savedConfirmation, assigned_time_slot_overwrite: undefined }],
         ['nonstring overwrite', { ...savedConfirmation, assigned_time_slot_overwrite: [] }],
         ['mismatched hint', { ...savedConfirmation, additional_hint_text: 'Other' }],
-        ['mismatched overwrite', { ...savedConfirmation, assigned_time_slot_overwrite: 'Other' }],
+        [
+          'mismatched overwrite',
+          { ...savedConfirmation, assigned_time_slot_overwrite: '2026-12-06T19:30:00.000Z' },
+        ],
         ['clearing lost to null', { ...savedConfirmation, additional_hint_text: null }],
       ] satisfies [string, Record<string, unknown>][]
     ).map(([label, saved]): [string, Response] => [label, Response.json({ data: saved })]),
@@ -1228,11 +1271,80 @@ describe('save customization action', () => {
       expect(event.fetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each([undefined, ...invalidAppointmentOverrides])(
+    'SaveCustomization_InvalidSavedOverwrite%jWithHintOnlyPatch_Expect_SafeFailure',
+    async (assigned_time_slot_overwrite) => {
+      // Arrange
+      const event = request(
+        'private-jwt',
+        [
+          Response.json(user),
+          Response.json({ data: { ...savedConfirmation, assigned_time_slot_overwrite } }),
+        ],
+        {
+          ...customizationFields,
+          customization: JSON.stringify({ additional_hint_text: '' }),
+        },
+      );
+      // Act
+      const result = await actions.saveCustomization(event);
+      // Assert
+      expect(result).toEqual({ status: 502, data: { error: customizationError } });
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    [appointmentTimestamp, appointmentTimestamp],
+    [offsetAppointmentTimestamp, appointmentTimestamp],
+    [appointmentTimestamp, offsetAppointmentTimestamp],
+    [offsetAppointmentTimestamp, offsetAppointmentTimestamp],
+  ])(
+    'SaveCustomization_SubmittedTimestamp%sAndSavedTimestamp%s_Expect_CanonicalRequestAndAcknowledgement',
+    async (submittedTimestamp, savedTimestamp) => {
+      // Arrange
+      const event = request(
+        'private-jwt',
+        [
+          Response.json(user),
+          Response.json({
+            data: { ...savedConfirmation, assigned_time_slot_overwrite: savedTimestamp },
+          }),
+        ],
+        {
+          ...customizationFields,
+          customization: JSON.stringify({
+            ...customizationPatch,
+            assigned_time_slot_overwrite: submittedTimestamp,
+          }),
+        },
+      );
+      // Act
+      const result = await actions.saveCustomization(event);
+      // Assert
+      expect(result).toEqual({
+        customization: {
+          bookingId: 'booking-a',
+          documentId: savedConfirmation.documentId,
+          confirmationSent: savedConfirmation.confirmation_sent,
+          ...customizationPatch,
+        },
+      });
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(event.fetch).mock.calls[1][1]?.body).toBe(
+        JSON.stringify({ data: { booking: 'booking-a', ...customizationPatch } }),
+      );
+    },
+  );
 });
 
 const previewFields = {
   bookingId: 'booking-a',
-  customization: JSON.stringify({ assigned_time_slot_overwrite: '', additional_hint_text: 'A\nB' }),
+  customization: JSON.stringify({
+    assigned_time_slot_overwrite: null,
+    additional_hint_text: 'A\nB',
+  }),
   timeZone: 'Asia/Tokyo',
 };
 const previewContent = { subject: 'Visit', html: '<p>A<br />B</p>', text: 'A\nB' };
@@ -1280,6 +1392,11 @@ describe('preview email action', () => {
   it.each([
     ['omitted', undefined, undefined],
     ['empty object', '{}', {}],
+    [
+      'offset timestamp',
+      JSON.stringify({ assigned_time_slot_overwrite: offsetAppointmentTimestamp }),
+      { assigned_time_slot_overwrite: appointmentTimestamp },
+    ],
     [
       'explicit clearing and newlines',
       previewFields.customization,
@@ -1413,4 +1530,47 @@ describe('preview email action', () => {
     expect(result).toEqual({ status: 502, data: { error: previewError } });
     expect(event.fetch).toHaveBeenCalledTimes(2);
   });
+});
+
+describe.each([
+  {
+    name: 'SaveCustomization',
+    action: actions.saveCustomization,
+    values: customizationFields,
+    field: 'customization',
+    inputError: customizationInputError,
+  },
+  {
+    name: 'Preview',
+    action: actions.previewEmail,
+    values: previewFields,
+    field: 'customization',
+    inputError: previewInputError,
+  },
+  {
+    name: 'SendEmails',
+    action: actions.sendEmails,
+    values: fields,
+    field: 'customizations',
+    inputError,
+  },
+])('$name appointment override validation', ({ action, values, field, inputError }) => {
+  it.each(invalidAppointmentOverrides)(
+    'Action_InvalidOverwrite%j_Expect_ValidationFailureWithoutDispatch',
+    async (override) => {
+      // Arrange
+      const customization = { assigned_time_slot_overwrite: override };
+      const event = request('private-jwt', [Response.json(user)], {
+        ...values,
+        [field]: JSON.stringify(
+          field === 'customizations' ? { 'booking-a': customization } : customization,
+        ),
+      });
+      // Act
+      const result = await action(event);
+      // Assert
+      expect(result).toEqual({ status: 400, data: { error: inputError } });
+      expect(event.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
 });

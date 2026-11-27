@@ -37,15 +37,17 @@ Create requires `booking`; update derives the booking from the confirmation and 
   "data": {
     "booking": "booking-1",
     "assigned_time_slot": "slot-1",
-    "assigned_time_slot_overwrite": "Saturday at 19:30",
+    "assigned_time_slot_overwrite": "2026-12-06T18:30:00.000Z",
     "additional_hint_text": "Use the side entrance.\nPlease ring the bell."
   }
 }
 ```
 
 Only `assigned_time_slot`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted besides create's booking identity.
-The two customization fields accept plain strings, not HTML, blocks, or `null`.
-Omitted fields retain saved values; `""` clears a saved customization, and `assigned_time_slot: null` unassigns the slot.
+`assigned_time_slot_overwrite` accepts an ISO timestamp with seconds, an explicit `Z` or numeric UTC offset, and at most millisecond precision, or `null` to clear it.
+Saves normalize timestamps to canonical UTC ISO strings; timezone-less input, empty strings, impossible calendar dates and free text are rejected.
+`additional_hint_text` accepts plain strings, not HTML, blocks, or `null`; `""` clears the hint.
+Omitted fields retain saved values, and `assigned_time_slot: null` unassigns the slot.
 Clients cannot set the actor, `confirmation_sent`, `additional_hint_type`, or `additional_hint_rich`.
 
 For example, clear a saved override while retaining assignment and hint:
@@ -53,7 +55,7 @@ For example, clear a saved override while retaining assignment and hint:
 ```json
 {
   "data": {
-    "assigned_time_slot_overwrite": ""
+    "assigned_time_slot_overwrite": null
   }
 }
 ```
@@ -81,7 +83,7 @@ Do not assume a full populated booking is returned.
   "bookingId": "booking-1",
   "timeZone": "Europe/Berlin",
   "customization": {
-    "assigned_time_slot_overwrite": "Saturday at 19:30",
+    "assigned_time_slot_overwrite": "2026-12-06T18:30:00.000Z",
     "additional_hint_text": "Please ring the bell."
   }
 }
@@ -89,10 +91,12 @@ Do not assume a full populated booking is returned.
 
 - `bookingId`: required booking document ID.
 - `timeZone`: required explicit valid browser IANA time zone; missing/invalid values are rejected, never replaced with the server's local zone.
-- `customization`: optional object containing only the two plain-string customization fields described above.
+- `customization`: optional object containing only the nullable appointment timestamp and plain-text hint described above.
 
 Preview/send identifiers accept letters, digits, underscores, and hyphens; unknown body/customization fields are rejected.
-Preview overlays supplied customization in memory using the same omitted/empty rules as saved customization.
+Preview overlays supplied customization in memory using the same omitted/null rules as saved customization.
+Override timestamps render with the full German weekday, zero-padded date including year, and 24-hour time in the supplied zone.
+An unset override falls back to the original slot's existing format; malformed stored overrides require repair rather than appearing as raw text or silently falling back.
 Incomplete or unassigned bookings are allowed; a missing booking returns 404.
 The operation reads booking/configuration/CSS and returns the canonical renderer's output, without email dispatch or confirmation/history writes.
 
@@ -127,8 +131,9 @@ It accepts an unwrapped body with a nonempty `bookingIds` array and explicit val
 }
 ```
 
-`customizations` is optional, keyed by booking document ID, with the same two-field plain-string patch contract.
-Every supplied field must agree with its current saved value; missing or null saved text agrees with an empty string.
+`customizations` is optional, keyed by booking document ID, with the same two-field patch contract.
+Every supplied field must agree with its current saved value; timestamps compare by instant, while missing/null overrides agree with `null`.
+Missing or null saved hint text agrees with an empty string.
 A mismatch returns an ordinary per-booking failure before dispatch, requiring a save and fresh preview.
 Delivery renders current saved values; only preview permits an in-memory overlay.
 

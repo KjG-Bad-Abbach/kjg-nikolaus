@@ -9,6 +9,12 @@ import type { ComponentProps } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
 
+function localSlotStart(): string {
+  const start = new Date('2024-12-05T19:30:00+01:00');
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}T${pad(start.getHours())}:${pad(start.getMinutes())}`;
+}
+
 function renderCustomizer(props: Partial<ComponentProps<typeof EmailCustomizer>>) {
   const customizations = new SvelteMap<string, BookingCustomization>();
   return render(EmailCustomizer, {
@@ -212,23 +218,33 @@ describe('EmailCustomizer', () => {
   });
 
   describe('customization fields', () => {
-    it('EmailCustomizer_SavedFields_Expect_InitialValuesAndExplicitClearing', async () => {
-      // Arrange
-      const booking = structuredClone(mockBookings[0]);
-      booking.confirmation!.assigned_time_slot_overwrite = 'Saved time';
-      booking.confirmation!.additional_hint_text = 'Saved hint';
-      renderCustomizer({ selectedBookings: [booking] });
-      const input = page.getByTestId('timeslot-overwrite-input-booking-1');
-      const hint = page.getByTestId('additional-hint-textarea-booking-1');
+    it.each([
+      { timestamp: new Date(2024, 11, 6, 19, 30).toISOString(), input: '2024-12-06T19:30' },
+      { timestamp: new Date(2024, 11, 6, 19, 30, 5).toISOString(), input: '2024-12-06T19:30:05' },
+      {
+        timestamp: new Date(2024, 11, 6, 19, 30, 5, 123).toISOString(),
+        input: '2024-12-06T19:30:05.123',
+      },
+    ])(
+      'EmailCustomizer_SavedFields($input)_Expect_InitialValuesAndExplicitClearing',
+      async ({ timestamp, input: localInput }) => {
+        // Arrange
+        const booking = structuredClone(mockBookings[0]);
+        booking.confirmation!.assigned_time_slot_overwrite = timestamp;
+        booking.confirmation!.additional_hint_text = 'Saved hint';
+        renderCustomizer({ selectedBookings: [booking] });
+        const input = page.getByTestId('timeslot-overwrite-input-booking-1');
+        const hint = page.getByTestId('additional-hint-textarea-booking-1');
 
-      // Act / Assert
-      await expect.element(input).toHaveValue('Saved time');
-      await expect.element(hint).toHaveValue('Saved hint');
-      await input.fill('');
-      await expect.element(input).toHaveValue('');
-      await expect.element(hint).toHaveValue('Saved hint');
-    });
-    it('EmailCustomizer_SelectedBooking_Expect_OverwriteTextInput', async () => {
+        // Act / Assert
+        await expect.element(input).toHaveValue(localInput);
+        await expect.element(hint).toHaveValue('Saved hint');
+        await input.fill('');
+        await expect.element(input).toHaveValue(localSlotStart());
+        await expect.element(hint).toHaveValue('Saved hint');
+      },
+    );
+    it('EmailCustomizer_SelectedBooking_Expect_NativeDatetimeInput', async () => {
       // Arrange
       // Act
       renderCustomizer({
@@ -238,7 +254,7 @@ describe('EmailCustomizer', () => {
       // Assert
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
       await expect.element(input).toBeInTheDocument();
-      await expect.element(input).toHaveAttribute('type', 'text');
+      await expect.element(input).toHaveAttribute('type', 'datetime-local');
     });
 
     it('EmailCustomizer_SelectedBooking_Expect_HintTextarea', async () => {
@@ -279,10 +295,68 @@ describe('EmailCustomizer', () => {
 
   describe('customization interaction', () => {
     it.each([
+      { input: '2024-12-06T19:30', date: new Date(2024, 11, 6, 19, 30) },
+      { input: '2024-12-06T19:30:05.123', date: new Date(2024, 11, 6, 19, 30, 5, 123) },
+    ])(
+      'EmailCustomizer_LocalEditAndClear($input)_Expect_UtcTimestampAndExplicitNull',
+      async ({ input: localInput, date }) => {
+        // Arrange
+        const onCustomizationChange = vi.fn().mockReturnValue(true);
+        renderCustomizer({ selectedBookings: [mockBookings[0]], onCustomizationChange });
+        const input = page.getByTestId('timeslot-overwrite-input-booking-1');
+        // Act
+        await input.fill(localInput);
+        await input.fill('');
+        // Assert
+        expect(onCustomizationChange.mock.calls).toEqual([
+          ['booking-1', 'assigned_time_slot_overwrite', date.toISOString()],
+          ['booking-1', 'assigned_time_slot_overwrite', null],
+        ]);
+      },
+    );
+
+    it.each(['', 'Friday evening', '2024-12-06T19:30'])(
+      'EmailCustomizer_MalformedLoadedOverride(%s)_Expect_ActionableErrorWithoutFallbackOrWrite',
+      async (value) => {
+        // Arrange
+        const booking = structuredClone(mockBookings[0]);
+        booking.confirmation!.assigned_time_slot_overwrite = value;
+        const onCustomizationChange = vi.fn();
+        // Act
+        renderCustomizer({ selectedBookings: [booking], onCustomizationChange });
+        // Assert
+        await expect.element(page.getByRole('alert')).toHaveTextContent(/Termin.*neu/i);
+        await expect
+          .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
+          .toHaveValue('');
+        expect(onCustomizationChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['invalid-calendar', 'unsupported-year'])(
+      'EmailCustomizer_InvalidNativeInput(%s)_Expect_ActionableErrorWithoutClearingSavedOverride',
+      async (scenario) => {
+        // Arrange
+        const onCustomizationChange = vi.fn();
+        renderCustomizer({ selectedBookings: [mockBookings[0]], onCustomizationChange });
+        const input = page
+          .getByTestId('timeslot-overwrite-input-booking-1')
+          .element() as HTMLInputElement;
+        // Act
+        if (scenario === 'invalid-calendar') input.setCustomValidity('Invalid calendar fields');
+        else input.value = '10000-12-06T19:30';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        // Assert
+        await expect.element(page.getByRole('alert')).toHaveTextContent(/gültig.*Datum/i);
+        expect(onCustomizationChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
       {
         field: 'assigned_time_slot_overwrite',
         testId: 'timeslot-overwrite-input-booking-1',
-        initial: 'ABCD',
+        initial: new Date(2024, 11, 6, 19, 30).toISOString(),
         selectionStart: 2,
         selectionEnd: 3,
       },
@@ -294,7 +368,7 @@ describe('EmailCustomizer', () => {
         selectionEnd: 'First line\nSeco'.length,
       },
     ] as const)(
-      'EmailCustomizer_MiddleSelection($field)_Expect_TwoKeyboardCharactersAndStableCaret',
+      'EmailCustomizer_KeyboardEdit($field)_Expect_NativeDatetimeOrStableTextCaret',
       async ({ field, testId, initial, selectionStart, selectionEnd }) => {
         // Arrange
         const booking = structuredClone(mockBookings[0]);
@@ -303,6 +377,15 @@ describe('EmailCustomizer', () => {
         const input = page.getByTestId(testId);
         await input.click();
         const element = input.element() as HTMLInputElement | HTMLTextAreaElement;
+        if (field === 'assigned_time_slot_overwrite') {
+          // Act
+          await input.fill('2024-12-07T20:15');
+          await userEvent.keyboard('{ArrowUp}');
+          // Assert
+          expect(element.value).not.toBe('2024-12-07T20:15');
+          expect(element.validity.valid).toBe(true);
+          return;
+        }
         element.setSelectionRange(selectionStart, selectionEnd);
 
         // Act
@@ -328,12 +411,12 @@ describe('EmailCustomizer', () => {
 
       // Act
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
-      await userEvent.type(await input.element(), 'Freitag 19:30 Uhr');
+      await input.fill('2024-12-06T19:30');
       await rerender({ selectedBookings: [] });
       await rerender({ selectedBookings: [mockBookings[0]] });
 
       // Assert
-      await expect.element(input).toHaveValue('Freitag 19:30 Uhr');
+      await expect.element(input).toHaveValue('2024-12-06T19:30');
     });
 
     it('EmailCustomizer_HintEdited_Expect_CustomizationPersisted', async () => {
@@ -361,14 +444,14 @@ describe('EmailCustomizer', () => {
       // Act
       const input1 = page.getByTestId('timeslot-overwrite-input-booking-1');
       const input2 = page.getByTestId('timeslot-overwrite-input-booking-2');
-      await userEvent.type(await input1.element(), 'Custom 1');
-      await userEvent.type(await input2.element(), 'Custom 2');
+      await input1.fill('2024-12-06T19:30');
+      await input2.fill('2024-12-07T20:15');
       await rerender({ selectedBookings: [] });
       await rerender({ selectedBookings: mockBookings });
 
       // Assert
-      await expect.element(input1).toHaveValue('Custom 1');
-      await expect.element(input2).toHaveValue('Custom 2');
+      await expect.element(input1).toHaveValue('2024-12-06T19:30');
+      await expect.element(input2).toHaveValue('2024-12-07T20:15');
     });
 
     it('EmailCustomizer_BookingRemovedAndRestored_Expect_CustomizationPreserved', async () => {
@@ -379,12 +462,12 @@ describe('EmailCustomizer', () => {
 
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
       // Act
-      await input.fill('Existing value');
+      await input.fill('2024-12-06T19:30');
       await rerender({ selectedBookings: [] });
       await rerender({ selectedBookings: [mockBookings[0]] });
 
       // Assert
-      await expect.element(input).toHaveValue('Existing value');
+      await expect.element(input).toHaveValue('2024-12-06T19:30');
     });
 
     it('EmailCustomizer_OverwriteCleared_Expect_EmptyCustomizationPersisted', async () => {
@@ -394,15 +477,15 @@ describe('EmailCustomizer', () => {
       });
 
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
-      await input.fill('Old value');
+      await input.fill('2024-12-06T19:30');
 
       // Act
-      await userEvent.clear(await input.element());
+      await input.fill('');
       await rerender({ selectedBookings: [] });
       await rerender({ selectedBookings: [mockBookings[0]] });
 
       // Assert
-      await expect.element(input).toHaveValue('');
+      await expect.element(input).toHaveValue(localSlotStart());
     });
   });
 
@@ -481,13 +564,13 @@ describe('EmailCustomizer', () => {
       const secondInput = second.locator.getByTestId('timeslot-overwrite-input-booking-1');
 
       // Act
-      await firstInput.fill('Only the first editor');
+      await firstInput.fill('2024-12-06T19:30');
       await first.rerender({ selectedBookings: [] });
       await first.rerender({ selectedBookings: [booking] });
 
       // Assert
-      await expect.element(firstInput).toHaveValue('Only the first editor');
-      await expect.element(secondInput).toHaveValue('');
+      await expect.element(firstInput).toHaveValue('2024-12-06T19:30');
+      await expect.element(secondInput).toHaveValue(localSlotStart());
       expect(booking).toEqual(original);
     });
 
@@ -507,18 +590,22 @@ describe('EmailCustomizer', () => {
       expect(page.getByText(/Kein Zeitslot zugewiesen/)).toBeInTheDocument();
     });
 
-    it('EmailCustomizer_NoCustomization_Expect_EmptyOverwriteField', async () => {
+    it('EmailCustomizer_NoCustomization_Expect_AssignedStartWithoutWritingOnMountOrFocus', async () => {
       // Arrange
+      const onCustomizationChange = vi.fn();
       // Act
       renderCustomizer({
         selectedBookings: [mockBookings[0]],
+        onCustomizationChange,
       });
 
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
       const inputElement = (await input.element()) as HTMLInputElement;
 
       // Assert
-      expect(inputElement.value).toBe('');
+      await input.click();
+      expect(inputElement.value).toBe(localSlotStart());
+      expect(onCustomizationChange).not.toHaveBeenCalled();
     });
 
     it('EmailCustomizer_AdditionalHintEdit_Expect_ExistingOverwritePreserved', async () => {
@@ -528,7 +615,7 @@ describe('EmailCustomizer', () => {
       });
 
       const input = page.getByTestId('timeslot-overwrite-input-booking-1');
-      await input.fill('Initial time');
+      await input.fill('2024-12-06T19:30');
 
       // Act
       const textarea = page.getByTestId('additional-hint-textarea-booking-1');
@@ -537,11 +624,11 @@ describe('EmailCustomizer', () => {
       await rerender({ selectedBookings: [mockBookings[0]] });
 
       // Assert
-      await expect.element(input).toHaveValue('Initial time');
+      await expect.element(input).toHaveValue('2024-12-06T19:30');
       await expect.element(textarea).toHaveValue('Additional hint');
     });
 
-    it('EmailCustomizer_NoCustomization_Expect_BothFieldsEmpty', async () => {
+    it('EmailCustomizer_NoCustomization_Expect_AssignedStartAndEmptyHint', async () => {
       // Arrange
       // Act
       renderCustomizer({
@@ -549,7 +636,9 @@ describe('EmailCustomizer', () => {
       });
 
       // Assert
-      await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toHaveValue('');
+      await expect
+        .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
+        .toHaveValue(localSlotStart());
       await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toHaveValue('');
     });
 
@@ -563,13 +652,13 @@ describe('EmailCustomizer', () => {
       const textarea = page.getByTestId('additional-hint-textarea-booking-1');
 
       // Act
-      await userEvent.type(await input.element(), 'Time');
+      await input.fill('2024-12-06T19:30');
       await userEvent.type(await textarea.element(), 'Hint');
       await rerender({ selectedBookings: [] });
       await rerender({ selectedBookings: [mockBookings[0]] });
 
       // Assert
-      await expect.element(input).toHaveValue('Time');
+      await expect.element(input).toHaveValue('2024-12-06T19:30');
       await expect.element(textarea).toHaveValue('Hint');
     });
 

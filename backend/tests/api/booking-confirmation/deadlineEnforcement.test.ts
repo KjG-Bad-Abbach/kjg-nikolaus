@@ -63,7 +63,7 @@ describe('Assignment mutation boundaries', () => {
         booking,
         assigned_time_slot,
         confirmation_sent,
-        assigned_time_slot_overwrite: 'Saved override',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_type: 'rich',
         additional_hint_text: 'Saved plain hint',
         additional_hint_rich: [
@@ -431,7 +431,7 @@ describe('Assignment mutation boundaries', () => {
         documentId: id,
         confirmation_sent: false,
         assigned_time_slot: { documentId: slots[1] },
-        assigned_time_slot_overwrite: 'Saved override',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_text: 'Saved plain hint',
       });
       expect(repeated).toEqual(saved);
@@ -440,7 +440,7 @@ describe('Assignment mutation boundaries', () => {
         documentId: id,
         confirmation_sent: false,
         booking: { documentId: bookings[0] },
-        assigned_time_slot_overwrite: 'Saved override',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_type: 'rich',
         additional_hint_text: 'Saved plain hint',
         additional_hint_rich: [
@@ -460,13 +460,13 @@ describe('Assignment mutation boundaries', () => {
         before: {
           assigned_time_slot: slots[0],
           confirmation_sent: true,
-          assigned_time_slot_overwrite: 'Saved override',
+          assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
           additional_hint_text: 'Saved plain hint',
         },
         after: {
           assigned_time_slot: slots[1],
           confirmation_sent: false,
-          assigned_time_slot_overwrite: 'Saved override',
+          assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
           additional_hint_text: 'Saved plain hint',
         },
       });
@@ -518,7 +518,7 @@ describe('Assignment mutation boundaries', () => {
           ...(customization
             ? {
                 additional_hint_text: 'Must roll back',
-                assigned_time_slot_overwrite: 'Must also roll back',
+                assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z',
               }
             : { assigned_time_slot: slots[1] }),
           ...(action === 'create' ? { booking: bookings[0] } : {}),
@@ -596,6 +596,10 @@ describe('Assignment mutation boundaries', () => {
           ['assigned_time_slot_overwrite', ['not plain text']],
           ['additional_hint_text', null],
           ['assigned_time_slot_overwrite', 42],
+          ['assigned_time_slot_overwrite', ''],
+          ['assigned_time_slot_overwrite', 'After sunset'],
+          ['assigned_time_slot_overwrite', '2026-12-06T18:30'],
+          ['assigned_time_slot_overwrite', '2026-02-30T18:30:00Z'],
         ] as const
       ).map(([field, value]) => ({ action, field, value }))
     ),
@@ -671,7 +675,7 @@ describe('Assignment mutation boundaries', () => {
       [false, true].map((nullable) => ({ action, nullable }))
     )
   )(
-    '$action_CustomizationPatch_Nullable_$nullable_Expect_OmittedValuesRetainedEmptyClearedAndAtomicAudit',
+    '$action_CustomizationPatch_Nullable_$nullable_Expect_OmittedValuesRetainedNullClearedAndAtomicAudit',
     async ({ action, nullable }) => {
       // Arrange
       await app.documents(configUid).update({ documentId: configId, data: { max_time_slots: 1 } });
@@ -697,7 +701,7 @@ describe('Assignment mutation boundaries', () => {
       const beforeNoOp = await readState();
       const repeated = await mutate(action, { ...identity, ...patch }, id);
       const afterNoOp = await readState();
-      const cleared = await mutate(action, { ...identity, assigned_time_slot_overwrite: '' }, id);
+      const cleared = await mutate(action, { ...identity, assigned_time_slot_overwrite: null }, id);
       const clearedHint = await mutate(action, { ...identity, additional_hint_text: '' }, id);
       const reloaded = await app
         .documents(confirmationUid)
@@ -722,23 +726,23 @@ describe('Assignment mutation boundaries', () => {
       expect(repeated.data).toEqual({ ...saved.data, confirmation_sent: true });
       expect(afterNoOp).toEqual(beforeNoOp);
       expect(cleared.data).toMatchObject({
-        assigned_time_slot_overwrite: '',
+        assigned_time_slot_overwrite: null,
         ...patch,
-        confirmation_sent: false,
+        confirmation_sent: nullable,
       });
       expect(clearedHint.data).toMatchObject({
-        assigned_time_slot_overwrite: '',
+        assigned_time_slot_overwrite: null,
         additional_hint_text: '',
       });
       expect(reloaded).toMatchObject({
-        assigned_time_slot_overwrite: '',
+        assigned_time_slot_overwrite: null,
         additional_hint_text: '',
         assigned_time_slot: { documentId: slots[0] },
         additional_hint_type: before.additional_hint_type,
         additional_hint_rich: before.additional_hint_rich,
       });
       expect(await app.documents(confirmationUid).count()).toBe(1);
-      expect(entries).toHaveLength(3);
+      expect(entries).toHaveLength(nullable ? 2 : 3);
       expect(entries[0]).toMatchObject({
         booking: { documentId: bookings[0] },
         timestamp: new Date(afterDeadline_ms).toISOString(),
@@ -766,7 +770,7 @@ describe('Assignment mutation boundaries', () => {
     async (assigned) => {
       // Arrange
       const patch = {
-        assigned_time_slot_overwrite: 'After sunset',
+        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_text: 'Ring twice\nSide door',
       };
       const data = {
@@ -795,6 +799,48 @@ describe('Assignment mutation boundaries', () => {
       });
       expect(await app.documents(confirmationUid).count()).toBe(1);
       expect(await app.documents(historyUid).count()).toBe(1);
+    }
+  );
+
+  it.each(['create', 'update'] as const)(
+    '%s_AppointmentTimestamp_Expect_CanonicalPersistenceInstantNoOpAndAudit',
+    async (action) => {
+      // Arrange
+      const id = await confirmation(bookings[0], slots[0], true);
+      const identity = action === 'create' ? { booking: bookings[0] } : {};
+      const original = await readState();
+      // Act
+      const unchanged = await mutate(
+        action,
+        {
+          ...identity,
+          assigned_time_slot_overwrite: '2026-12-06T19:30:00+01:00',
+        },
+        id
+      );
+      const afterNoOp = await readState();
+      const saved = await mutate(
+        action,
+        {
+          ...identity,
+          assigned_time_slot_overwrite: '2026-12-07T19:30:00+01:00',
+        },
+        id
+      );
+      const reloaded = await readState();
+      // Assert
+      expect(unchanged.data.confirmation_sent).toBe(true);
+      expect(afterNoOp).toEqual(original);
+      expect(saved.data).toMatchObject({
+        assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z',
+        confirmation_sent: false,
+      });
+      expect(reloaded.confirmations[0]).toMatchObject(saved.data);
+      expect(reloaded.history).toHaveLength(1);
+      expect(reloaded.history[0].change).toMatchObject({
+        before: { assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z' },
+        after: { assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z' },
+      });
     }
   );
 

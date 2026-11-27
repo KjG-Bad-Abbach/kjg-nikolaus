@@ -128,12 +128,12 @@ describe('emailSelectionStore', () => {
       // Arrange
       // Act
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
       });
       const state = get(emailSelectionStore);
       // Assert
       expect(state.customizations.get('booking-1')).toEqual({
-        assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
       });
     });
 
@@ -141,13 +141,13 @@ describe('emailSelectionStore', () => {
       // Arrange
       // Act
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
         additional_hint_text: 'Bitte Glocke läuten',
       });
       const customization = emailSelectionStore.getCustomization('booking-1');
       // Assert
       expect(customization).toEqual({
-        assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
         additional_hint_text: 'Bitte Glocke läuten',
       });
     });
@@ -155,7 +155,7 @@ describe('emailSelectionStore', () => {
     it('SetCustomization_ExistingBooking_Expect_CustomizationReplaced', () => {
       // Arrange
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Freitag 19:30 Uhr',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
       });
       // Act
       emailSelectionStore.setCustomization('booking-1', {
@@ -171,13 +171,13 @@ describe('emailSelectionStore', () => {
     it('GetCustomization_KnownBooking_Expect_StoredValue', () => {
       // Arrange
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Test',
+        assigned_time_slot_overwrite: null,
       });
       // Act
       const customization = emailSelectionStore.getCustomization('booking-1');
       const repeatedCustomization = emailSelectionStore.getCustomization('booking-1');
       // Assert
-      expect(customization?.assigned_time_slot_overwrite).toBe('Test');
+      expect(customization?.assigned_time_slot_overwrite).toBeNull();
       expect(repeatedCustomization).toBe(customization);
     });
 
@@ -192,7 +192,7 @@ describe('emailSelectionStore', () => {
     it('GetAllCustomizations_MultipleBookings_Expect_ObjectKeyedByBookingId', () => {
       // Arrange
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Slot 1',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
       });
       emailSelectionStore.setCustomization('booking-2', {
         additional_hint_text: 'Hint 2',
@@ -201,7 +201,7 @@ describe('emailSelectionStore', () => {
       const all = emailSelectionStore.getAllCustomizations();
       // Assert
       expect(all).toEqual({
-        'booking-1': { assigned_time_slot_overwrite: 'Slot 1' },
+        'booking-1': { assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z' },
         'booking-2': { additional_hint_text: 'Hint 2' },
       });
       expect(all['booking-1']).toBe(emailSelectionStore.getCustomization('booking-1'));
@@ -222,7 +222,7 @@ describe('emailSelectionStore', () => {
       // Arrange
       emailSelectionStore.selectAll(['booking-1', 'booking-2']);
       emailSelectionStore.setCustomization('booking-1', {
-        assigned_time_slot_overwrite: 'Test',
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
       });
       // Act
       emailSelectionStore.reset();
@@ -325,7 +325,10 @@ describe('emailSelectionStore', () => {
     });
     const overridden = {
       ...booking,
-      confirmation: { ...booking.confirmation!, assigned_time_slot_overwrite: 'Override text' },
+      confirmation: {
+        ...booking.confirmation!,
+        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
+      },
     };
     const overrideSelector = render(BookingSelector, {
       props: { ...selectorProps, bookings: [overridden], visibleBookings: [overridden] },
@@ -336,7 +339,8 @@ describe('emailSelectionStore', () => {
     expect(resolveTimeZone).not.toHaveBeenCalled();
     expect(selector.body).toContain('Alex Family');
     expect(customizer.body).toContain('Standard-Zeitslot:');
-    expect(overrideSelector.body).toContain('Override text');
+    expect(overrideSelector.body).not.toContain('2024-12-06');
+    expect(overrideSelector.body).not.toContain('Freitag');
     expect(booking).toEqual(snapshot);
   });
 });

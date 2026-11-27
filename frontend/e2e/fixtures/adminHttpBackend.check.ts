@@ -19,6 +19,8 @@ const bookingReadQuery = {
   'pagination[pageSize]': '100',
 };
 
+const appointmentTimestamp = '2024-12-06T18:30:00.000Z';
+
 async function nativePost(
   backend: AdminHttpBackend,
   path: string,
@@ -220,7 +222,7 @@ test('SendEmails_UnsavedCustomization_Expect_KnownFailureUntilSavedValuesAgree',
     const client = await emailClient(backend);
     const customization = {
       additional_hint_text: 'Saved first line\nSecond line',
-      assigned_time_slot_overwrite: '',
+      assigned_time_slot_overwrite: null,
     };
     const payload = {
       bookingIds: ['admin-booking-grace'],
@@ -249,6 +251,7 @@ test('SendEmails_UnsavedCustomization_Expect_KnownFailureUntilSavedValuesAgree',
     });
     const snapshot = backend.command({ action: 'snapshot' });
     assert.deepEqual(snapshot.deliveries[0].customization, customization);
+    assert.equal(snapshot.bookings[1].confirmation?.assigned_time_slot_overwrite, null);
     assert.equal(snapshot.bookings[1].confirmation?.confirmation_sent, true);
     const query = new URLSearchParams(bookingReadQuery);
     const read = await fetch(`${backend.baseUrl}/api/bookings?${query}`, {
@@ -258,6 +261,7 @@ test('SendEmails_UnsavedCustomization_Expect_KnownFailureUntilSavedValuesAgree',
     const inventory = await read.json();
     assert.equal(inventory.data[1].documentId, 'admin-booking-grace');
     assert.equal(inventory.data[1].confirmation.confirmation_sent, true);
+    assert.equal(inventory.data[1].confirmation.assigned_time_slot_overwrite, null);
     const afterRead = backend.command({ action: 'snapshot' });
     assert.deepEqual(afterRead.bookings, snapshot.bookings);
     assert.deepEqual(afterRead.deliveries, snapshot.deliveries);
@@ -451,7 +455,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     const createdResponse = await client.post('', {
       data: {
         booking: 'admin-booking-grace',
-        assigned_time_slot_overwrite: 'Reviewed slot',
+        assigned_time_slot_overwrite: appointmentTimestamp,
         additional_hint_text: 'First line\nSecond line',
       },
     });
@@ -463,7 +467,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
         documentId: 'confirmation-admin-booking-grace',
         assigned_time_slot: null,
         confirmation_sent: false,
-        assigned_time_slot_overwrite: 'Reviewed slot',
+        assigned_time_slot_overwrite: appointmentTimestamp,
         additional_hint_text: 'First line\nSecond line',
       },
       meta: {},
@@ -487,10 +491,36 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     });
     const saved = backend.command({ action: 'snapshot' }).bookings[1].confirmation;
     assert.equal(saved?.assigned_time_slot?.documentId, 'admin-slot-1');
-    assert.equal(saved?.assigned_time_slot_overwrite, 'Reviewed slot');
+    assert.equal(saved?.assigned_time_slot_overwrite, appointmentTimestamp);
     assert.equal(saved?.additional_hint_text, '');
+    // Act
+    const resetResponse = await client.post('', {
+      data: { booking: 'admin-booking-grace', assigned_time_slot_overwrite: null },
+    });
+    // Assert
+    assert.equal(resetResponse.status, 201);
+    const reset = await resetResponse.json();
+    assert.deepEqual(reset.data, {
+      ...created.data,
+      assigned_time_slot: { documentId: 'admin-slot-1' },
+      assigned_time_slot_overwrite: null,
+      additional_hint_text: '',
+    });
+    const retained = await client.post('', {
+      data: { booking: 'admin-booking-grace', additional_hint_text: '' },
+    });
+    assert.equal(retained.status, 201);
+    assert.deepEqual(await retained.json(), reset);
+    assert.deepEqual(backend.command({ action: 'snapshot' }).bookings[1].confirmation, {
+      ...saved,
+      assigned_time_slot_overwrite: null,
+    });
     const unchanged = await client.post('', {
-      data: { booking: 'admin-booking-ada', additional_hint_text: 'Saved Ada hint' },
+      data: {
+        booking: 'admin-booking-ada',
+        assigned_time_slot_overwrite: null,
+        additional_hint_text: 'Saved Ada hint',
+      },
     });
     assert.equal(unchanged.status, 201);
     assert.equal((await unchanged.json()).data.confirmation_sent, true);
@@ -564,7 +594,8 @@ test('customization fixture requires a native JWT and rejects malformed patches 
       { data: [] },
       { data: { ...data, booking: 802 } },
       { data: { ...data, assigned_time_slot: 301 } },
-      { data: { ...data, assigned_time_slot_overwrite: null } },
+      { data: { ...data, assigned_time_slot_overwrite: '' } },
+      { data: { ...data, assigned_time_slot_overwrite: 'Reviewed slot' } },
       { data: { ...data, additional_hint_text: 3 } },
       { data: { ...data, customization: { additional_hint_text: 'Nested patch' } } },
       { data: { ...data, actor: { id: 41 } } },
@@ -614,7 +645,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
     id: 902,
     documentId: 'admin-confirmation-grace',
     confirmation_sent: false,
-    assigned_time_slot_overwrite: '',
+    assigned_time_slot_overwrite: null,
     additional_hint_text: 'A\nB',
   };
   scenario.sendResults['admin-booking-grace'] = {
@@ -624,7 +655,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
   const backend = await startAdminHttpBackend(scenario, 0);
   try {
     const client = await emailClient(backend);
-    const customization = { assigned_time_slot_overwrite: '', additional_hint_text: 'A\nB' };
+    const customization = { assigned_time_slot_overwrite: null, additional_hint_text: 'A\nB' };
     // Act
     const config = await fetch(
       `${backend.baseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template`,

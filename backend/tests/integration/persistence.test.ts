@@ -904,7 +904,7 @@ describe("Disposable Strapi persistence", () => {
           customizations: {
             [ids[0]]: {
               assigned_time_slot_overwrite:
-                scenario === "cleared" ? "" : "After sunset",
+                scenario === "cleared" ? null : "2026-12-06T18:30:00.000Z",
               additional_hint_text:
                 scenario === "mismatch"
                   ? "Unsaved hint"
@@ -956,13 +956,14 @@ describe("Disposable Strapi persistence", () => {
             );
             expect(content).toContain("Montag 7.12. um 02:00 Uhr");
             if (scenario === "cleared" && booking.documentId === ids[0]) {
-              expect(content).not.toContain("After sunset");
+              expect(content).not.toContain("Montag 07.12.2026 um 03:30 Uhr");
               expect(content).not.toContain("Ring twice");
             } else {
-              expect(content).toContain("After sunset");
+              expect(content).toContain("Montag 07.12.2026 um 03:30 Uhr");
               expect(content).toContain("Ring twice");
             }
             expect(content).not.toContain("Unsaved hint");
+            expect(content).not.toContain("2026-12-06T18:30:00.000Z");
             expect(content).not.toContain("Preserved rich hint");
           }
         }
