@@ -17,6 +17,7 @@ const reconciliationExplanation =
 
 function deliveryScenario(): ReturnType<typeof createAdminScenario> {
   const scenario = createAdminScenario();
+  scenario.config.time_zone = 'Asia/Tokyo';
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
   for (const [index, booking] of scenario.bookings.entries()) {
     if (booking.confirmation) continue;
@@ -331,6 +332,7 @@ test.describe('Admin confirmation delivery recovery', () => {
   }) => {
     // Arrange
     const scenario = createAdminScenario();
+    scenario.config.time_zone = 'Asia/Tokyo';
     scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
     await adminBackend({ action: 'reset', scenario });
     await openCustomization(page, ['Grace Bravo']);
@@ -487,6 +489,7 @@ test.describe('Admin confirmation delivery recovery', () => {
   }) => {
     // Arrange
     const scenario = createAdminScenario();
+    scenario.config.time_zone = 'Asia/Tokyo';
     scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
     await adminBackend({ action: 'reset', scenario });
     await openCustomization(page, ['Grace Bravo']);

@@ -59,6 +59,7 @@ const requestData: PageData = {
   ],
   timeSlots: [slot, secondSlot],
   config: {
+    time_zone: 'Europe/Berlin',
     max_time_slots: 1,
     route_planning_deadline: '2026-11-15T00:00:00Z',
     final_deadline: null,

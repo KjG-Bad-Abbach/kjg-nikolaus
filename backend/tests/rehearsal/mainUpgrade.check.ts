@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDisposableStrapi } from "../integration/disposableStrapi";
 import { readRecords, seedRecords } from "../integration/bookingPersistence";
 import defaults from "../../src/locales/de.json";
+import configSchema from "../../src/api/config/content-types/config/schema.json";
 
 const rehearsalTimeout_ms = 120000;
 const rehearsalTime_ms = Date.parse("2026-11-16T12:00:00.000Z");
@@ -194,7 +195,7 @@ async function readSnapshot(app: Core.Strapi): Promise<Snapshot> {
   return { records: await readRecords(app), objects, rows };
 }
 
-function applyAppointmentTransition(expected: Snapshot): void {
+function applySchemaTransitions(expected: Snapshot): void {
   expect(expected.records.confirmations).toHaveLength(
     appointmentOverrides.length,
   );
@@ -229,6 +230,15 @@ function applyAppointmentTransition(expected: Snapshot): void {
     oldColumn,
     "`assigned_time_slot_overwrite` datetime NULL",
   );
+  const configTable = expected.objects.find(
+    ({ type, name }) => type === "table" && name === "configs",
+  );
+  expect(configTable.sql).not.toContain("`time_zone`");
+  expect(configTable.sql).toContain(", CONSTRAINT ");
+  configTable.sql = configTable.sql.replace(
+    ", CONSTRAINT ",
+    ", `time_zone` varchar(255) null, CONSTRAINT ",
+  );
 
   expect(expected.rows.strapi_database_schema).toHaveLength(1);
   const stored = expected.rows.strapi_database_schema[0];
@@ -244,6 +254,22 @@ function applyAppointmentTransition(expected: Snapshot): void {
   expect(datetime.type).toBe("datetime");
   appointment.type = datetime.type;
   appointment.args = structuredClone(datetime.args);
+  const configColumns = schema.tables.find(
+    ({ name }) => name === "configs",
+  ).columns;
+  expect(configColumns.slice(0, 2).map(({ name }) => name)).toEqual([
+    "id",
+    "document_id",
+  ]);
+  expect(configColumns.some(({ name }) => name === "time_zone")).toBe(false);
+  configColumns.splice(2, 0, {
+    name: "time_zone",
+    type: "string",
+    args: [],
+    defaultTo: null,
+    notNullable: false,
+    unsigned: false,
+  });
   stored.schema = JSON.stringify(schema);
   stored.hash = createHash("sha256")
     .update(
@@ -275,20 +301,156 @@ function applyAppointmentTransition(expected: Snapshot): void {
   expected.rows.sqlite_sequence.push({ name: "strapi_migrations", seq: 1 });
 }
 
+function applyConfigManagerTransition(
+  expected: Snapshot,
+  upgraded: Snapshot,
+): void {
+  const uid = "api::config.config";
+  const actions = ["create", "read", "update"].map(
+    (action) => `plugin::content-manager.explorer.${action}`,
+  );
+  const permissions = expected.rows.admin_permissions;
+  const links = expected.rows.admin_permissions_role_lnk;
+  const permissionSequence = expected.rows.sqlite_sequence.find(
+    ({ name }) => name === "admin_permissions",
+  );
+  const linkSequence = expected.rows.sqlite_sequence.find(
+    ({ name }) => name === "admin_permissions_role_lnk",
+  );
+  const permissionId = permissionSequence.seq as number;
+  const linkId = linkSequence.seq as number;
+  const superAdmin = expected.rows.admin_roles.find(
+    ({ code }) => code === "strapi-super-admin",
+  );
+  const permissionOrder = Math.max(
+    ...links
+      .filter(({ role_id }) => role_id === superAdmin.id)
+      .map(({ permission_ord }) => permission_ord as number),
+  );
+  const configGrants = (
+    rows: Snapshot["rows"][string],
+    roleLinks: Snapshot["rows"][string],
+  ): Snapshot["rows"][string] =>
+    rows.filter(
+      ({ id, action, subject }) =>
+        subject === uid &&
+        actions.includes(action as string) &&
+        roleLinks.some(
+          ({ permission_id, role_id }) =>
+            permission_id === id && role_id === superAdmin.id,
+        ),
+    );
+  const previousGrants = configGrants(permissions, links);
+  expect(previousGrants).toHaveLength(3);
+  expect(
+    configGrants(
+      upgraded.rows.admin_permissions,
+      upgraded.rows.admin_permissions_role_lnk,
+    ),
+  ).toHaveLength(3);
+  expect(
+    new Set(
+      upgraded.rows.admin_permissions.map(({ document_id }) => document_id),
+    ).size,
+  ).toBe(upgraded.rows.admin_permissions.length);
+  for (const [index, action] of actions.entries()) {
+    const previous = previousGrants.find(
+      (row) => row.action === action && row.subject === uid,
+    );
+    expect(
+      upgraded.rows.admin_permissions.some(({ id }) => id === previous.id),
+    ).toBe(false);
+    const previousLinks = links.filter(
+      ({ permission_id }) => permission_id === previous.id,
+    );
+    expect(previousLinks).toHaveLength(1);
+    expect(previousLinks[0].role_id).toBe(superAdmin.id);
+    const properties = JSON.parse(previous.properties as string);
+    expect(Object.keys(properties)).toEqual(["fields"]);
+    expect(properties.fields).toEqual(
+      Object.keys(configSchema.attributes).filter(
+        (field) => field !== "time_zone",
+      ),
+    );
+    const id = permissionId + index + 1;
+    const inserted = upgraded.rows.admin_permissions.filter(
+      (row) => row.id === id && row.action === action && row.subject === uid,
+    );
+    expect(inserted).toHaveLength(1);
+    // Native schema synchronization replaces only these Config field grants.
+    expect(inserted[0].document_id).toMatch(/^[a-z0-9]{24}$/);
+    expect(
+      permissions.some(
+        ({ document_id }) => document_id === inserted[0].document_id,
+      ),
+    ).toBe(false);
+    expected.rows.admin_permissions = expected.rows.admin_permissions.filter(
+      (row) => row.id !== previous.id,
+    );
+    expected.rows.admin_permissions.push({
+      ...previous,
+      id,
+      document_id: inserted[0].document_id,
+      properties: JSON.stringify({
+        fields: ["time_zone", ...properties.fields],
+      }),
+    });
+    expected.rows.admin_permissions_role_lnk =
+      expected.rows.admin_permissions_role_lnk.filter(
+        (row) => row.id !== previousLinks[0].id,
+      );
+    expected.rows.admin_permissions_role_lnk.push({
+      ...previousLinks[0],
+      id: linkId + index + 1,
+      permission_id: id,
+      permission_ord: permissionOrder + index + 1,
+    });
+  }
+  permissionSequence.seq = permissionId + actions.length;
+  linkSequence.seq = linkId + actions.length;
+
+  const settings = expected.rows.strapi_core_store_settings.find(
+    ({ key }) =>
+      key === `plugin_content_manager_configuration_content_types::${uid}`,
+  );
+  const metadata = JSON.parse(settings.value as string);
+  expect(metadata.metadatas).not.toHaveProperty("time_zone");
+  const { id, ...fields } = metadata.metadatas;
+  metadata.metadatas = {
+    id,
+    time_zone: {
+      edit: {
+        label: "time_zone",
+        description: "",
+        placeholder: "",
+        visible: true,
+        editable: true,
+      },
+      list: { label: "time_zone", searchable: true, sortable: true },
+    },
+    ...fields,
+  };
+  metadata.layouts.edit.push([{ name: "time_zone", size: 6 }]);
+  settings.value = JSON.stringify(metadata);
+}
+
 function expectedLatestSnapshot(
   baseline: Snapshot,
   upgraded: Snapshot,
 ): Snapshot {
   const expected = structuredClone(baseline);
-  applyAppointmentTransition(expected);
+  applySchemaTransitions(expected);
+  applyConfigManagerTransition(expected, upgraded);
   expect(expected.rows.configs).toHaveLength(1);
   const config = expected.rows.configs[0];
+  expect(config).not.toHaveProperty("time_zone");
+  config.time_zone = configSchema.attributes.time_zone.default;
   expect(config.verification_email_body_template).toBe("[]");
   config.verification_email_body_template = JSON.stringify(
     defaults.verification_email_body_template,
   );
   // Strapi persists its source schema in the core store, independently of SQLite
-  // DDL. Only the relation/appointment declarations and their __schema__ copies change.
+  // DDL. Only the relation/appointment/Config declarations and their __schema__ copies change.
   const schemaRow = expected.rows.strapi_core_store_settings.find(
     (row) => row.key === "strapi_content_types_schema",
   );
@@ -309,6 +471,16 @@ function expectedLatestSnapshot(
   ]) {
     expect(schema.attributes.assigned_time_slot_overwrite.type).toBe("string");
     schema.attributes.assigned_time_slot_overwrite.type = "datetime";
+  }
+  for (const schema of [
+    schemas["api::config.config"],
+    schemas["api::config.config"].__schema__,
+  ]) {
+    expect(schema.attributes).not.toHaveProperty("time_zone");
+    schema.attributes = {
+      time_zone: structuredClone(configSchema.attributes.time_zone),
+      ...schema.attributes,
+    };
   }
   schemaRow.value = JSON.stringify(schemas);
 
@@ -381,6 +553,8 @@ function expectedLatestSnapshot(
   permissionSequence.seq = permissionId + missingActions.length;
   linkSequence.seq = linkId + missingActions.length;
   for (const table of [
+    "admin_permissions",
+    "admin_permissions_role_lnk",
     "up_permissions",
     "up_permissions_role_lnk",
     "sqlite_sequence",

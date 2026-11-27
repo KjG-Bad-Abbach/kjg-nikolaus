@@ -21,7 +21,10 @@ export const load: PageServerLoad = async (event) => {
   return { userId: user.id, config };
 };
 
-const inputError = 'Gib Buchungs-IDs, gültige Anpassungen und die Zeitzone deines Browsers an.';
+const inputError =
+  'Gib Buchungs-IDs, gültige Anpassungen und die konfigurierte E-Mail-Zeitzone an. Lade die Seite neu und prüfe die aktuelle Vorschau vor dem Versand.';
+const previewInputError =
+  'Gib eine Buchung, gültige Anpassungen und die konfigurierte E-Mail-Zeitzone an. Lade die Seite neu und prüfe die aktuelle Vorschau.';
 const authenticationError = 'Melde dich als Admin an, bevor du Bestätigungs-E-Mails versendest.';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -275,7 +278,7 @@ export const actions = {
       payload = parsePreviewRequest(await event.request.formData());
     } catch {
       return fail(400, {
-        error: 'Gib eine Buchung, gültige Anpassungen und die Zeitzone deines Browsers an.',
+        error: previewInputError,
       });
     }
     try {
@@ -290,6 +293,7 @@ export const actions = {
         },
       );
       if (response.status === 401) return fail(401, { error: authenticationError });
+      if (response.status === 400) return fail(400, { error: previewInputError });
       if (response.status === 403)
         return fail(403, {
           error: 'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.',

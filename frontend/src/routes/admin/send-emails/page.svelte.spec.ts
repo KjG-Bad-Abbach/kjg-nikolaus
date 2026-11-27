@@ -58,6 +58,7 @@ const data: PageData = {
   bookingsError: null,
   configError: null,
   config: {
+    time_zone: 'Europe/Berlin',
     usesDefaultTemplates: false,
     max_time_slots: 3,
     final_deadline: '2026-12-01T00:00:00Z',
@@ -640,7 +641,7 @@ describe('send emails search and status characterization', () => {
 });
 
 describe('send emails callback', () => {
-  it('HandleSendEmails_SendAndExplicitRetry_Expect_BrowserZoneEnvelopeDecodedResultsAndPriorSuccess', async () => {
+  it('HandleSendEmails_SendAndExplicitRetry_Expect_ConfiguredZoneDespiteBrowserMismatchAndPriorSuccess', async () => {
     // Arrange
     const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
     vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
@@ -669,7 +670,7 @@ describe('send emails callback', () => {
           'booking-b': {},
         }),
       ],
-      ['timeZone', 'Asia/Tokyo'],
+      ['timeZone', data.config.time_zone],
     ]);
     // Act
     await page
@@ -686,7 +687,7 @@ describe('send emails callback', () => {
     const retryBody = sendRequests()[1][1]?.body as FormData;
     expect(retryBody.get('bookingIds')).toBe(JSON.stringify(['booking-b']));
     expect(retryBody.get('customizations')).toBe((options?.body as FormData).get('customizations'));
-    expect(retryBody.get('timeZone')).toBe('Asia/Tokyo');
+    expect(retryBody.get('timeZone')).toBe(data.config.time_zone);
   });
 
   it.each([
@@ -1027,7 +1028,7 @@ describe('sent status reconciliation callback', () => {
 });
 
 describe('canonical preview callback', () => {
-  it('HandlePreviewEmail_SelectedBookingAndCustomization_Expect_ActionEnvelopeWithBrowserZoneAndCanonicalTriple', async () => {
+  it('HandlePreviewEmail_SelectedBookingAndCustomization_Expect_ConfiguredZoneEnvelopeAndBrowserLocalDetails', async () => {
     // Arrange
     mockRequests(async () => previewed());
     const resolved = Intl.DateTimeFormat().resolvedOptions();
@@ -1052,7 +1053,7 @@ describe('canonical preview callback', () => {
     expect([...(options?.body as FormData).entries()]).toEqual([
       ['bookingId', 'booking-a'],
       ['customization', JSON.stringify({})],
-      ['timeZone', 'Asia/Tokyo'],
+      ['timeZone', data.config.time_zone],
     ]);
     // Act
     await page.getByRole('combobox', { name: 'Vorschau für:' }).selectOptions('booking-b');
@@ -1066,7 +1067,7 @@ describe('canonical preview callback', () => {
       .toHaveTextContent(
         formatAppointmentTimestamp(new Date(2026, 11, 6, 19, 30).toISOString(), 'Asia/Tokyo'),
       );
-    expect(switched.get('timeZone')).toBe('Asia/Tokyo');
+    expect(switched.get('timeZone')).toBe(data.config.time_zone);
     expect(sendRequests()).toHaveLength(0);
   });
 
@@ -1136,6 +1137,6 @@ describe('canonical preview callback', () => {
       .toHaveTextContent('Canonical subject');
     const form = previewRequests()[0][1]?.body as FormData;
     expect([...form.keys()]).toEqual(['bookingId', 'timeZone']);
-    expect(form.get('timeZone')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(form.get('timeZone')).toBe(data.config.time_zone);
   });
 });

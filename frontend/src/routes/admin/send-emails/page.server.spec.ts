@@ -34,7 +34,8 @@ const results = {
   'booking-b': { success: false, error: 'No time slot assigned' },
 };
 const authenticationError = 'Melde dich als Admin an, bevor du Bestätigungs-E-Mails versendest.';
-const inputError = 'Gib Buchungs-IDs, gültige Anpassungen und die Zeitzone deines Browsers an.';
+const inputError =
+  'Gib Buchungs-IDs, gültige Anpassungen und die konfigurierte E-Mail-Zeitzone an. Lade die Seite neu und prüfe die aktuelle Vorschau vor dem Versand.';
 const sendError =
   'Die E-Mail-Zustellung konnte nicht bestätigt werden. Prüfe vor einem erneuten Versand den Versandstatus.';
 const nativeDeliveryError =
@@ -59,6 +60,7 @@ const loadedBooking = {
   },
 };
 const emailConfig = {
+  time_zone: 'Europe/Berlin',
   max_time_slots: 2,
   route_planning_deadline: '2026-11-20T00:00:00Z',
   confirmation_email_subject_template: 'Hello {{first_name}}',
@@ -68,6 +70,7 @@ const emailConfig = {
   final_deadline: '2026-12-01T00:00:00Z',
 };
 const businessConfig = {
+  time_zone: emailConfig.time_zone,
   max_time_slots: emailConfig.max_time_slots,
   route_planning_deadline: emailConfig.route_planning_deadline,
   final_deadline: emailConfig.final_deadline,
@@ -300,6 +303,7 @@ describe('send emails server load', () => {
         'final_deadline',
         'confirmation_email_subject_template',
         'confirmation_email_body_template',
+        'time_zone',
       ]);
     },
   );
@@ -320,7 +324,13 @@ describe('send emails server load', () => {
     [
       'empty inventory and missing optional template fields',
       page([], 1, 0),
-      { data: { max_time_slots: 2, route_planning_deadline: emailConfig.route_planning_deadline } },
+      {
+        data: {
+          time_zone: emailConfig.time_zone,
+          max_time_slots: 2,
+          route_planning_deadline: emailConfig.route_planning_deadline,
+        },
+      },
     ],
     [
       'blank subject with populated rich text',
@@ -365,6 +375,7 @@ describe('send emails server load', () => {
       userId: user.id,
       bookings: [],
       config: {
+        time_zone: emailConfig.time_zone,
         final_deadline: null,
         route_planning_deadline: emailConfig.route_planning_deadline,
         max_time_slots: 2,
@@ -1350,7 +1361,7 @@ const previewFields = {
 const previewContent = { subject: 'Visit', html: '<p>A<br />B</p>', text: 'A\nB' };
 const previewAuthenticationError = 'Melde dich als Admin an, bevor du die E-Mail-Vorschau öffnest.';
 const previewInputError =
-  'Gib eine Buchung, gültige Anpassungen und die Zeitzone deines Browsers an.';
+  'Gib eine Buchung, gültige Anpassungen und die konfigurierte E-Mail-Zeitzone an. Lade die Seite neu und prüfe die aktuelle Vorschau.';
 const previewError = 'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.';
 
 describe('preview email action', () => {
@@ -1488,7 +1499,7 @@ describe('preview email action', () => {
   });
 
   it.each([
-    [400, 502, previewError],
+    [400, 400, previewInputError],
     [401, 401, previewAuthenticationError],
     [403, 403, 'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.'],
     [404, 502, previewError],

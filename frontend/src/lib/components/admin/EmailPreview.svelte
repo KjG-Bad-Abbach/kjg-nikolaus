@@ -16,7 +16,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     formatAppointmentTimestamp,
     isAppointmentTimestamp,
@@ -28,11 +28,16 @@
 
   interface Props {
     selectedBookings: AdminBooking[];
+    mailTimeZone: string;
     onPreviewEmail: PreviewEmail;
     onReviewedTimeZone: (timeZone: string | null) => void;
   }
 
-  let { selectedBookings, onPreviewEmail, onReviewedTimeZone }: Props = $props();
+  let { selectedBookings, mailTimeZone, onPreviewEmail, onReviewedTimeZone }: Props = $props();
+  let browserTimeZone = $state<string | undefined>();
+  onMount(() => {
+    browserTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  });
   const emailSelectionStore = useEmailSelectionStore();
   let selectionState = $derived($emailSelectionStore);
   let selectedBookingId = $state('');
@@ -59,6 +64,7 @@
       booking: selectedBookingForPreview,
       customization,
       slotOverwrite,
+      timeZone: mailTimeZone,
       refreshCount,
     },
   );
@@ -91,9 +97,9 @@
           throw new Error(
             'Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.',
           );
-        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const timeZone = request.timeZone;
         if (!timeZone)
-          throw new Error('Die Browser-Zeitzone fehlt. Bitte lade die Vorschau erneut.');
+          throw new Error('Die konfigurierte E-Mail-Zeitzone fehlt. Bitte lade die Seite neu.');
         const content = await onPreviewEmail(
           request.booking.documentId,
           request.customization,
@@ -243,8 +249,8 @@
         </div>
         <div>
           <strong>Zeitslot:</strong>
-          {#if displayedPreview}
-            {formatTimeSlot(selectedBookingForPreview, displayedPreview.timeZone)}
+          {#if browserTimeZone}
+            {formatTimeSlot(selectedBookingForPreview, browserTimeZone)}
           {/if}
         </div>
         {#if selectedBookingForPreview.children && selectedBookingForPreview.children.length > 0}
@@ -253,13 +259,13 @@
             {selectedBookingForPreview.children.map((c) => c.name).join(', ')}
           </div>
         {/if}
-        {#if slotOverwrite != null && displayedPreview}
+        {#if slotOverwrite != null && displayedPreview && browserTimeZone}
           <div
             class="mt-2 rounded bg-amber-100 p-2 text-amber-700"
             data-testid="email-preview-slot-warning"
           >
             <strong>Zeitslot überschrieben:</strong>
-            {formatAppointmentTimestamp(slotOverwrite, displayedPreview.timeZone)}
+            {formatAppointmentTimestamp(slotOverwrite, browserTimeZone)}
           </div>
         {/if}
         {#if additionalHint}

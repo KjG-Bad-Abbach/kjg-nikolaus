@@ -12,6 +12,33 @@
   },
   "pluginOptions": {},
   "attributes": {
+    "time_zone": {
+      "type": "enumeration",
+      "enum": [
+        "UTC",
+        "Europe/Berlin",
+        "Europe/London",
+        "Europe/Paris",
+        "Europe/Madrid",
+        "Europe/Rome",
+        "Europe/Athens",
+        "Europe/Istanbul",
+        "America/New_York",
+        "America/Chicago",
+        "America/Denver",
+        "America/Los_Angeles",
+        "America/Sao_Paulo",
+        "Africa/Johannesburg",
+        "Asia/Dubai",
+        "Asia/Kolkata",
+        "Asia/Bangkok",
+        "Asia/Shanghai",
+        "Asia/Tokyo",
+        "Australia/Sydney"
+      ],
+      "required": true,
+      "default": "Europe/Berlin"
+    },
     "api_token": {
       "type": "text",
       "required": true

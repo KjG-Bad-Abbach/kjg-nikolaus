@@ -65,6 +65,7 @@ export interface RichTextNode {
 export interface Config {
   id: string;
   documentId?: string;
+  time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
   route_planning_deadline: SvelteDate | null;

@@ -114,6 +114,7 @@ const previewContent = {
   html: '<!doctype html><html lang="de"><head></head><body><p>Canonical email</p></body></html>',
   text: 'Canonical email',
 };
+const mailTimeZone = 'Europe/Berlin';
 const successfulResults = new Map<string, EmailSendResult>([['booking-1', { success: true }]]);
 const failedResults = new Map<string, EmailSendResult>([
   ['booking-1', { success: false, error: 'Failed' }],
@@ -142,6 +143,7 @@ function renderWizard(props: Partial<ComponentProps<typeof EmailWizard>> = {}) {
     allBookings: mockBookings,
     visibleBookings: mockBookings,
     maxTimeSlots: 3,
+    mailTimeZone,
     onPreviewEmail: vi.fn().mockResolvedValue(previewContent),
     onReconcileSentStatus: vi.fn().mockResolvedValue({}),
     routePlanningDeadline: '2020-01-01T00:00:00Z',
@@ -1025,7 +1027,7 @@ describe('EmailWizard.svelte', () => {
       );
       expect(onSendEmails).toHaveBeenCalledTimes(1);
       expect(onSendEmails.mock.calls[0][0]).toEqual(selectedIds);
-      expect(onSendEmails.mock.calls[0][2]).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      expect(onSendEmails.mock.calls[0][2]).toBe(mailTimeZone);
       await expect
         .element(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse', exact: true }))
         .toBeVisible();
@@ -1153,7 +1155,7 @@ describe('EmailWizard.svelte', () => {
         expect(onSendEmails).toHaveBeenLastCalledWith(
           ['booking-3'],
           { 'booking-1': {}, 'booking-2': {} },
-          Intl.DateTimeFormat().resolvedOptions().timeZone,
+          mailTimeZone,
         );
         await expect.element(retry).not.toBeInTheDocument();
         expect(page.getByText('E-Mail versendet', { exact: true }).elements()).toHaveLength(2);
@@ -2069,7 +2071,7 @@ describe('EmailWizard.svelte', () => {
     // Arrange
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
     renderWizard({ onPreviewEmail });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mailTimeZone;
 
     // Act
     await openPreview([0]);
@@ -2189,7 +2191,7 @@ describe('EmailWizard.svelte', () => {
     const onSendEmails = vi.fn().mockResolvedValue(successfulResults);
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
     renderWizard({ onSaveCustomization, onSendEmails, onPreviewEmail });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mailTimeZone;
     await selectBookings([0]);
     await nextButton().click();
     await page.getByTestId('timeslot-overwrite-input-booking-1').fill('2024-12-06T19:30');
@@ -2333,12 +2335,7 @@ describe('EmailWizard.svelte', () => {
         .click();
 
       // Assert
-      expect(onSendEmails).toHaveBeenNthCalledWith(
-        2,
-        ['booking-2'],
-        {},
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-      );
+      expect(onSendEmails).toHaveBeenNthCalledWith(2, ['booking-2'], {}, mailTimeZone);
       expect(page.getByText('E-Mail versendet', { exact: true }).elements()).toHaveLength(2);
     },
   );
@@ -2594,7 +2591,7 @@ describe('EmailWizard.svelte', () => {
       expect(onSendEmails).toHaveBeenLastCalledWith(
         ['booking-1'],
         change === 'customize' ? { 'booking-1': {} } : {},
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        mailTimeZone,
       );
       await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
     },
@@ -2621,12 +2618,7 @@ describe('EmailWizard.svelte', () => {
     await confirmSend();
 
     // Assert
-    expect(onSendEmails).toHaveBeenNthCalledWith(
-      2,
-      ['booking-2'],
-      {},
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
+    expect(onSendEmails).toHaveBeenNthCalledWith(2, ['booking-2'], {}, mailTimeZone);
     await expect
       .element(page.getByText('Zustellung ungewiss', { exact: true }).last())
       .toBeVisible();
@@ -2641,12 +2633,7 @@ describe('EmailWizard.svelte', () => {
       .click();
 
     // Assert
-    expect(onSendEmails).toHaveBeenNthCalledWith(
-      3,
-      ['booking-1'],
-      {},
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
+    expect(onSendEmails).toHaveBeenNthCalledWith(3, ['booking-1'], {}, mailTimeZone);
     expect(page.getByText('E-Mail versendet', { exact: true }).elements()).toHaveLength(2);
   });
 
@@ -3007,11 +2994,7 @@ describe('EmailWizard.svelte', () => {
       await expect
         .element(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' }))
         .toBeVisible();
-      expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(
-        ['booking-1'],
-        {},
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-      );
+      expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(['booking-1'], {}, mailTimeZone);
 
       // Act
       await progressStep('Auswahl').click();
@@ -3053,7 +3036,7 @@ describe('EmailWizard.svelte', () => {
         2,
         ['booking-2'],
         { 'booking-2': {} },
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        mailTimeZone,
       );
       await expect.element(page.getByText('Old batch', { exact: false })).not.toBeInTheDocument();
       await expect
@@ -3071,7 +3054,7 @@ describe('EmailWizard.svelte', () => {
       .mockResolvedValueOnce(failedResults)
       .mockResolvedValueOnce(successfulResults);
     renderWizard({ onSendEmails });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mailTimeZone;
     await openConfirmation([0]);
     await confirmSend();
 
@@ -3140,7 +3123,7 @@ describe('EmailWizard.svelte', () => {
     const send = deferred<Map<string, EmailSendResult>>();
     const onSendEmails = vi.fn().mockReturnValue(send.promise);
     renderWizard({ onSendEmails });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mailTimeZone;
     await openConfirmation([0]);
 
     // Act
@@ -3206,7 +3189,7 @@ describe('EmailWizard.svelte', () => {
       .mockResolvedValueOnce(mixedResults)
       .mockResolvedValueOnce(recoveredResults);
     const { locator } = renderWizard({ onSendEmails });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mailTimeZone;
     await openConfirmation([0, 1]);
     await confirmSend();
     await expect.element(locator.getByText('E-Mail versendet', { exact: true })).toBeVisible();
@@ -3295,52 +3278,79 @@ describe('EmailWizard.svelte', () => {
     await expect.element(nextButton()).toBeEnabled();
   });
 
-  it('Preview_MissingBrowserZone_Expect_VisibleErrorAndNoRequest', async () => {
+  it('Preview_MissingConfiguredZone_Expect_VisibleErrorAndNoRequest', async () => {
     // Arrange
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
-    renderWizard({ onPreviewEmail });
-    setBrowserTimeZone('');
+    renderWizard({ onPreviewEmail, mailTimeZone: '' });
 
     // Act
     await openPreview([0]);
 
     // Assert
-    await expect.element(page.getByRole('alert')).toHaveTextContent('Browser-Zeitzone fehlt');
+    await expect.element(page.getByRole('alert')).toHaveTextContent('E-Mail-Zeitzone fehlt');
     await expect.element(nextButton()).toBeDisabled();
     expect(onPreviewEmail).not.toHaveBeenCalled();
   });
 
+  it.each(['Asia/Tokyo', ''])(
+    'Send_BrowserZone%s_Expect_ConfiguredZonePreviewDispatchAndRetry',
+    async (browserZone) => {
+      // Arrange
+      setBrowserTimeZone(browserZone);
+      const onSendEmails = vi
+        .fn()
+        .mockResolvedValueOnce(failedResults)
+        .mockResolvedValueOnce(successfulResults);
+      const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
+      renderWizard({ onSendEmails, onPreviewEmail });
+
+      // Act
+      await openConfirmation([0]);
+      setBrowserTimeZone('America/New_York');
+      await confirmSend();
+      await page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }).click();
+
+      // Assert
+      expect(onPreviewEmail.mock.calls[0][2]).toBe(mailTimeZone);
+      expect(onSendEmails.mock.calls.map(([, , zone]) => zone)).toEqual([
+        mailTimeZone,
+        mailTimeZone,
+      ]);
+      await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
+    },
+  );
+
   it.each([
     { timeZone: '', state: 'MissingZone' },
     { timeZone: 'Pacific/Honolulu', state: 'ChangedZone' },
-  ])('Send_$state_Expect_ExplicitPreviewRefreshBeforeDispatch', async ({ timeZone }) => {
+  ])('Send_Config$state_Expect_ExplicitPreviewRefreshBeforeDispatch', async ({ timeZone }) => {
     // Arrange
     setBrowserTimeZone('Europe/Berlin');
     const onSendEmails = vi.fn().mockResolvedValue(successfulResults);
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
-    renderWizard({ onSendEmails, onPreviewEmail });
+    const { rerender } = renderWizard({ onSendEmails, onPreviewEmail });
     await openConfirmation([0]);
 
     // Act
-    setBrowserTimeZone(timeZone);
+    await rerender({ mailTimeZone: timeZone });
     await confirmSend();
 
     // Assert
     expect(onSendEmails).not.toHaveBeenCalled();
-    await expect.element(page.getByText(/Die Browser-Zeitzone hat sich geändert/)).toBeVisible();
+    await expect.element(page.getByText(/Die E-Mail-Zeitzone hat sich geändert/)).toBeVisible();
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 4: Bestätigung' }))
       .toBeVisible();
 
     // Act
-    setBrowserTimeZone('Europe/Berlin');
+    await rerender({ mailTimeZone: 'Europe/Berlin' });
     await confirmSend();
 
     // Assert
     expect(onSendEmails).not.toHaveBeenCalled();
 
     // Act
-    setBrowserTimeZone('America/New_York');
+    await rerender({ mailTimeZone: 'America/New_York' });
     await page.getByRole('button', { name: 'Zurück' }).click();
     await page.getByRole('button', { name: 'Vorschau aktualisieren' }).click();
     await finishPreview();
@@ -3360,7 +3370,7 @@ describe('EmailWizard.svelte', () => {
   it.each([
     { timeZone: '', state: 'MissingZone' },
     { timeZone: 'Pacific/Honolulu', state: 'ChangedZone' },
-  ])('Retry_$state_Expect_NoDispatchAndVisibleZoneError', async ({ timeZone }) => {
+  ])('Retry_Config$state_Expect_NoDispatchAndVisibleZoneError', async ({ timeZone }) => {
     // Arrange
     setBrowserTimeZone('Europe/Berlin');
     const onSendEmails = vi
@@ -3368,17 +3378,17 @@ describe('EmailWizard.svelte', () => {
       .mockResolvedValueOnce(mixedResults)
       .mockResolvedValueOnce(recoveredResults);
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
-    renderWizard({ onSendEmails, onPreviewEmail });
+    const { rerender } = renderWizard({ onSendEmails, onPreviewEmail });
     await openConfirmation([0, 1]);
     await confirmSend();
 
     // Act
-    setBrowserTimeZone(timeZone);
+    await rerender({ mailTimeZone: timeZone });
     await page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }).click();
 
     // Assert
     expect(onSendEmails).toHaveBeenCalledTimes(1);
-    await expect.element(page.getByText(/Die Browser-Zeitzone hat sich geändert/)).toBeVisible();
+    await expect.element(page.getByText(/Die E-Mail-Zeitzone hat sich geändert/)).toBeVisible();
     await expect.element(page.getByText('Fehler: Failed', { exact: true })).toBeVisible();
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' }))
@@ -3386,14 +3396,14 @@ describe('EmailWizard.svelte', () => {
     await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
 
     // Act
-    setBrowserTimeZone('Europe/Berlin');
+    await rerender({ mailTimeZone: 'Europe/Berlin' });
     await page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }).click();
 
     // Assert
     expect(onSendEmails).toHaveBeenCalledTimes(1);
 
     // Act
-    setBrowserTimeZone('America/New_York');
+    await rerender({ mailTimeZone: 'America/New_York' });
     await progressStep('Vorschau').click();
     await page.getByRole('button', { name: 'Vorschau aktualisieren' }).click();
     const returnToResults = page.getByRole('button', {
@@ -3495,7 +3505,7 @@ describe('EmailWizard.svelte', () => {
       expect(onSendEmails).toHaveBeenLastCalledWith(
         ['booking-1'],
         { 'booking-1': {} },
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        mailTimeZone,
       );
     },
   );
@@ -3643,10 +3653,6 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
-    expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(
-      ['booking-2'],
-      {},
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
+    expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(['booking-2'], {}, mailTimeZone);
   });
 });

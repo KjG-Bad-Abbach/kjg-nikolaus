@@ -37,6 +37,7 @@ export interface ConfigBlockNode {
 
 export interface ConfigData {
   id: number;
+  time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
   route_planning_deadline: string;

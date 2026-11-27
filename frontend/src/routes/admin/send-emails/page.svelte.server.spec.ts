@@ -44,6 +44,7 @@ describe('SendEmailsPage SSR', () => {
       bookingsError: null,
       configError: null,
       config: {
+        time_zone: 'Europe/Berlin',
         final_deadline: '2026-12-01T00:00:00Z',
         route_planning_deadline: '2026-11-20T00:00:00Z',
         max_time_slots: 2,
@@ -66,7 +67,7 @@ describe('SendEmailsPage SSR', () => {
     const secondData: PageData = {
       ...firstData,
       bookings: [],
-      config: { ...firstData.config, usesDefaultTemplates: true },
+      config: { ...firstData.config, time_zone: 'Asia/Tokyo', usesDefaultTemplates: true },
     };
     const firstSnapshot = structuredClone(firstData);
     const secondSnapshot = structuredClone(secondData);
@@ -90,9 +91,14 @@ describe('SendEmailsPage SSR', () => {
         .mock.results.slice(firstStores.length)
         .map((result) => result.value);
       const firstAgain = render(SendEmailsPage, { props: { data: firstData } }).body;
+      const mailZones = vi
+        .mocked(EmailWizard)
+        .mock.calls.slice(-3)
+        .map(([, props]) => props.mailTimeZone);
       const onPreviewEmail = vi.fn<PreviewEmail>();
       const onReviewedTimeZone = vi.fn();
       const previewProps = {
+        mailTimeZone: firstData.config.time_zone,
         selectedBookings: firstData.bookings,
         onPreviewEmail,
         onReviewedTimeZone,
@@ -113,6 +119,7 @@ describe('SendEmailsPage SSR', () => {
       expect(second).not.toContain('Alex Family');
       expect(second).toContain('Standardvorlagen');
       expect(firstAgain).toBe(first);
+      expect(mailZones).toEqual(['Europe/Berlin', 'Asia/Tokyo', 'Europe/Berlin']);
       expect(selectedPreview).toContain('Alex Family');
       expect(selectedPreview).toContain('alex@example.com');
       expect(selectedPreview).not.toContain('<iframe');
@@ -137,6 +144,7 @@ const callbackData: PageData = {
   bookingsError: null,
   configError: null,
   config: {
+    time_zone: 'Europe/Berlin',
     final_deadline: null,
     route_planning_deadline: '2026-11-20T00:00:00Z',
     max_time_slots: 2,

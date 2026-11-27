@@ -16,6 +16,7 @@
   import { useAdminPendingWork } from '$lib/utils/adminPendingWork';
   import ChevronLeft from '$lib/components/icons/ChevronLeft.svelte';
   import DeadlineSummary from '$lib/components/admin/DeadlineSummary.svelte';
+  import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
@@ -301,6 +302,7 @@
 
   {#if data.user && page.route.id !== '/admin/login'}
     <div class="mx-6 mt-6">
+      <TimeZoneNotice mailTimeZone={data.config?.time_zone} />
       <DeadlineSummary
         config={data.config}
         bookings={data.bookings}

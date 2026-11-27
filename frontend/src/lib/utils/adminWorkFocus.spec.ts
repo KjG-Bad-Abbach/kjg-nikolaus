@@ -5,6 +5,7 @@ import { getAdminWorkFocus } from './adminWorkFocus';
 const planningDeadline = '2026-12-01T12:00:00Z';
 const finalDeadline = '2026-12-04T12:00:00Z';
 const config = {
+  time_zone: 'Europe/Berlin',
   max_time_slots: 1,
   route_planning_deadline: planningDeadline,
   final_deadline: finalDeadline,

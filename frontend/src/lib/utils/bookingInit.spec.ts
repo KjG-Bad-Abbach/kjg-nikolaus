@@ -303,6 +303,7 @@ describe('bookingInit', () => {
         location: { search: '' },
       } as unknown as Window & typeof globalThis;
       const config: Config = {
+        time_zone: 'Europe/Berlin',
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),
@@ -489,6 +490,7 @@ describe('bookingInit', () => {
     it('should load config and set intro view when introduction text exists', async () => {
       const { loadConfig } = await import('./bookingApi');
       const mockConfig: Config = {
+        time_zone: 'Europe/Berlin',
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),
@@ -518,6 +520,7 @@ describe('bookingInit', () => {
     it('should set steps view when no introduction text', async () => {
       const { loadConfig } = await import('./bookingApi');
       const mockConfig: Config = {
+        time_zone: 'Europe/Berlin',
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),
@@ -543,6 +546,7 @@ describe('bookingInit', () => {
     it('should load booking when ID in URL', async () => {
       const { loadConfig, loadBooking, loadTimeSlots } = await import('./bookingApi');
       const mockConfig: Config = {
+        time_zone: 'Europe/Berlin',
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),
@@ -654,6 +658,7 @@ describe('bookingInit', () => {
       // Arrange
       const { loadConfig } = await import('./bookingApi');
       const mockConfig: Config = {
+        time_zone: 'Europe/Berlin',
         id: '1',
         documentId: 'config-1',
         route_planning_deadline: new SvelteDate('2024-12-01'),

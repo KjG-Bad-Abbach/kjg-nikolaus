@@ -80,6 +80,7 @@ const canonicalPreview: EmailPreviewContent = {
 };
 
 const overrideTimestamp = '2024-12-06T18:30:00.000Z';
+const mailTimeZone = 'Europe/Berlin';
 const overrideLabel = formatAppointmentTimestamp(
   overrideTimestamp,
   Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -98,7 +99,12 @@ const detailsSlot = new Date(
 
 function renderPreview(selectedBookings: AdminBooking[], onPreviewEmail: PreviewEmail) {
   const onReviewedTimeZone = vi.fn<(timeZone: string | null) => void>();
-  const view = render(EmailPreview, { selectedBookings, onPreviewEmail, onReviewedTimeZone });
+  const view = render(EmailPreview, {
+    selectedBookings,
+    mailTimeZone,
+    onPreviewEmail,
+    onReviewedTimeZone,
+  });
   const store = vi.mocked(useEmailSelectionStore).mock.results.at(-1)!.value;
   return { ...view, store, onReviewedTimeZone };
 }
@@ -266,7 +272,7 @@ describe('EmailPreview.svelte', () => {
     expect(onPreviewEmail).toHaveBeenCalledWith(
       'booking-1',
       undefined,
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      mailTimeZone,
       expect.any(AbortSignal),
     );
   });
@@ -543,7 +549,7 @@ describe('EmailPreview.svelte', () => {
       expect(onPreviewEmail).toHaveBeenCalledWith(
         booking.documentId,
         { assigned_time_slot_overwrite: null },
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        mailTimeZone,
         expect.any(AbortSignal),
       );
       await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBeTruthy();
@@ -718,7 +724,12 @@ describe('EmailPreview.svelte', () => {
 
     try {
       // Act
-      render(EmailPreview, { selectedBookings: mockBookings, onPreviewEmail, onReviewedTimeZone });
+      render(EmailPreview, {
+        selectedBookings: mockBookings,
+        mailTimeZone,
+        onPreviewEmail,
+        onReviewedTimeZone,
+      });
 
       // Assert
       await expect.element(page.getByRole('status')).toHaveTextContent('Vorschau wird geladen');
@@ -778,32 +789,140 @@ describe('EmailPreview.svelte', () => {
       // Assert
       await expectContent(canonicalPreview);
       await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
-      await expect
-        .poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0])
-        .toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe(mailTimeZone);
       expect(onPreviewEmail).toHaveBeenCalledTimes(2);
       expect(onPreviewEmail.mock.calls[0][3].aborted).toBe(true);
     },
   );
 
-  it('EmailPreview_MissingTimeZone_Expect_FailureWithoutRequestOrReview', async () => {
+  it('EmailPreview_MissingConfiguredZone_Expect_FailureWithoutRequestOrReview', async () => {
     // Arrange
-    const options = Intl.DateTimeFormat().resolvedOptions();
-    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
-      ...options,
-      timeZone: '',
-    });
     const onPreviewEmail = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
 
     // Act
-    const { onReviewedTimeZone } = renderPreview(mockBookings, onPreviewEmail);
+    const onReviewedTimeZone = vi.fn();
+    render(EmailPreview, {
+      selectedBookings: mockBookings,
+      mailTimeZone: '',
+      onPreviewEmail,
+      onReviewedTimeZone,
+    });
 
     // Assert
     await expect
       .element(page.getByRole('alert'))
-      .toHaveTextContent('Die Browser-Zeitzone fehlt. Bitte lade die Vorschau erneut.');
+      .toHaveTextContent('Die konfigurierte E-Mail-Zeitzone fehlt. Bitte lade die Seite neu.');
     expect(onPreviewEmail).not.toHaveBeenCalled();
     expect(onReviewedTimeZone.mock.calls).toEqual([[null]]);
+  });
+
+  it.each(['pending', 'reviewed'] as const)(
+    'EmailPreview_ConfigZoneChangesWhile%s_Expect_AbortStaleContentAndReviewCurrentMailZone',
+    async (state) => {
+      // Arrange
+      const old = deferPreview();
+      const current = deferPreview();
+      const onPreviewEmail = vi
+        .fn<PreviewEmail>()
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(current.promise);
+      const { rerender, onReviewedTimeZone } = renderPreview(mockBookings, onPreviewEmail);
+      await expect.poll(() => onPreviewEmail.mock.calls.length).toBe(1);
+      if (state === 'reviewed') {
+        old.resolve(canonicalPreview);
+        await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe(mailTimeZone);
+      }
+
+      // Act
+      await rerender({ mailTimeZone: 'Asia/Tokyo' });
+      await expect.poll(() => onPreviewEmail.mock.calls.length).toBe(2);
+      old.resolve(canonicalPreview);
+      await old.promise;
+      await tick();
+
+      // Assert
+      expect(onPreviewEmail.mock.calls[0][3].aborted).toBe(true);
+      expect(onPreviewEmail.mock.calls[1][2]).toBe('Asia/Tokyo');
+      expect(onReviewedTimeZone.mock.calls.at(-1)).toEqual([null]);
+      await expect.element(page.getByTestId('email-preview-body')).not.toBeInTheDocument();
+
+      // Act
+      current.resolve({ ...canonicalPreview, text: 'Current configured mail zone' });
+
+      // Assert
+      await expect
+        .element(page.getByTestId('email-preview-text'))
+        .toHaveTextContent('Current configured mail zone');
+      await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe('Asia/Tokyo');
+    },
+  );
+
+  it.each(['Asia/Tokyo', ''])(
+    'EmailPreview_BrowserZone%s_Expect_ConfiguredMailAndBrowserLocalDetails',
+    async (browserZone) => {
+      // Arrange
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: browserZone,
+      });
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.assigned_time_slot_overwrite = overrideTimestamp;
+      const onPreviewEmail = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
+
+      // Act
+      const { onReviewedTimeZone } = renderPreview([booking], onPreviewEmail);
+
+      // Assert
+      await expectContent(canonicalPreview);
+      await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe(mailTimeZone);
+      expect(onPreviewEmail.mock.calls[0][2]).toBe(mailTimeZone);
+      if (browserZone) {
+        await expect
+          .element(page.getByTestId('email-preview-slot-warning'))
+          .toHaveTextContent(formatAppointmentTimestamp(overrideTimestamp, browserZone));
+      } else {
+        await expect
+          .element(page.getByTestId('email-preview-slot-warning'))
+          .not.toBeInTheDocument();
+      }
+    },
+  );
+
+  it('EmailPreview_IndependentInstances_Expect_SeparateConfiguredMailZonesAndReviews', async () => {
+    // Arrange
+    const firstPreview = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
+    const secondPreview = vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview);
+    const firstReview = vi.fn();
+    const secondReview = vi.fn();
+
+    // Act
+    const first = render(EmailPreview, {
+      selectedBookings: mockBookings,
+      mailTimeZone: 'Europe/Berlin',
+      onPreviewEmail: firstPreview,
+      onReviewedTimeZone: firstReview,
+    });
+    render(EmailPreview, {
+      selectedBookings: mockBookings,
+      mailTimeZone: 'Asia/Tokyo',
+      onPreviewEmail: secondPreview,
+      onReviewedTimeZone: secondReview,
+    });
+
+    // Assert
+    await expect.poll(() => firstReview.mock.calls.at(-1)?.[0]).toBe('Europe/Berlin');
+    await expect.poll(() => secondReview.mock.calls.at(-1)?.[0]).toBe('Asia/Tokyo');
+    expect(firstPreview.mock.calls[0][2]).toBe('Europe/Berlin');
+    expect(secondPreview.mock.calls[0][2]).toBe('Asia/Tokyo');
+
+    // Act
+    await first.rerender({ mailTimeZone: 'America/New_York' });
+
+    // Assert
+    await expect.poll(() => firstReview.mock.calls.at(-1)?.[0]).toBe('America/New_York');
+    expect(secondPreview).toHaveBeenCalledTimes(1);
+    expect(secondReview.mock.calls.at(-1)).toEqual(['Asia/Tokyo']);
   });
 
   it.each(['booking', 'customization', 'retry'] as const)(
@@ -824,9 +943,7 @@ describe('EmailPreview.svelte', () => {
       await expect.poll(() => onPreviewEmail.mock.calls.length).toBe(2);
       current.resolve(canonicalPreview);
       await expectContent(canonicalPreview);
-      await expect
-        .poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0])
-        .toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe(mailTimeZone);
       old.resolve({ subject: 'Stale', html: backendHtmlFixture('<p>Stale</p>'), text: 'Stale' });
       await old.promise;
       await tick();
@@ -852,7 +969,7 @@ describe('EmailPreview.svelte', () => {
         .mockResolvedValueOnce(canonicalPreview)
         .mockReturnValueOnce(replacement.promise);
       const { store, onReviewedTimeZone } = renderPreview(mockBookings, onPreviewEmail);
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const zone = mailTimeZone;
       await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe(zone);
 
       // Act

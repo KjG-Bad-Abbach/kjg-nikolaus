@@ -32,6 +32,19 @@ Test grant additions and removals, restart idempotency and rollback without chan
 Authentication changes can invalidate sessions; preserve user records, password hashes and signing secrets rather than recreating accounts.
 Keep account and deployment setup instructions in the [project setup guide](../../README.md#set-up-the-svelte-admin-portal).
 
+## Config owns the email timezone
+
+`Config.time_zone` is a required native enumeration, with its permitted identifiers and default defined in the [Config schema](../src/api/config/content-types/config/schema.json).
+Schema synchronization adds the field; existing provisioning fills only missing (`null`/absent) values with the schema default.
+It does not replace valid configured values or reinterpret UTC appointment, slot or deadline instants.
+Config backfill can update Config's own modification/publication timestamps, as other default backfills do; unrelated booking and history data must remain unchanged.
+No separate timezone migration or dependency is needed.
+
+Use Content Manager > Config to select the email timezone.
+Confirmation operations reject missing, unlisted or runtime-unsupported values with repair guidance rather than falling back to another zone.
+Clients must refresh configuration and preview after a timezone change; browser-local page dates and inputs keep their existing behavior.
+The [persistence tests](../tests/integration/persistence.test.ts) exercise native document/Content Manager validation, public Config exposure, missing-value backfill and valid-value/timestamp preservation across restart.
+
 ## Verify changes with the disposable tests
 
 Run from `backend/`:
@@ -39,6 +52,7 @@ Run from `backend/`:
 ```sh
 pnpm exec vitest run tests/integration/relationTransition.test.ts --pool=forks --maxWorkers=1
 pnpm exec vitest run tests/integration/appointmentTransition.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/persistence.test.ts --pool=forks --maxWorkers=1
 pnpm test
 pnpm exec tsc --noEmit --incremental false
 ```

@@ -606,6 +606,32 @@ export interface ApiConfigConfig extends Struct.SingleTypeSchema {
     show_search_for_time_slots: Schema.Attribute.Boolean &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<false>;
+    time_zone: Schema.Attribute.Enumeration<
+      [
+        'UTC',
+        'Europe/Berlin',
+        'Europe/London',
+        'Europe/Paris',
+        'Europe/Madrid',
+        'Europe/Rome',
+        'Europe/Athens',
+        'Europe/Istanbul',
+        'America/New_York',
+        'America/Chicago',
+        'America/Denver',
+        'America/Los_Angeles',
+        'America/Sao_Paulo',
+        'Africa/Johannesburg',
+        'Asia/Dubai',
+        'Asia/Kolkata',
+        'Asia/Bangkok',
+        'Asia/Shanghai',
+        'Asia/Tokyo',
+        'Australia/Sydney',
+      ]
+    > &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'Europe/Berlin'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

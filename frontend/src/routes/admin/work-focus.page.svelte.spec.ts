@@ -32,6 +32,7 @@ const data = {
   bookingsError: null,
   configError: null,
   config: {
+    time_zone: 'Europe/Berlin',
     max_time_slots: 1,
     route_planning_deadline: '2000-01-01T00:00:00Z',
     final_deadline: '2099-01-01T00:00:00Z',

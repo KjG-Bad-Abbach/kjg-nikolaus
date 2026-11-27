@@ -37,7 +37,7 @@ flowchart TB
     Flag[Mark confirmation sent]
     Uncertain[Delivery uncertain]
     Results[Per-booking send results]
-    Browser -->|Current IANA zone| Action
+    Browser -->|Configured mail zone| Action
     Action --> Send
     Send --> Reads
     Preview --> Reads
@@ -53,20 +53,21 @@ flowchart TB
     Uncertain --> Results
 ```
 
-`POST /api/booking-confirmations/preview-email` requires native admin authentication and a valid explicit IANA `timeZone` before protected rendering.
+`POST /api/booking-confirmations/preview-email` requires native admin authentication and an explicit `timeZone` matching the current `Config.time_zone` before protected rendering.
 It returns only `{subject,html,text}` and permits incomplete or unassigned bookings without sending email or writing confirmations/history.
 The existing sender retains its assignment eligibility checks and uses the same rendering operation.
 Preview and delivery therefore produce equal content for equal inputs; neither freezes data for a later send.
 
-The pure confirmation renderer overlays only supplied customization fields on saved values; explicit empty strings clear saved overrides or hints.
+The pure confirmation renderer overlays only supplied customization fields on saved values; `null` clears an appointment override, and an empty string clears a hint.
 Shared field-completion checks drive status, warnings, and todos using configured preference counts.
-Assigned slots and configured deadlines use the supplied zone, never an implicit server zone.
+Assigned slots, appointment overrides and configured deadlines use the configured mail zone, never an implicit server zone.
 Rich-text blocks preserve supported formatting and generated lists/buttons while scalar/template text and attributes are escaped and URLs are validated.
 The verification-email caller shares the replacement/rendering wrapper without sharing confirmation-specific parameters or dispatch effects.
 
-The browser's existing send callback now forwards its current formatter-derived zone through the authenticated SvelteKit action, native controller, and service.
+The browser's existing send callback forwards its loaded configured mail zone through the authenticated SvelteKit action, native controller, and service.
 Action results use SvelteKit `deserialize`; authentication/permission errors retain 401/403 with fixed guidance, without forwarding upstream error bodies or replaying sends.
-The browser preview uses the protected canonical-rendering action; iframe load captures the reviewed zone, and a changed or missing browser zone blocks sending until preview refresh.
+The browser preview uses the protected canonical-rendering action; iframe load captures the reviewed mail zone.
+A changed mail zone requires refreshed configuration and preview before dispatch; a differing browser zone does not block sending.
 Delivery renders saved fields; supplied customization values must agree with those fields or receive a pre-dispatch rejection requiring a save and fresh preview.
 Known pre-transport failures are ordinary per-booking failures; errors after transport invocation or unconfirmed sent-flag persistence carry `deliveryUncertain: true` and fixed safe guidance.
 Neither classification retries transport automatically or promises exactly-once delivery.
@@ -75,6 +76,19 @@ It returns only requested sent flags and available confirmation document identit
 Real SMTP, middleware/grants, and deployed database behavior remain unverified.
 The send action validates nested outcomes and projects supported fields before returning success; malformed outcomes use fixed 502 guidance without replay.
 See the implementation plan for verification status; historical test totals and intermediate coverage measurements are omitted here to avoid conflicting status records.
+
+## Email configuration does not change browser-local appointments
+
+`Config.time_zone` is a required native Strapi enum, defaulting to `Europe/Berlin`.
+The [Config schema](../backend/src/api/config/content-types/config/schema.json) owns the allowed values; provisioning fills missing configuration without replacing valid values or rewriting UTC timestamps.
+Missing, unlisted or runtime-unsupported configuration fails actionably before confirmation rendering or delivery.
+Requests retain their explicit `timeZone` field, but it cannot override Config.
+
+Public booking uses its existing Config/options load; authenticated pages use the layout's whitelisted Config projection.
+One shared notice compares the mounted browser's zone identifier with the configured mail zone and names both when they differ.
+It uses existing loaded data, stays absent during SSR and on the public admin login, and does not restrict booking or editing.
+Slot labels, grouping, summaries and date/time inputs remain browser-local; only rendered email content uses the configured mail zone.
+Deadlines remain absolute instant comparisons.
 
 ## Native authentication keeps verification server-side
 
@@ -141,7 +155,7 @@ Assignment interaction state belongs to the page instance; its protected action 
 ## Shared data drives deadline cards and work hints
 
 Every authenticated admin page shows the same two deadline cards; login does not read protected business data or show the cards.
-The configuration projection contains `max_time_slots`, nullable `route_planning_deadline` and `final_deadline`, and `usesDefaultTemplates`.
+The configuration projection contains `max_time_slots`, `time_zone`, nullable `route_planning_deadline` and `final_deadline`, and `usesDefaultTemplates`.
 Raw email templates, tokens and transport settings remain server-side.
 Missing or invalid dates become unavailable independently, so an unavailable final deadline does not invalidate a known planning cutoff.
 Booking and configuration failures retain distinct errors and preserve healthy resources; counts become unknown rather than a successful empty collection.
@@ -153,6 +167,7 @@ Successful empty collections remain neutral; they do not prove work complete.
 
 The layout owns one mounted, context-scoped clock shared by cards, table phases and existing edit gates.
 Dates remain neutral during SSR and use the mounted browser's IANA time zone.
+If browser-zone detection is unavailable, deadline dates show a timezone-unavailable/reload message instead of guessing a zone; countdowns, status and permission gates still use UTC instants.
 Upcoming deadlines are blue; elapsed deadlines are grey and labelled `abgelaufen`, never green merely because time passed.
 Family editing closes at the cutoff; the existing admin assignment gate still opens strictly after the planning cutoff.
 The final deadline adds no assignment or email-send restriction.
@@ -197,7 +212,7 @@ Artifact-only tests copy `build/`, `package.json`, and the entrypoint without de
 
 ## Native sessions have bounded guarantees
 
-Use the approved [authentication contract](../tasks/0005-admin-booking-management.md#authentication-and-time-zone-contracts) for lifetimes, cookie policy, cleanup scope, and failure handling.
+Use the approved [authentication contract](../tasks/0005-admin-booking-management.md#authentication-and-time-zone-contracts) for lifetimes, cookie policy, cleanup scope, and failure handling; [route planning](../tasks/0014-route-planning-and-team-assignment.md#phase-1-email-timezone-and-browser-mismatch-notice) owns the current mail-zone contract.
 Native idle activity means successful refresh-token rotation, not continuous user presence.
 Already-issued access tokens remain independently valid until their expiry after logout or refresh-session expiry.
 Concurrent native refreshes can reject a request or create additional records; there is no custom cross-request rotation coordinator.
@@ -303,7 +318,7 @@ Any database-write failure rolls back the transaction.
 Unchanged confirmation fields retain their sent flag and identity without a change-history entry.
 The public booking history path remains unchanged; confirmation content rendering now follows the shared pipeline described above.
 
-The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines wrapped assignment/customization patches and omitted-versus-empty semantics.
+The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines wrapped assignment/customization patches and omitted-versus-null override semantics.
 The controller derives the actor from authenticated native user state; callers cannot supply actor, sent flag, rich-hint fields, or a replacement booking through this operation.
 Successful responses use Strapi's sanitized `{data,meta}` envelope with confirmation/slot identity and sent status.
 Missing authentication, non-admin access, invalid input/configuration, missing records, capacity rejection, and unexpected failures have distinct safe responses.
@@ -326,7 +341,7 @@ The approved obsolete store transport/batch, standalone reset/browser-confirm, a
 The action compares the page's captured `expectedOwnerId` with the authenticated user before forwarding a write; a mismatch returns 409 without revoking the current session.
 Per-field edit identities prevent an older acknowledgment from clearing newer input or replaying an already-acknowledged sibling field.
 The selection context retains only unsynced customization fields; the page's canonical booking array owns acknowledged fields and sent status through its wizard binding.
-Customizer values and preview warnings fall back to that canonical data, with explicit empty edits taking precedence.
+Customizer values and preview warnings fall back to that canonical data, with explicit clearing edits taking precedence.
 Accepted typing leaves the native control value and caret alone; rejected or approval-pending input restores the controlled display.
 Pending, saving, success, and actionable failure feedback follow the scheduler, and preview/send navigation waits for a successful flush of queued and in-flight writes.
 Failed saves remain retryable without silently clearing the sent flag or newer input.

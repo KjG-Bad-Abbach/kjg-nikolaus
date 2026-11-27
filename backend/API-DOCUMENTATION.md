@@ -76,6 +76,12 @@ Do not assume a full populated booking is returned.
 
 ## Preview returns canonical content without saving or sending
 
+`GET /api/config` exposes `time_zone` alongside existing public Config fields.
+The native Config schema defines the 20 permitted identifiers and default `Europe/Berlin`; choose the email timezone in Content Manager > Config.
+Native Content Manager and document writes reject null, blank and unlisted values.
+Startup fills only missing values from the schema default and preserves valid settings and existing appointment/deadline instants.
+Browser-local page dates and inputs remain independent of this email setting.
+
 `POST /api/booking-confirmations/preview-email` accepts an unwrapped body:
 
 ```json
@@ -90,12 +96,12 @@ Do not assume a full populated booking is returned.
 ```
 
 - `bookingId`: required booking document ID.
-- `timeZone`: required explicit valid browser IANA time zone; missing/invalid values are rejected, never replaced with the server's local zone.
+- `timeZone`: required explicit IANA identifier matching the current DB `Config.time_zone`; it cannot override Config or fall back to the server/browser zone.
 - `customization`: optional object containing only the nullable appointment timestamp and plain-text hint described above.
 
 Preview/send identifiers accept letters, digits, underscores, and hyphens; unknown body/customization fields are rejected.
 Preview overlays supplied customization in memory using the same omitted/null rules as saved customization.
-Override timestamps render with the full German weekday, zero-padded date including year, and 24-hour time in the supplied zone.
+Override timestamps render with the full German weekday, zero-padded date including year, and 24-hour time in the configured email zone.
 An unset override falls back to the original slot's existing format; malformed stored overrides require repair rather than appearing as raw text or silently falling back.
 Incomplete or unassigned bookings are allowed; a missing booking returns 404.
 The operation reads booking/configuration/CSS and returns the canonical renderer's output, without email dispatch or confirmation/history writes.
@@ -111,8 +117,12 @@ The operation reads booking/configuration/CSS and returns the canonical renderer
 This response illustrates the three string fields, not exact generated markup.
 Equal rendering inputs produce equal subject, HTML, and text for preview and delivery.
 Preview is informational, not a snapshot or content lock: later dispatch rereads current saved booking, assignment, customization, and configuration.
-The admin UI captures the reviewed preview's zone and requires preview refresh if the browser zone changes.
-The backend validates the supplied zone but does not bind requests to a prior preview.
+The admin UI captures the reviewed preview's mail zone and requires refreshed data/preview if that setting changes.
+The backend rereads Config for every operation, checks enum membership and runtime support, and requires request-zone equality before booking reads or transport.
+Missing, unlisted or runtime-unsupported `Config.time_zone` produces actionable repair guidance; a stale request requires refreshed configuration and preview.
+Malformed or runtime-unsupported request zones return 400.
+With a valid request zone, Config/stale-zone failures return 400 for preview and an ordinary failure for every requested booking on send, without transport or sent/history writes.
+The backend does not bind requests to a prior preview.
 
 ## Send returns one outcome per booking
 
@@ -209,7 +219,7 @@ Missing/empty templates use built-in defaults and emit a backend warning; previe
 
 Configuration also supplies `external_frontend_url` for booking links from backend `EXTERNAL_FRONTEND_URL`, positive integer `max_time_slots` for completion rules, and `route_planning_deadline`/`final_deadline` for displayed deadlines.
 The Config API supplies `external_api_base_url` from backend `PUBLIC_EXTERNAL_API_BASE_URL`.
-Assigned-slot and deadline dates use the request's zone; stored timestamp instants are unchanged.
+Assigned-slot, override and deadline dates use `Config.time_zone`; stored timestamp instants are unchanged.
 See [canonical rendering, escaping, and preview isolation](../docs/admin-booking-management.md#preview-and-delivery-share-canonical-content) for rendering and security boundaries.
 Untrusted scalar text is escaped, hint newlines remain line breaks, generated structural placeholders retain supported formatting, and URLs are validated.
 Render preview HTML only inside the documented isolated sandbox, not directly in the admin document.

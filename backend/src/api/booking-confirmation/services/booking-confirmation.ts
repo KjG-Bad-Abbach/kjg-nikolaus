@@ -10,6 +10,7 @@ import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointme
 import {
   ConfirmationInputError,
   ConfirmationNotFoundError,
+  configuredConfirmationTimeZone,
   hasMissingConfirmationTemplates,
   normalizeConfirmationAppointment,
   renderConfirmationEmail,
@@ -29,10 +30,16 @@ interface SendConfirmationEmailsResponse {
   results: Record<string, SendEmailResult>;
 }
 
-async function readConfig(strapi: Core.Strapi): Promise<any> {
+async function readConfig(strapi: Core.Strapi, timeZone: string): Promise<any> {
   // Fetch config once for all emails.
   const config = await strapi.documents('api::config.config').findFirst();
   if (!config) throw new Error('Config not found');
+  const configuredTimeZone = configuredConfirmationTimeZone(config.time_zone);
+  if (timeZone !== configuredTimeZone) {
+    throw new ConfirmationInputError(
+      'Request timeZone differs from current Config.time_zone. Refresh configuration data and preview before sending.'
+    );
+  }
   if (hasMissingConfirmationTemplates(config)) {
     strapi.log.warn('Confirmation email templates missing; using default content.');
   }
@@ -83,14 +90,13 @@ export default factories.createCoreService(
       params: PreviewConfirmationParams
     ): Promise<{ subject: string; html: string; text: string }> {
       validatePreviewConfirmation(params);
-      const config = await readConfig(strapi);
+      const config = await readConfig(strapi, params.timeZone);
       const booking = await readBooking(strapi, params.bookingId);
       if (!booking) throw new ConfirmationNotFoundError('Booking not found');
       return renderConfirmationEmail(
         booking,
         params.customization ?? {},
         config,
-        params.timeZone,
         readMailCss(strapi),
         strapi.service('api::config.config').getBookingUrl(booking.documentId)
       );
@@ -103,9 +109,12 @@ export default factories.createCoreService(
       const results: SendConfirmationEmailsResponse['results'] = Object.create(null);
       let config;
       try {
-        config = await readConfig(strapi);
-      } catch {
-        const failure = sendFailure(strapi, false);
+        config = await readConfig(strapi, params.timeZone);
+      } catch (error) {
+        const failure =
+          error instanceof ConfirmationInputError
+            ? { success: false, error: error.message }
+            : sendFailure(strapi, false);
         for (const bookingId of params.bookingIds) results[bookingId] = failure;
         return { results };
       }
@@ -159,7 +168,6 @@ export default factories.createCoreService(
             booking,
             {},
             config,
-            params.timeZone,
             css,
             strapi.service('api::config.config').getBookingUrl(booking.documentId)
           );

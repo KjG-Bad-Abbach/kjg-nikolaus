@@ -74,6 +74,7 @@ async function emailClient(backend: AdminHttpBackend): Promise<{
 test('SendEmails_PartialFailureAndRetry_Expect_PersistedSuccessesAndOnlyRequestedDispatches', async () => {
   // Arrange
   const scenario = createAdminScenario();
+  scenario.config.time_zone = 'Asia/Tokyo';
   scenario.sendResults['admin-booking-grace'] = { success: false, error: 'Known render failure' };
   const backend = await startAdminHttpBackend(scenario, 0);
   try {
@@ -140,6 +141,54 @@ test('SendEmails_PartialFailureAndRetry_Expect_PersistedSuccessesAndOnlyRequeste
     await backend.close();
   }
 });
+
+for (const [path, staleStatus] of [
+  ['preview-email', 400],
+  ['send-emails', 200],
+] as const) {
+  test(`EmailFixture_${path}_Expect_StaleConfiguredZoneRejectedBeforeDispatch`, async () => {
+    // Arrange
+    const scenario = createAdminScenario();
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+      const bookingIds = ['admin-booking-grace', 'admin-booking-zoe'];
+      const error =
+        'Request timeZone differs from current Config.time_zone. Refresh configuration data and preview before sending.';
+      const inputs =
+        path === 'preview-email'
+          ? { bookingId: 'admin-booking-grace' }
+          : { bookingIds, customizations: {} };
+      backend.command({ action: 'mail-zone', timeZone: 'Asia/Tokyo' });
+
+      // Act
+      const stale = await client.post(path, { ...inputs, timeZone: 'Europe/Berlin' });
+
+      // Assert
+      assert.equal(stale.status, staleStatus);
+      const outcome = await stale.json();
+      if (path === 'preview-email') {
+        assert.equal(outcome.error.message, error);
+      } else {
+        assert.deepEqual(outcome, {
+          results: Object.fromEntries(bookingIds.map((id) => [id, { success: false, error }])),
+        });
+      }
+      const snapshot = backend.command({ action: 'snapshot' });
+      assert.deepEqual(snapshot.deliveries, []);
+      assert.deepEqual(snapshot.bookings, scenario.bookings);
+      assert.deepEqual(snapshot.violations, []);
+
+      // Act
+      const current = await client.post(path, { ...inputs, timeZone: 'Asia/Tokyo' });
+
+      // Assert
+      assert.equal(current.status, 200);
+    } finally {
+      await backend.close();
+    }
+  });
+}
 
 for (const outcome of [
   'disconnect',
@@ -216,6 +265,7 @@ for (const [failure, error] of [
 test('SendEmails_UnsavedCustomization_Expect_KnownFailureUntilSavedValuesAgree', async () => {
   // Arrange
   const scenario = createAdminScenario();
+  scenario.config.time_zone = 'Asia/Tokyo';
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
   const backend = await startAdminHttpBackend(scenario, 0);
   try {
@@ -640,6 +690,7 @@ for (const rejection of ['role', 'deadline'] as const) {
 test('email fixture returns rich-text configuration and canned canonical triples without changing bookings', async () => {
   // Arrange
   const scenario = createAdminScenario();
+  scenario.config.time_zone = 'Asia/Tokyo';
   scenario.bookings[1].confirmation = {
     ...scenario.bookings[0].confirmation!,
     id: 902,
@@ -658,7 +709,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
     const customization = { assigned_time_slot_overwrite: null, additional_hint_text: 'A\nB' };
     // Act
     const config = await fetch(
-      `${backend.baseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template`,
+      `${backend.baseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
       { headers: { Authorization: `Bearer ${client.jwt}` } },
     );
     const preview = await client.post('preview-email', {
@@ -673,7 +724,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
     assert.deepEqual(await preview.json(), scenario.previews['admin-booking-grace']);
     assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
     backend.command({ action: 'fail', failure: { stage: 'preview', outcome: 503, once: true } });
-    const inputs = { bookingId: 'admin-booking-linus', timeZone: 'Europe/Berlin' };
+    const inputs = { bookingId: 'admin-booking-linus', timeZone: scenario.config.time_zone };
     assert.equal((await client.post('preview-email', inputs)).status, 503);
     assert.deepEqual(
       await (await client.post('preview-email', inputs)).json(),

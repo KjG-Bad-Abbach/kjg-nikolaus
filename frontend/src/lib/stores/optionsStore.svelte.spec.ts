@@ -9,6 +9,7 @@ describe('optionsStore', () => {
 
   it('should have default values', () => {
     expect(optionsStore.id).toBe(null);
+    expect(optionsStore.time_zone).toBeNull();
     expect(optionsStore.show_search_for_time_slots).toBe(false);
     expect(optionsStore.max_time_slots).toBe(3);
     expect(optionsStore.route_planning_deadline).toBeNull();
@@ -21,11 +22,13 @@ describe('optionsStore', () => {
   it('should update individual options', () => {
     optionsStore.update({
       id: '123',
+      time_zone: 'Asia/Tokyo',
       show_search_for_time_slots: true,
       max_time_slots: 5,
     });
 
     expect(optionsStore.id).toBe('123');
+    expect(optionsStore.time_zone).toBe('Asia/Tokyo');
     expect(optionsStore.show_search_for_time_slots).toBe(true);
     expect(optionsStore.max_time_slots).toBe(5);
   });
@@ -97,6 +100,7 @@ describe('optionsStore', () => {
     // Arrange
     optionsStore.update({
       id: '789',
+      time_zone: 'Europe/Berlin',
       show_search_for_time_slots: true,
       max_time_slots: 10,
       route_planning_deadline: new SvelteDate('2024-12-05T23:59:59+01:00'),
@@ -108,6 +112,7 @@ describe('optionsStore', () => {
 
     // Assert
     expect(optionsStore.id).toBe(null);
+    expect(optionsStore.time_zone).toBeNull();
     expect(optionsStore.show_search_for_time_slots).toBe(false);
     expect(optionsStore.max_time_slots).toBe(3);
     expect(optionsStore.route_planning_deadline).toBeNull();

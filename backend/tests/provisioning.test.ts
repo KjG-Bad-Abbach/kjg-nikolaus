@@ -6,6 +6,7 @@ import { ParameterReplacer } from "@/utils/ParameterReplacer";
 import { RichTextBlocksToHtmlRenderer } from "@/utils/RichTextBlocksToHtmlRenderer";
 import { RichTextBlocksToMarkdownRenderer } from "@/utils/RichTextBlocksToMarkdownRenderer";
 import defaultEmailTemplates from "@/locales/de.json";
+import configSchema from "../src/api/config/content-types/config/schema.json";
 
 vi.mock("@strapi/strapi", () => ({
   factories: {
@@ -211,6 +212,34 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("bootstrap", () => {
+  it.each([undefined, null, "Asia/Tokyo", "", "Europe/Zurich"])(
+    "bootstrap_ConfiguredZone%j_Expect_MissingOnlySchemaDefaultAndNoRestartWrite",
+    async (timeZone) => {
+      // Arrange
+      const { strapi, configs } = createHarness();
+      await lifecycle.bootstrap({ strapi });
+      await configs.update({ data: { time_zone: timeZone } });
+      const original = await configs.findFirst();
+      configs.update.mockClear();
+      // Act
+      await lifecycle.bootstrap({ strapi });
+      await lifecycle.bootstrap({ strapi });
+      // Assert
+      const missing = timeZone === undefined || timeZone === null;
+      expect(await configs.findFirst()).toEqual({
+        ...original,
+        time_zone: missing
+          ? configSchema.attributes.time_zone.default
+          : timeZone,
+      });
+      expect(configs.update).toHaveBeenCalledTimes(missing ? 1 : 0);
+      if (missing)
+        expect(configs.update).toHaveBeenCalledWith({
+          documentId: "config-document",
+          data: { time_zone: configSchema.attributes.time_zone.default },
+        });
+    }
+  );
   it.each([
     "Invalid encrypted value format",
     "Unsupported encryption version: ciphertext-secret-sentinel",
@@ -533,6 +562,7 @@ describe("bootstrap", () => {
         data: expect.objectContaining({
           api_token: "browser-public-test-token",
           max_time_slots: 3,
+          time_zone: "Europe/Berlin",
           show_search_for_time_slots: false,
           ...defaultEmailTemplates,
         }),
@@ -618,6 +648,7 @@ describe("bootstrap", () => {
     const existing = {
       documentId: "existing-config",
       max_time_slots: 1,
+      time_zone: "Asia/Tokyo",
       api_token: "existing-browser-token",
       route_planning_deadline: "2099-12-01T00:00:00.000Z",
       final_deadline: "2099-12-05T00:00:00.000Z",

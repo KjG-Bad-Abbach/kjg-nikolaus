@@ -1,8 +1,10 @@
-import type { Core } from "@strapi/strapi";
+import type { Core, Data } from "@strapi/strapi";
 import configSchema from "./api/config/content-types/config/schema.json";
 import { selectConfigTextDefaults } from "./utils/ConfigTextDefaults";
 
 const TOKEN_NAME = "Booking frontend";
+const DEFAULT_TIME_ZONE = configSchema.attributes.time_zone
+  .default as Data.ContentType<"api::config.config">["time_zone"];
 const CONFIG_FIND_ACTION = "api::config.config.find";
 const TOKEN_PERMISSIONS = [
   CONFIG_FIND_ACTION,
@@ -144,6 +146,7 @@ export async function provision(strapi: Core.Strapi): Promise<void> {
         data: {
           ...selectConfigTextDefaults({}),
           api_token: tokenKey,
+          time_zone: DEFAULT_TIME_ZONE,
           max_time_slots: configSchema.attributes.max_time_slots.default,
           show_search_for_time_slots:
             configSchema.attributes.show_search_for_time_slots.default,
@@ -151,6 +154,9 @@ export async function provision(strapi: Core.Strapi): Promise<void> {
       });
     } else if (current) {
       const missingValues = {
+        ...(current.time_zone == null && {
+          time_zone: DEFAULT_TIME_ZONE,
+        }),
         ...(emptyConfigKey && tokenKey && { api_token: tokenKey }),
         ...Object.fromEntries(
           Object.entries(selectConfigTextDefaults(current)).filter(

@@ -14,7 +14,11 @@ const user = {
   email: 'admin@example.com',
   role: { id: 2, type: 'admin', name: 'Admin' },
 };
-const configuration = { max_time_slots: 2, route_planning_deadline: '2026-12-01T12:00:00Z' };
+const configuration = {
+  time_zone: 'Europe/Berlin',
+  max_time_slots: 2,
+  route_planning_deadline: '2026-12-01T12:00:00Z',
+};
 const businessConfig = { ...configuration, final_deadline: null, usesDefaultTemplates: true };
 const slot = {
   id: 95,
@@ -106,7 +110,7 @@ describe('admin layout server load', () => {
       logoutUnconfirmed: false,
     });
     expect(vi.mocked(event.fetch).mock.calls[2][0]).toBe(
-      `${origin}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template`,
+      `${origin}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
     );
   });
 

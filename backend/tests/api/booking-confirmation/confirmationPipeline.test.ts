@@ -61,6 +61,7 @@ function setup(): any {
     },
   };
   const config = {
+    time_zone: timeZone,
     max_time_slots: 2,
     route_planning_deadline: '2026-03-29T01:30:00.000Z',
     final_deadline: '2026-10-25T01:30:00.000Z',
@@ -287,6 +288,111 @@ describe('Canonical confirmation pipeline', () => {
       }
     }
   );
+
+  it.each([undefined, null, '', ' Europe/Berlin ', 'Europe/Zurich', 12])(
+    'PreviewAndSend_InvalidConfiguredZone%j_Expect_ActionableFailureBeforeBookingReads',
+    async (zone) => {
+      // Arrange
+      const f = setup();
+      f.config.time_zone = zone;
+      const preview = f.context({ bookingId: 'booking', timeZone });
+      // Act
+      await f.controller.previewEmail(preview);
+      const sent = await f.service.sendConfirmationEmails({
+        bookingIds: ['booking', 'other'],
+        timeZone,
+      });
+      // Assert
+      const error = expect.stringMatching(/Config.time_zone.*Content Manager.*Config/);
+      expect(preview.badRequest).toHaveBeenCalledWith(error);
+      expect(sent.results).toEqual({
+        booking: { success: false, error },
+        other: { success: false, error },
+      });
+      expect(f.findOne).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['Europe/Berlin', 'Asia/Tokyo'])(
+    'PreviewAndSend_RuntimeUnsupportedConfiguredZoneRequest%s_Expect_ActionableFailureWithoutTransport',
+    async (requestZone) => {
+      // Arrange
+      const f = setup();
+      f.config.time_zone = 'Asia/Tokyo';
+      const NativeDateTimeFormat = Intl.DateTimeFormat;
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
+        if (options?.timeZone === 'Asia/Tokyo') throw new RangeError('Unsupported zone');
+        return new NativeDateTimeFormat(locale, options);
+      } as typeof Intl.DateTimeFormat);
+      // Act
+      const preview = f.service.previewConfirmation({
+        bookingId: 'booking',
+        timeZone: requestZone,
+      });
+      // Assert
+      await expect(preview).rejects.toThrow(/Config.time_zone.*runtime.*supported/i);
+      // Act
+      const sent = f.service.sendConfirmationEmails({
+        bookingIds: ['booking'],
+        timeZone: requestZone,
+      });
+      // Assert
+      if (requestZone === 'Asia/Tokyo')
+        await expect(sent).rejects.toThrow(/Config.time_zone.*runtime.*supported/i);
+      else
+        expect((await sent).results.booking).toEqual({
+          success: false,
+          error: expect.stringMatching(/Config.time_zone.*runtime.*supported/i),
+        });
+      expect(f.findOne).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it('PreviewAndSend_ZoneChangedAfterPreview_Expect_RefreshRequiredWithoutEffectsUntilMatchingRequest', async () => {
+    // Arrange
+    const f = setup();
+    await f.service.previewConfirmation({ bookingId: 'booking', timeZone });
+    const original = structuredClone(f.booking);
+    f.config.time_zone = 'Asia/Tokyo';
+    f.findOne.mockClear();
+    // Act
+    const stalePreview = f.service.previewConfirmation({ bookingId: 'booking', timeZone });
+    const staleSend = await f.service.sendConfirmationEmails({
+      bookingIds: ['booking'],
+      timeZone,
+    });
+    // Assert
+    await expect(stalePreview).rejects.toThrow(/timeZone.*Config.time_zone.*refresh.*preview/i);
+    expect(staleSend.results.booking).toEqual({
+      success: false,
+      error: expect.stringMatching(/timeZone.*Config.time_zone.*refresh.*preview/i),
+    });
+    expect(f.findOne).not.toHaveBeenCalled();
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+    expect(f.booking).toEqual(original);
+    // Act
+    const refreshed = await f.service.previewConfirmation({
+      bookingId: 'booking',
+      timeZone: f.config.time_zone,
+    });
+    const sent = await f.service.sendConfirmationEmails({
+      bookingIds: ['booking'],
+      timeZone: f.config.time_zone,
+    });
+    // Assert
+    expect(sent.results.booking).toEqual({ success: true });
+    expect(refreshed.text).toContain('Montag 07.12.2026 um 03:30 Uhr');
+    expect(f.send).toHaveBeenCalledExactlyOnceWith({
+      to: 'alex@example.invalid',
+      ...refreshed,
+    });
+    expect(f.booking).toEqual(original);
+  });
 
   it.each(
     ['After sunset', '', '2026-02-30T18:30:00Z', '2026-12-06T18:30'].flatMap((value) =>
@@ -657,36 +763,56 @@ describe('Canonical confirmation pipeline', () => {
     }
   );
 
-  it.each([
+  it.each(
     [
-      'Asia/Tokyo',
-      '2026-12-05T23:30:00.000Z',
-      'Sonntag 6.12. um 08:30 Uhr',
-      '29.03.2026 10:30 Uhr',
-    ],
-    [
-      'America/New_York',
-      '2026-03-08T07:30:00.000Z',
-      'Sonntag 8.3. um 03:30 Uhr',
-      '28.03.2026 21:30 Uhr',
-    ],
-    [
-      'Europe/Berlin',
-      '2026-03-29T01:30:00.000Z',
-      'Sonntag 29.3. um 03:30 Uhr',
-      '29.03.2026 03:30 Uhr',
-    ],
-  ])(
-    'PreviewAndSend_Zone%s_Expect_SlotAndDeadlineInstantAgreement',
-    async (zone, start, slot, deadline) => {
+      [
+        'Asia/Tokyo',
+        '2026-12-05T23:30:00.000Z',
+        'Sonntag 6.12. um 08:30 Uhr',
+        '29.03.2026 10:30 Uhr',
+        'Montag 07.12.2026 um 03:30 Uhr',
+      ],
+      [
+        'America/New_York',
+        '2026-03-08T07:30:00.000Z',
+        'Sonntag 8.3. um 03:30 Uhr',
+        '28.03.2026 21:30 Uhr',
+        'Sonntag 06.12.2026 um 13:30 Uhr',
+      ],
+      [
+        'Europe/Berlin',
+        '2026-03-29T01:30:00.000Z',
+        'Sonntag 29.3. um 03:30 Uhr',
+        '29.03.2026 03:30 Uhr',
+        'Sonntag 06.12.2026 um 19:30 Uhr',
+      ],
+    ].flatMap(([zone, start, slot, deadline, overwrite]) =>
+      ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'].flatMap((serverZone) =>
+        [null, '2026-12-06T18:30:00.000Z'].map((appointment) => ({
+          zone,
+          start,
+          slot,
+          deadline,
+          serverZone,
+          appointment,
+          expected: appointment ? overwrite : slot,
+        }))
+      )
+    )
+  )(
+    'PreviewAndSend_ConfiguredZone$zoneServer$serverZoneOverride$appointment_Expect_InstantAgreement',
+    async ({ zone, start, slot, deadline, serverZone, appointment, expected }) => {
       // Arrange
       const f = setup();
+      vi.stubEnv('TZ', serverZone);
+      f.config.time_zone = zone;
       f.booking.confirmation.assigned_time_slot.start = start;
-      f.booking.confirmation.assigned_time_slot_overwrite = null;
+      f.booking.confirmation.assigned_time_slot_overwrite = appointment;
+      const original = structuredClone(f.booking);
       const ctx = f.context({
         bookingId: 'booking',
         timeZone: zone,
-        customization: { assigned_time_slot_overwrite: null },
+        customization: { assigned_time_slot_overwrite: appointment },
       });
       // Act
       await f.controller.previewEmail(ctx);
@@ -694,13 +820,15 @@ describe('Canonical confirmation pipeline', () => {
         f.context({
           bookingIds: ['booking'],
           timeZone: zone,
-          customizations: { booking: { assigned_time_slot_overwrite: null } },
+          customizations: { booking: { assigned_time_slot_overwrite: appointment } },
         })
       );
       // Assert
       expect(ctx.body.text).toContain(slot);
+      expect(ctx.body.text).toContain(expected);
       expect(ctx.body.text).toContain(deadline);
       expect(f.send.mock.calls[0][0]).toMatchObject(ctx.body);
+      expect(f.booking).toEqual(original);
     }
   );
 
@@ -929,7 +1057,13 @@ describe('Canonical confirmation pipeline', () => {
       f.booking,
       customization,
       f.config,
-      timeZone,
+      'body { color: blue }',
+      'https://booking.example.invalid/?id=booking'
+    );
+    const otherZone = renderConfirmationEmail(
+      f.booking,
+      customization,
+      freeze({ ...f.config, time_zone: 'Asia/Tokyo' }),
       'body { color: blue }',
       'https://booking.example.invalid/?id=booking'
     );
@@ -937,12 +1071,13 @@ describe('Canonical confirmation pipeline', () => {
       f.booking,
       customization,
       f.config,
-      timeZone,
       'body { color: blue }',
       'https://booking.example.invalid/?id=booking'
     );
     // Assert
     expect(second).toEqual(first);
+    expect(otherZone.text).toContain('Montag 07.12.2026 um 03:30 Uhr');
+    expect(first.text).toContain('Sonntag 06.12.2026 um 19:30 Uhr');
     expect(first.html).toContain('body { color: blue }');
     expect(f.strapi.documents).not.toHaveBeenCalled();
     expect(f.send).not.toHaveBeenCalled();
