@@ -158,3 +158,52 @@ As a maintainer I want application-owned backend sources exercised by existing a
 - **Given:** The expanded inventory and existing per-file coverage floors.
   - **When:** The normal backend test command runs existing and new tests.
   - **Then:** Coverage gates pass without lowering thresholds, rewriting counters or adding factory-only assertions; documentation identifies the measured scope without claiming coverage of Strapi internals.
+
+<a id="fu-009"></a>
+
+# Task Description
+
+- **FU-009 — Consistent planning and communication across device timezones**
+- **Status:** Deferred by user decision; initial scope uses browser-local UI/input, configured-zone emails and non-blocking mismatch notices.
+- **Source:** [Route-planning plan](0014-route-planning-and-team-assignment.md) and [team handoff](0015-team-markdown-handoff.md).
+
+As an administrator I want an unambiguous appointment and team-day interpretation across device timezones so that working from another timezone does not unintentionally change visits or confuse families.
+
+## Proposed direction
+
+Use the configured email IANA timezone as the planning timezone across the portal, team-day grouping, public slot information and confirmation emails.
+Viewing or editing from a device in another timezone must not change the intended planning time or reschedule a saved UTC instant.
+
+Use `@js-temporal/polyfill` to interpret entered local date/time values in the planning timezone and convert them to UTC before writing Strapi `datetime` fields.
+Label the planning timezone where times are entered or displayed, and retain it alongside the UTC instant where needed to preserve the appointment's local scheduling context.
+
+## Acceptance criteria
+
+- **Given:** An administrator's device timezone differs from the configured email timezone.
+  - **When:** A visit is edited and its confirmation is prepared.
+  - **Then:** A defined timezone contract keeps the intended appointment unambiguous across portal and mail, beyond merely warning about the difference.
+- **Given:** Daily teams and saved UTC appointments viewed by administrators in different device timezones.
+  - **When:** A saved plan is opened or an allocation is changed.
+  - **Then:** Team-day interpretation is defined consistently; viewing from another timezone alone never reschedules a stored instant.
+- **Given:** A family's device timezone differs from the configured email timezone.
+  - **When:** The family compares public slot information with its confirmation.
+  - **Then:** The relationship between displayed clock times and the same actual appointment is explicit and consistent, with existing UTC data preserved.
+
+<a id="fu-010"></a>
+
+# Task Description
+
+- **FU-010 — Support more configured timezones**
+- **Status:** Deferred; initial scope retains the native Strapi enum with 20 zones.
+- **Source:** [Email timezone configuration](0014-route-planning-and-team-assignment.md#phase-1-email-timezone-and-browser-mismatch-notice).
+
+As an administrator I want to configure email timezones beyond the initial 20 so that events in additional regions use their intended local time.
+
+## Acceptance criteria
+
+- **Given:** A required IANA timezone outside the initial enum.
+  - **When:** Configured timezone support is expanded.
+  - **Then:** The additional supported zone can be saved and used consistently in confirmation preview and delivery.
+- **Given:** Existing configured zones, saved UTC appointments and team calendar labels.
+  - **When:** Expanded support is introduced and the application restarts.
+  - **Then:** Existing values and defaults remain unchanged; invalid or runtime-unsupported zones still produce actionable errors rather than silent substitution.
