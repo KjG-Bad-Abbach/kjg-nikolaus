@@ -97,6 +97,10 @@ describe('AssignmentPage SSR', () => {
       },
     };
     const props = {
+      timeSlots: [],
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: (): void => {},
       bookings: [booking],
       timeSlotId: 'slot-a',
       assignments: new Map([['booking-a', 'slot-a']]),

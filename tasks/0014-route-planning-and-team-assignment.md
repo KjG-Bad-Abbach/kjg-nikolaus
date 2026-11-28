@@ -188,17 +188,19 @@ Goal: Administrators can compare addresses and deliberately schedule exceptions 
 
 #### Acceptance criteria (AC)
 
-- [ ] Slot rows show the existing null-safe family name and full available address, with missing address parts clearly indicated.
-- [ ] A notes-present cue and read-only booking-details disclosure expose preferences and all parent-entered visit information during planning, before export.
-- [ ] Within each slot, visits sort by village, street and natural house-number order, with stable name/document-ID tie-breaking.
-- [ ] Browser-local day grouping, chronological slot order, shared desktop slot rows, mobile day-major layout and cross-slot family highlighting match their mapped siblings.
-- [ ] An explicit per-booking slot chooser offers all existing slots and marks family preferences; an out-of-preference assignment requires approval before staging a save.
-- [ ] A booking assigned outside its preferences remains visible in its assigned slot and its original preference slots; all copies share one assignment state.
-- [ ] Bookings without preferred slots appear in an initially collapsed supplementary section with names, addresses and the same explicit slot-assignment controls; scheduled ones also appear in their assigned slot.
-- [ ] The supplementary section is not the main workflow, and leaving its bookings unassigned is supported; the page distinguishes these cases from remaining preferred-slot work.
-- [ ] Compact unique-booking counts distinguish preferred-slot work remaining, optional no-preference bookings and flagged assignments, with jump/reveal actions within the existing grid.
-- [ ] Existing deadline, autosave, retry, pending-navigation and already-sent-confirmation safeguards match their mapped siblings.
-- [ ] Existing grid tests establish the baseline; behavioral coverage verifies details access, unique counts/reveal, address ordering, repeated booking identity, out-of-preference approval/cancellation and supplementary bookings before/after assignment and unassignment.
+- [x] Slot rows show the existing null-safe family name and full available address, with missing address parts clearly indicated.
+- [x] A notes-present cue and read-only booking-details disclosure expose preferences and all parent-entered visit information during planning, before export.
+- [x] Read-only details remain accessible before the planning deadline; the existing warning stays visible and assignment controls remain disabled with their handler/server gates intact.
+- [x] Within each slot, visits sort by village, street and natural house-number order, with stable name/document-ID tie-breaking.
+- [x] Browser-local day grouping, chronological slot order, shared desktop slot rows, mobile day-major layout and cross-slot family highlighting match their mapped siblings.
+- [x] An explicit per-booking slot chooser offers all existing slots and marks family preferences; assigning outside a nonempty preference set requires approval before staging a save.
+- [x] A booking assigned outside its preferences remains visible in its assigned slot and its original preference slots; all copies share one assignment state.
+- [x] Bookings without preferred slots appear in an initially collapsed supplementary section with names, addresses and the same explicit slot-assignment controls; scheduled ones also appear in their assigned slot.
+- [x] The supplementary section is not the main workflow, and leaving its bookings unassigned is supported; the page distinguishes these cases from remaining preferred-slot work.
+- [x] Compact unique-booking counts distinguish preferred-slot work remaining, all optional no-preference bookings with their unassigned subset, and flagged assignments, with jump/reveal actions within the existing grid.
+- [x] The admin overview assignment hint follows the same required-versus-optional distinction instead of treating unassigned no-preference bookings as required work.
+- [x] Existing deadline, autosave, retry, pending-navigation and already-sent-confirmation safeguards match their mapped siblings.
+- [x] Existing grid tests establish the baseline; behavioral coverage verifies details access, unique counts/reveal, address ordering, repeated booking identity, out-of-preference approval/cancellation and supplementary bookings before/after assignment and unassignment.
 
 #### Technical details
 
@@ -206,6 +208,18 @@ Extend `TimeSlotGrid.svelte`, `TimeSlotCell.svelte` and `BookingCheckboxGroup.sv
 Addresses are already present in `AdminBooking.location` through `readAdminBookings`; do not introduce another booking fetch.
 The existing `getBookingsForSlot` preference-only membership must include the current assignment without duplicating a booking within a slot.
 Use one page-owned read-only details panel instead of repeating all parent information in each slot copy; it does not edit family data.
+The deadline gate must distinguish read-only disclosure from mutations instead of disabling the whole grid.
+Pass the page's existing edit permission to assignment controls; do not change when assignment becomes available.
+Families without preferred slots have no preference to violate, so assigning them requires no preference-exception approval or warning.
+Existing already-sent confirmation approval still applies.
+At this phase, flagged assignments are those outside a nonempty family preference set; derive this cue from the assignment rather than storing a new status.
+
+Native browser checks against synthetic Strapi verified geographic address order, exception approval/cancellation, repeated-row identity, optional assignment/unassignment and persistence through reload.
+At 375 px, read-only parent details had no editable inputs or horizontal overflow; removing a focused assigned-only row revealed and focused its surviving optional control.
+At 1440 px, desktop day columns retained aligned slot rows.
+The overview separated completed preferred work from optional unassigned bookings.
+Final checks passed: frontend 2,676 tests with coverage and full E2E 484 passed with 5 existing skips.
+Formatting, lint, typecheck, production build and independent source/test reviews passed with no open findings; active screenshot baselines are unchanged.
 
 ### Phase 3: Assignment-time editing, immediate saves and confirmation follow-up
 

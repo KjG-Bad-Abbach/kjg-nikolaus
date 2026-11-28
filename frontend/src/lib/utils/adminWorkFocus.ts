@@ -9,6 +9,7 @@ import {
   getDeadlineState,
   type CompletionCounts,
 } from './adminOverview';
+import { getPlanningWork, getSavedSlotAssignments } from './bookingPlanning';
 
 interface WorkHint {
   tone: 'neutral' | 'complete' | 'recommended' | 'warning';
@@ -94,15 +95,18 @@ function assignmentHint(
       messages: ['Zuweisung ist erst nach der Routenplanungsfrist freigegeben.'],
     };
   }
-  const unassigned = bookings.filter(
-    (booking) => booking.confirmation?.assigned_time_slot == null,
-  ).length;
-  return unassigned > 0
-    ? {
-        tone: 'recommended',
-        messages: [`Zeitslots zuweisen: ${bookingCountLabel(unassigned)} ohne Zuweisung.`],
-      }
-    : { tone: 'complete', messages: ['Alle Zeitslots zugewiesen'] };
+  const work = getPlanningWork(bookings, getSavedSlotAssignments(bookings));
+  const messages = [
+    work.remaining.length > 0
+      ? `Zeitslots zuweisen: ${bookingCountLabel(work.remaining.length)} mit Wunschzeiten ohne Zuweisung.`
+      : 'Alle Buchungen mit Wunschzeiten zugewiesen.',
+  ];
+  if (work.optional.length > 0) {
+    messages.push(
+      `Ohne Wunschzeit (optional): ${bookingCountLabel(work.optional.length)}; davon unzugewiesen: ${work.optionalUnassignedCount}.`,
+    );
+  }
+  return { tone: work.remaining.length > 0 ? 'recommended' : 'complete', messages };
 }
 
 function emailHint(bookings: AdminBooking[]): WorkHint {

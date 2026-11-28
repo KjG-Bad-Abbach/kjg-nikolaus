@@ -16,6 +16,13 @@
   import { useAdminPendingWork } from '$lib/utils/adminPendingWork';
   import { needsConfirmationWarning } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import {
+    formatBookingAddress,
+    formatPlanningSlot,
+    getSavedSlotAssignments,
+    isOutsidePreferences,
+  } from '$lib/utils/bookingPlanning';
+  import { trim } from '$lib/utils/string';
   import TimeSlotGrid from '$lib/components/admin/TimeSlotGrid.svelte';
   import AutoSaveIndicator from '$lib/components/admin/AutoSaveIndicator.svelte';
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
@@ -42,6 +49,10 @@
 
   // State
   let showSaveSuccess = $state(false);
+  let detailsBookingId = $state<string | null>(null);
+  const detailsBooking = $derived(
+    bookings.find((booking) => booking.documentId === detailsBookingId),
+  );
   let confirmDialogState = $state<{
     open: boolean;
     bookingId: string | null;
@@ -53,14 +64,7 @@
   });
 
   // Initialize assignments from existing request data, including distinct numeric/document IDs.
-  assignmentStore.initializeAssignments(
-    new SvelteMap(
-      bookings.flatMap((booking) => {
-        const slotId = booking.confirmation?.assigned_time_slot?.documentId;
-        return slotId ? [[booking.documentId, slotId] as const] : [];
-      }),
-    ),
-  );
+  assignmentStore.initializeAssignments(new SvelteMap(getSavedSlotAssignments(bookings)));
 
   const saveError =
     'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
@@ -156,8 +160,8 @@
     if (!canEdit) return;
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
 
-    // Check if confirmation has been sent
-    if (needsConfirmationWarning(booking)) {
+    // Check if confirmation has been sent or the selected slot needs exception approval
+    if (needsConfirmationWarning(booking) || isOutsidePreferences(booking, timeSlotId)) {
       // Show confirmation dialog
       confirmDialogState = {
         open: true,
@@ -198,14 +202,26 @@
 
   // Get confirmation dialog message
   function getConfirmMessage(): string {
-    const { bookingId } = confirmDialogState;
+    const { bookingId, timeSlotId } = confirmDialogState;
     const booking = bookings.find((booking) => booking.documentId === bookingId);
     if (!booking) return '';
 
     const name = getBookingName(booking);
     const email = booking.contact_person.email || 'Keine E-Mail';
 
-    return `Diese Buchung hat bereits eine Bestätigungs-E-Mail erhalten.\n\nName: ${name}\nE-Mail: ${email}\n\nWenn die Änderung erfolgreich gespeichert wird, wird das Kennzeichen confirmation_sent zurückgesetzt und die Familie muss gegebenenfalls eine neue Bestätigungs-E-Mail erhalten.\n\nMöchtest du fortfahren?`;
+    const warnings: string[] = [];
+    if (isOutsidePreferences(booking, timeSlotId)) {
+      const slot = data.timeSlots.find((slot) => slot.documentId === timeSlotId)!;
+      warnings.push(
+        `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
+      );
+    }
+    if (needsConfirmationWarning(booking)) {
+      warnings.push(
+        'Diese Buchung hat bereits eine Bestätigungs-E-Mail erhalten.\n\nWenn die Änderung erfolgreich gespeichert wird, wird das Kennzeichen confirmation_sent zurückgesetzt und die Familie muss gegebenenfalls eine neue Bestätigungs-E-Mail erhalten.',
+      );
+    }
+    return `Name: ${name}\nE-Mail: ${email}\n\n${warnings.join('\n\n')}\n\nMöchtest du fortfahren?`;
   }
 
   async function retry(): Promise<void> {
@@ -215,7 +231,18 @@
       // The save handler retains actionable per-booking feedback and scheduler dirty work.
     }
   }
+
+  function closeDetails(): void {
+    detailsBookingId = null;
+  }
 </script>
+
+{#snippet detailField(label: string, value: string | undefined)}
+  <div>
+    <dt class="font-semibold">{label}</dt>
+    <dd class="whitespace-pre-line">{trim(value) || 'Nicht angegeben'}</dd>
+  </div>
+{/snippet}
 
 <svelte:head>
   <title>Zeitslot-Zuweisung - Admin</title>
@@ -226,7 +253,8 @@
     <h1 class="text-3xl font-bold text-gray-900">Zeitslot-Zuweisung</h1>
     {#if maxBookings !== undefined}
       <p class="mt-2 text-gray-600">
-        Weise jeder Buchung einen endgültigen Zeitslot zu. Maximal {maxBookings} Buchungen pro Zeitslot.
+        Weise Buchungen mit Wunschzeiten einen endgültigen Zeitslot zu. Buchungen ohne Wunschzeit
+        sind optional. Maximal {maxBookings} Buchungen pro Zeitslot.
       </p>
     {/if}
   </div>
@@ -270,11 +298,77 @@
         assignments={$assignmentStore.assignments}
         {loadingBookings}
         {maxBookings}
+        {canEdit}
         onAssign={handleAssign}
+        onShowDetails={(bookingId) => (detailsBookingId = bookingId)}
       />
     </DeadlineGate>
   {/if}
 </div>
+
+<ConfirmDialog
+  open={detailsBooking !== undefined}
+  title="Buchungsdetails"
+  message=""
+  onConfirm={closeDetails}
+  onCancel={closeDetails}
+>
+  {#snippet content(titleId)}
+    <section
+      class="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl"
+      data-testid="booking-details"
+    >
+      {#if detailsBooking}
+        <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
+          Buchungsdetails: {getBookingName(detailsBooking)}
+        </h2>
+        <dl class="space-y-3 text-sm break-words text-gray-700">
+          <div>
+            <dt class="font-semibold">Gewählte Zeitfenster</dt>
+            <dd>
+              {#each detailsBooking.time_slots ?? [] as slot (slot.documentId)}
+                <p>
+                  {new Date(slot.start).toLocaleString('de-DE')} – {new Date(
+                    slot.end,
+                  ).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
+                </p>
+              {:else}
+                Keine Zeitfenster gewählt
+              {/each}
+            </dd>
+          </div>
+          {@render detailField('Kontakt', getBookingName(detailsBooking))}
+          {@render detailField('E-Mail', detailsBooking.contact_person?.email)}
+          {@render detailField('Telefon', detailsBooking.contact_person?.phone_number)}
+          {@render detailField('Adresse', formatBookingAddress(detailsBooking.location))}
+          {@render detailField('Geschenkablage', detailsBooking.present_location)}
+        </dl>
+        <h3 class="mt-4 font-semibold text-gray-900">Kinder</h3>
+        {#each detailsBooking.children ?? [] as child, index (index)}
+          <dl
+            class="mt-2 space-y-1 border-l-2 border-gray-200 pl-3 text-sm break-words text-gray-700"
+          >
+            {@render detailField('Name', child.name)}
+            {@render detailField('Erkennungsmerkmal', child.identification_trait)}
+            {@render detailField('Ansprache', child.speech)}
+          </dl>
+        {:else}
+          <p class="text-sm text-gray-700">Keine Kinder angegeben</p>
+        {/each}
+        <dl class="mt-4 text-sm break-words text-gray-700">
+          {@render detailField('Weitere Hinweise', detailsBooking.additional_notes)}
+        </dl>
+      {/if}
+      <button
+        type="button"
+        class="mt-6 rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50"
+        onclick={closeDetails}
+      >
+        Schließen
+      </button>
+    </section>
+  {/snippet}
+</ConfirmDialog>
 
 <ConfirmDialog
   open={confirmDialogState.open}

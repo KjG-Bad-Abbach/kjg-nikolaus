@@ -32,7 +32,116 @@ const complete: AdminBooking = {
   confirmation: undefined,
 };
 
+function planningBooking(id: string, preferred: boolean, assigned: boolean): AdminBooking {
+  return {
+    ...complete,
+    id,
+    documentId: id,
+    time_slots: preferred ? [slot] : [],
+    confirmation: assigned
+      ? { id: `confirmation-${id}`, assigned_time_slot: slot, confirmation_sent: false }
+      : undefined,
+  };
+}
+
 describe('admin work focus', () => {
+  it.each([
+    [1, 0, 0, 0],
+    [0, 0, 2, 0],
+    [0, 0, 0, 1],
+    [1, 1, 1, 1],
+    [0, 1, 1, 0],
+  ] as const)(
+    'GetAdminWorkFocus_PreferredOpen%iAssigned%iOptionalOpen%iAssigned%i_Expect_SeparateRequiredAndOptionalWork',
+    (
+      preferredUnassignedCount,
+      preferredAssignedCount,
+      optionalUnassignedCount,
+      optionalAssignedCount,
+    ) => {
+      // Arrange
+      const bookings = [
+        ...Array.from({ length: preferredUnassignedCount }, (_, index) =>
+          planningBooking(`preferred-open-${index}`, true, false),
+        ),
+        ...Array.from({ length: preferredAssignedCount }, (_, index) =>
+          planningBooking(`preferred-assigned-${index}`, true, true),
+        ),
+        ...Array.from({ length: optionalUnassignedCount }, (_, index) =>
+          planningBooking(`optional-open-${index}`, false, false),
+        ),
+        ...Array.from({ length: optionalAssignedCount }, (_, index) =>
+          planningBooking(`optional-assigned-${index}`, false, true),
+        ),
+      ];
+      const snapshot = structuredClone(bookings);
+      const optionalCount = optionalUnassignedCount + optionalAssignedCount;
+      const messages = [
+        preferredUnassignedCount > 0
+          ? 'Zeitslots zuweisen: 1 Buchung mit Wunschzeiten ohne Zuweisung.'
+          : 'Alle Buchungen mit Wunschzeiten zugewiesen.',
+      ];
+      if (optionalCount > 0)
+        messages.push(
+          `Ohne Wunschzeit (optional): ${optionalCount} ${optionalCount === 1 ? 'Buchung' : 'Buchungen'}; davon unzugewiesen: ${optionalUnassignedCount}.`,
+        );
+
+      // Act
+      const focus = getAdminWorkFocus(
+        { bookings, bookingsError: null, config },
+        Date.parse(planningDeadline) + 1,
+      );
+
+      // Assert
+      expect(focus.assignment).toEqual({
+        tone: preferredUnassignedCount > 0 ? 'recommended' : 'complete',
+        messages,
+      });
+      expect(focus.email.tone).toBe(
+        preferredAssignedCount + optionalAssignedCount > 0 ? 'recommended' : 'neutral',
+      );
+      expect(bookings).toEqual(snapshot);
+    },
+  );
+
+  it.each([
+    [
+      planningDeadline,
+      Date.parse(planningDeadline) - 1,
+      'Zuweisung ist erst nach der Routenplanungsfrist freigegeben.',
+    ],
+    [
+      planningDeadline,
+      Date.parse(planningDeadline),
+      'Zuweisung ist erst nach der Routenplanungsfrist freigegeben.',
+    ],
+    [
+      null,
+      Date.parse(planningDeadline) + 1,
+      'Freigabe der Zuweisung nicht verfügbar. Frist prüfen.',
+    ],
+    [
+      'invalid',
+      Date.parse(planningDeadline) + 1,
+      'Freigabe der Zuweisung nicht verfügbar. Frist prüfen.',
+    ],
+  ] as const)(
+    'GetAdminWorkFocus_OptionalBookingWithDeadline%sAt%s_Expect_ExistingGate%s',
+    (deadline, timestamp_ms, message) => {
+      // Arrange
+      const bookings = [planningBooking('optional-open', false, false)];
+
+      // Act
+      const focus = getAdminWorkFocus(
+        { bookings, bookingsError: null, config: { ...config, route_planning_deadline: deadline } },
+        timestamp_ms,
+      );
+
+      // Assert
+      expect(focus.assignment).toEqual({ tone: 'neutral', messages: [message] });
+    },
+  );
+
   it.each([
     ['before planning', Date.parse(planningDeadline) - 1, 'neutral'],
     ['at planning', Date.parse(planningDeadline), 'warning'],
@@ -113,7 +222,7 @@ describe('admin work focus', () => {
       // Assert
       expect(focus.email.tone).toBe('recommended');
       expect(focus.email.messages.join(' ')).toMatch(/1.*Bestätigung/);
-      expect(focus.assignment.messages).toEqual(['Alle Zeitslots zugewiesen']);
+      expect(focus.assignment.messages).toEqual(['Alle Buchungen mit Wunschzeiten zugewiesen.']);
       expect(focus.bookings.tone).not.toBe('complete');
     },
   );
@@ -133,7 +242,7 @@ describe('admin work focus', () => {
     );
     // Assert
     expect(focus.bookings.messages).toEqual(['Angaben vollständig']);
-    expect(focus.assignment.messages).toEqual(['Alle Zeitslots zugewiesen']);
+    expect(focus.assignment.messages).toEqual(['Alle Buchungen mit Wunschzeiten zugewiesen.']);
     expect(focus.email.messages).toEqual(['Alle Bestätigungen versendet']);
     expect(Object.values(focus).map(({ tone }) => tone)).toEqual([
       'complete',
