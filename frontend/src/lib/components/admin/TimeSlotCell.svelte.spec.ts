@@ -2,7 +2,12 @@ import { page } from 'vitest/browser';
 import { describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotCell from './TimeSlotCell.svelte';
-import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+
+const schedulingProps = {
+  schedulingInputs: new Map<string, AssignmentInput>(),
+  onTimeEdit: vi.fn(),
+};
 
 const createMockTimeSlot = (id: string, start: string, end: string, label?: string): TimeSlot => ({
   id,
@@ -32,6 +37,7 @@ describe('TimeSlotCell', () => {
     );
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -52,6 +58,7 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -77,6 +84,7 @@ describe('TimeSlotCell', () => {
     const onHoverChange = vi.fn();
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -102,6 +110,7 @@ describe('TimeSlotCell', () => {
     );
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -124,6 +133,7 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -153,6 +163,7 @@ describe('TimeSlotCell', () => {
 
     // Act
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -177,6 +188,7 @@ describe('TimeSlotCell', () => {
     slot.label = '';
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -212,6 +224,7 @@ describe('TimeSlotCell', () => {
     const onHoverChange = vi.fn();
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -236,6 +249,7 @@ describe('TimeSlotCell', () => {
 
     // Act
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -258,6 +272,7 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
@@ -279,6 +294,7 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      ...schedulingProps,
       timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),

@@ -47,7 +47,7 @@
       ]
     }
   ],
-  "confirmation_email_subject_template": "Buchungsbestätigung - Ihr bestätigter Zeitslot",
+  "confirmation_email_subject_template": "Buchungsbestätigung - Geplante Ankunft des Nikolaus",
   "confirmation_email_body_template": [
     {
       "type": "paragraph",
@@ -72,7 +72,7 @@
       "children": [
         {
           "type": "text",
-          "text": "vielen Dank für die Auswahl der Zeitslots. Wir haben für dich folgenden Zeitslot eingeplant:"
+          "text": "vielen Dank für deine Buchung. Die geplante Ankunft des Nikolaus ist ungefähr:"
         }
       ]
     },
@@ -82,6 +82,15 @@
         {
           "type": "text",
           "text": "{{assigned_time_slot}}"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Die Uhrzeit ist keine feste Zusage. Die tatsächliche Ankunft kann abweichen."
         }
       ]
     },

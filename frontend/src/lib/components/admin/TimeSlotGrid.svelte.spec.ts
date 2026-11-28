@@ -2,7 +2,12 @@ import { page } from 'vitest/browser';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotGrid from './TimeSlotGrid.svelte';
-import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+
+const schedulingProps = {
+  schedulingInputs: new Map<string, AssignmentInput>(),
+  onTimeEdit: vi.fn(),
+};
 
 const dateTimeFormatter = Intl.DateTimeFormat;
 
@@ -38,6 +43,95 @@ const createMockBooking = (
 });
 
 describe('TimeSlotGrid', () => {
+  it('TimeSlotGrid_SavedConfirmationWork_Expect_UniquePendingCountConsistentCopiesAndOptionalSlotGuidance', async () => {
+    // Arrange
+    const timeSlots = ['slot-1', 'slot-2'].map((id) =>
+      createMockTimeSlot(id, '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
+    );
+    const pending = {
+      ...createMockBooking('pending', 'Pending', 'Family', ['slot-1', 'slot-2']),
+      confirmation: {
+        id: 'confirmation-pending',
+        assigned_time_slot: timeSlots[0],
+        confirmation_sent: false,
+      },
+    };
+    const bookings = [
+      pending,
+      {
+        ...pending,
+        id: 'sent',
+        documentId: 'sent',
+        contact_person: { first_name: 'Sent', last_name: 'Family', email: 'sent@example.test' },
+        confirmation: { ...pending.confirmation, confirmation_sent: true },
+      },
+      {
+        ...createMockBooking('optional-assigned', 'Optional', 'Assigned', []),
+        confirmation: { ...pending.confirmation, id: 'confirmation-optional' },
+      },
+      createMockBooking('optional', 'Optional', 'Family', []),
+    ];
+    // Act
+    const view = render(TimeSlotGrid, {
+      ...schedulingProps,
+      timeSlots,
+      bookings,
+      assignments: new Map([
+        ['pending', 'slot-1'],
+        ['sent', 'slot-1'],
+        ['optional-assigned', 'slot-1'],
+      ]),
+      loadingBookings: new Set<string>(),
+      maxBookings: 3,
+      canEdit: true,
+      onAssign: vi.fn(),
+      onShowDetails: vi.fn(),
+    });
+    // Assert
+    const progress = page.getByRole('button', { name: /Bestätigung ausstehend:/ });
+    await expect.element(progress).toHaveTextContent(': 2');
+    // Act
+    await progress.click();
+    // Assert
+    expect(document.activeElement?.getAttribute('data-booking-id')).toBe('pending');
+    // Act
+    await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
+    // Assert
+    for (const [name, bookingId] of [
+      ['Pending Family', 'pending'],
+      ['Optional Assigned', 'optional-assigned'],
+    ]) {
+      const copies = page.getByRole('group', { name, exact: true }).all();
+      expect(copies).toHaveLength(2);
+      for (const row of copies) {
+        await expect
+          .element(row.getByTestId('confirmation-status'))
+          .toHaveTextContent('Bestätigung ausstehend');
+        await expect
+          .element(row.getByRole('link', { name: 'Bestätigung vorbereiten' }))
+          .toHaveAttribute('href', `/admin/send-emails?bookingId=${bookingId}`);
+      }
+    }
+    expect(page.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(4);
+    const optional = page.getByRole('group', { name: 'Optional Family', exact: true });
+    await expect
+      .element(optional.getByTestId('confirmation-status'))
+      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+    expect(optional.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(0);
+    // Act
+    await view.rerender({
+      bookings: bookings.map((booking) =>
+        booking.confirmation
+          ? { ...booking, confirmation: { ...booking.confirmation, confirmation_sent: true } }
+          : booking,
+      ),
+    });
+    // Assert
+    await expect.element(progress).toHaveTextContent(': 0');
+    await expect.element(progress).toBeDisabled();
+    expect(page.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(0);
+  });
+
   it('TimeSlotGrid_SharedAssignmentsAndWork_Expect_UniqueCountsMembershipAndFocusedReveal', async () => {
     // Arrange
     const timeSlots = ['slot-1', 'slot-2', 'slot-3'].map((id, index) =>
@@ -51,6 +145,7 @@ describe('TimeSlotGrid', () => {
     ];
     const onAssign = vi.fn();
     const view = render(TimeSlotGrid, {
+      ...schedulingProps,
       timeSlots,
       bookings,
       assignments: new Map([
@@ -145,6 +240,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -184,6 +280,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -231,6 +328,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     const view = render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -284,6 +382,7 @@ describe('TimeSlotGrid', () => {
   });
   it('shows empty state when no time slots', async () => {
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots: [],
@@ -307,6 +406,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -329,6 +429,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -352,6 +453,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -376,6 +478,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -399,6 +502,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -426,6 +530,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -454,6 +559,7 @@ describe('TimeSlotGrid', () => {
     const loadingBookings = new Set(['1']);
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -486,6 +592,7 @@ describe('TimeSlotGrid', () => {
       ];
       // Act
       render(TimeSlotGrid, {
+        ...schedulingProps,
         canEdit: true,
         onShowDetails: vi.fn(),
         timeSlots,
@@ -558,6 +665,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -597,6 +705,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -626,6 +735,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -651,6 +761,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -684,6 +795,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -712,6 +824,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -735,6 +848,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -778,6 +892,7 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -804,6 +919,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,
@@ -824,6 +940,7 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      ...schedulingProps,
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlots,

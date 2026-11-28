@@ -14,7 +14,7 @@
  * autoSave.debouncedSave('booking-1', 'slot-1');
  *
  * // Cancel pending saves
- * autoSave.cancel();
+ * autoSave.cancel(null);
  *
  * // Flush immediately
  * await autoSave.flush(null);
@@ -32,8 +32,8 @@ interface PendingChange<Payload> {
 interface AutoSaveInstance<Payload> {
   /** Debounced save function */
   debouncedSave: (bookingId: string, payload: Payload) => void;
-  /** Discard queued saves, without cancelling running writes */
-  cancel: () => void;
+  /** Discard requested queued saves (null means all), without cancelling running writes */
+  cancel: (bookingIds: readonly string[] | null) => void;
   /** Drain requested bookings (null means all); reject on failure without automatic retries */
   flush: (bookingIds: readonly string[] | null) => Promise<void>;
   /** Check for queued, running, or failed dirty work */
@@ -129,12 +129,13 @@ export function createAutoSave<Payload>(
     timeouts.set(bookingId, timeoutId);
   };
 
-  const cancel = (): void => {
-    clearTimeouts(null);
-    pendingChanges.clear();
-    // A running write cannot be cancelled and must remain dirty if it fails.
-    for (const [bookingId, { change }] of inFlight) {
-      pendingChanges.set(bookingId, change);
+  const cancel = (bookingIds: readonly string[] | null): void => {
+    clearTimeouts(bookingIds);
+    for (const bookingId of bookingIds ?? pendingChanges.keys()) {
+      // A running write cannot be cancelled and must remain dirty if it fails.
+      const running = inFlight.get(bookingId);
+      if (running) pendingChanges.set(bookingId, running.change);
+      else pendingChanges.delete(bookingId);
     }
   };
 

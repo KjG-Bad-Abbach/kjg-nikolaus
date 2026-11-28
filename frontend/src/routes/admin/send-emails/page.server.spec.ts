@@ -143,6 +143,35 @@ afterEach(() => {
 });
 
 describe('send emails server load', () => {
+  it.each([
+    ['booking-a', 'booking-a', false],
+    ['unknown-booking', null, true],
+    ['', null, true],
+    [null, null, false],
+  ])(
+    'Load_BookingFocus%s_Expect_AuthorizedCollectionResolutionWithoutExtraFetch',
+    async (requestedId, expectedId, unavailable) => {
+      // Arrange
+      const event = loadRequest([
+        Response.json(page([loadedBooking])),
+        Response.json({ data: emailConfig }),
+      ]);
+      if (requestedId !== null) event.url.searchParams.set('bookingId', requestedId);
+      // Act
+      const result = await loadPage(event);
+      // Assert
+      expect(result).toMatchObject({
+        focusBookingId: expectedId,
+        bookingFocusError: unavailable
+          ? expect.stringMatching(/nicht verfügbar.*neu.*Liste/)
+          : null,
+      });
+      expect(
+        vi.mocked(event.fetch).mock.calls.map(([url]) => new URL(String(url)).pathname),
+      ).toEqual(['/api/users/me', '/api/bookings', '/api/config']);
+    },
+  );
+
   it.each([user.id, 42])(
     'Load_ForgedLocalIdentityWithVerifiedUser%s_Expect_SanitizedDraftOwnerAndVerifiedTransport',
     async (userId) => {
@@ -164,6 +193,8 @@ describe('send emails server load', () => {
       // Assert
       expect(result).toEqual({
         userId,
+        focusBookingId: null,
+        bookingFocusError: null,
         user: { ...user, id: userId },
         logoutUnconfirmed: false,
         bookings: [],
@@ -213,6 +244,7 @@ describe('send emails server load', () => {
       const event = request(state === 'missing' ? undefined : 'untrusted', responses, {});
       event.locals.user = user;
       event.locals.jwt = 'forged-local-jwt';
+      event.url.searchParams.set('bookingId', 'booking-a');
       // Act
       const result = load(event);
       // Assert
@@ -257,6 +289,8 @@ describe('send emails server load', () => {
         bookingsError: null,
         configError: null,
         userId: user.id,
+        focusBookingId: null,
+        bookingFocusError: null,
         bookings: [
           {
             ...loadedBooking,
@@ -373,6 +407,8 @@ describe('send emails server load', () => {
       bookingsError: null,
       configError: null,
       userId: user.id,
+      focusBookingId: null,
+      bookingFocusError: null,
       bookings: [],
       config: {
         time_zone: emailConfig.time_zone,
@@ -424,6 +460,7 @@ describe('send emails server load', () => {
         ...responses,
         ...(bookingsFailed ? [Response.json({ data: emailConfig })] : []),
       ]);
+      event.url.searchParams.set('bookingId', 'booking-a');
       // Act
       const result = load(event);
       // Assert
@@ -1021,6 +1058,7 @@ const customizationFields = {
 };
 const savedConfirmation = {
   documentId: 'confirmation-a',
+  assigned_time_slot: slot,
   confirmation_sent: false,
   ...customizationPatch,
 };
@@ -1104,6 +1142,7 @@ describe('save customization action', () => {
       { assigned_time_slot_overwrite: null },
       {
         ...savedConfirmation,
+        assigned_time_slot: null,
         assigned_time_slot_overwrite: null,
         additional_hint_text: 'Retained',
         confirmation_sent: true,
@@ -1135,6 +1174,7 @@ describe('save customization action', () => {
           bookingId: 'booking-a',
           documentId: saved.documentId,
           confirmationSent: saved.confirmation_sent,
+          assigned_time_slot: saved.assigned_time_slot,
           assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
           additional_hint_text: saved.additional_hint_text,
         },
@@ -1258,6 +1298,24 @@ describe('save customization action', () => {
         ['nonstring identity', { ...savedConfirmation, documentId: 42 }],
         ['missing sent flag', { ...savedConfirmation, confirmation_sent: undefined }],
         ['nonboolean sent flag', { ...savedConfirmation, confirmation_sent: 'false' }],
+        ['missing slot', { ...savedConfirmation, assigned_time_slot: undefined }],
+        [
+          'missing slot identity',
+          { ...savedConfirmation, assigned_time_slot: { ...slot, documentId: undefined } },
+        ],
+        [
+          'invalid slot start',
+          { ...savedConfirmation, assigned_time_slot: { ...slot, start: 'invalid' } },
+        ],
+        [
+          'timezone-less slot start',
+          { ...savedConfirmation, assigned_time_slot: { ...slot, start: '2026-12-06T17:00:00' } },
+        ],
+        ['invalid slot end', { ...savedConfirmation, assigned_time_slot: { ...slot, end: null } }],
+        [
+          'timezone-less slot end',
+          { ...savedConfirmation, assigned_time_slot: { ...slot, end: '2026-12-06T17:30:00' } },
+        ],
         ['missing hint', { ...savedConfirmation, additional_hint_text: undefined }],
         ['nonstring hint', { ...savedConfirmation, additional_hint_text: 42 }],
         ['missing overwrite', { ...savedConfirmation, assigned_time_slot_overwrite: undefined }],
@@ -1339,6 +1397,7 @@ describe('save customization action', () => {
           bookingId: 'booking-a',
           documentId: savedConfirmation.documentId,
           confirmationSent: savedConfirmation.confirmation_sent,
+          assigned_time_slot: slot,
           ...customizationPatch,
         },
       });

@@ -12,7 +12,7 @@ import {
   useEmailSelectionStore,
   type BookingCustomization,
   type EmailSendResult,
-  type SavedCustomization,
+  type SavedAssignment as SavedCustomization,
   type ReconciledSentStatus,
 } from '$lib/stores/emailSelectionStore.svelte';
 
@@ -133,12 +133,14 @@ function renderWizard(props: Partial<ComponentProps<typeof EmailWizard>> = {}) {
         bookingId: booking.documentId,
         documentId: booking.confirmation?.documentId ?? `confirmation-${booking.documentId}`,
         confirmationSent: false,
+        assigned_time_slot: booking.confirmation?.assigned_time_slot ?? null,
         assigned_time_slot_overwrite: booking.confirmation?.assigned_time_slot_overwrite ?? null,
         additional_hint_text: booking.confirmation?.additional_hint_text ?? null,
       },
     ]),
   );
   const view = render(EmailWizard, {
+    focusBookingId: null,
     userId: 1,
     allBookings: mockBookings,
     visibleBookings: mockBookings,
@@ -162,6 +164,15 @@ function renderWizard(props: Partial<ComponentProps<typeof EmailWizard>> = {}) {
 
 function nextButton() {
   return page.getByRole('button', { name: 'Weiter', exact: true });
+}
+
+async function completeInput(
+  input: ReturnType<typeof page.getByTestId>,
+  value: string,
+): Promise<void> {
+  await input.fill(value);
+  input.element().dispatchEvent(new Event('change', { bubbles: true }));
+  input.element().dispatchEvent(new FocusEvent('blur'));
 }
 
 function progressStep(label: string) {
@@ -267,6 +278,7 @@ function customizationAck(patch: BookingCustomization): SavedCustomization {
     bookingId: 'booking-1',
     documentId: 'conf-1',
     confirmationSent: false,
+    assigned_time_slot: mockBookings[0].confirmation!.assigned_time_slot!,
     assigned_time_slot_overwrite: null,
     additional_hint_text: null,
     ...patch,
@@ -274,9 +286,23 @@ function customizationAck(patch: BookingCustomization): SavedCustomization {
 }
 
 const draftOwnerKey = 'kjg:admin-customization:owner';
-const autosaveDebounce_ms = 2000;
+const immediateSave_ms = 0;
 const appointment = new Date(2024, 11, 6, 19, 30).toISOString();
 const newerAppointment = new Date(2024, 11, 7, 20, 15).toISOString();
+const customizationCases = [
+  {
+    testId: 'additional-hint-textarea-booking-1',
+    value: 'Unfinished hint',
+    field: 'additional_hint_text',
+    saved: 'Unfinished hint',
+  },
+  {
+    testId: 'timeslot-overwrite-input-booking-1',
+    value: '2024-12-07T20:15',
+    field: 'assigned_time_slot_overwrite',
+    saved: newerAppointment,
+  },
+] as const;
 
 function draftKey(userId: number, bookingId: string): string {
   return `kjg:admin-customization:${JSON.stringify([userId, bookingId])}`;
@@ -294,6 +320,276 @@ describe('EmailWizard.svelte', () => {
     localStorage.clear();
     localStorage.setItem(draftOwnerKey, '1');
   });
+
+  it.each(
+    customizationCases.flatMap((edit) =>
+      ['change', 'blur', 'change-then-blur'].map((completion) => ({ ...edit, completion })),
+    ),
+  )(
+    'Customize_UnfinishedThenCompleted($field,$completion)_Expect_NoTypingWritesAndOneImmediatePatch',
+    async ({ testId, value, field, saved, completion }) => {
+      // Arrange
+      autosaveClock();
+      const write = deferred<SavedCustomization>();
+      const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
+      renderWizard({ onSaveCustomization });
+      await selectBookings([0]);
+      await nextButton().click();
+      const input = page.getByTestId(testId);
+      const element = input.element() as HTMLInputElement;
+
+      // Act
+      element.value = value;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(2000);
+
+      // Assert
+      expect(onSaveCustomization).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(true);
+      expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+
+      // Act
+      if (completion !== 'blur') element.dispatchEvent(new Event('change', { bubbles: true }));
+      if (completion !== 'change') element.dispatchEvent(new FocusEvent('blur'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', { [field]: saved });
+      await expect.element(input).toBeDisabled();
+      write.resolve(customizationAck({ [field]: saved }));
+      await expect.element(input).toBeEnabled();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it.each([
+    { firstEdit: customizationCases[0], unfinishedEdit: customizationCases[1], clearsSlot: false },
+    { firstEdit: customizationCases[1], unfinishedEdit: customizationCases[0], clearsSlot: false },
+    { firstEdit: customizationCases[0], unfinishedEdit: customizationCases[1], clearsSlot: true },
+  ])(
+    'Autosave_UnfinishedSibling($firstEdit.field,clearsSlot=$clearsSlot)_Expect_AcknowledgmentPreservesRawInputAndPreviewBarrier',
+    async ({ firstEdit, unfinishedEdit, clearsSlot }) => {
+      // Arrange
+      autosaveClock();
+      const write = deferred<SavedCustomization>();
+      const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
+      const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
+      const { store } = renderWizard({ onSaveCustomization, onPreviewEmail });
+      await selectBookings([0]);
+      await nextButton().click();
+      const savedInput = page.getByTestId(firstEdit.testId);
+      const unfinishedInput = page.getByTestId(unfinishedEdit.testId);
+      await completeInput(savedInput, firstEdit.value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Act
+      const element = unfinishedInput.element() as HTMLInputElement | HTMLTextAreaElement;
+      if (clearsSlot) {
+        element.focus();
+        expect(document.activeElement).toBe(element);
+      }
+      element.value = unfinishedEdit.value;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      write.resolve({
+        ...customizationAck({ [firstEdit.field]: firstEdit.saved }),
+        assigned_time_slot: clearsSlot ? null : mockBookings[0].confirmation!.assigned_time_slot!,
+      });
+      await expect.element(savedInput).toBeEnabled();
+      if (clearsSlot) {
+        await expect.element(unfinishedInput).toBeDisabled();
+        await expect.element(unfinishedInput).toHaveValue(unfinishedEdit.value);
+        element.dispatchEvent(new FocusEvent('blur'));
+        await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      }
+      await nextButton().click();
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        [firstEdit.field]: firstEdit.saved,
+      });
+      expect(onPreviewEmail).not.toHaveBeenCalled();
+      await expect.element(unfinishedInput).toHaveValue(unfinishedEdit.value);
+      if (clearsSlot) await expect.element(unfinishedInput).toBeDisabled();
+      else await expect.element(unfinishedInput).toBeEnabled();
+      await expect.element(page.getByText('Nicht gespeichert', { exact: true })).toBeVisible();
+      expect(store.getCustomization('booking-1')).toEqual({});
+      expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      await page
+        .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+        .click();
+      await expect.element(savedInput).toHaveValue(firstEdit.value);
+      await nextButton().click();
+
+      // Assert
+      await expect.element(page.getByTestId('email-preview')).toBeVisible();
+      expect(onSaveCustomization).toHaveBeenCalledTimes(1);
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it.each(['', '2024-12-05T19:30'])(
+    'Customize_RestoreOriginalMinute(%s)_Expect_NullPatchAndOriginalMinuteFallback',
+    async (value) => {
+      // Arrange
+      autosaveClock();
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.assigned_time_slot!.start = new Date(
+        2024,
+        11,
+        5,
+        19,
+        30,
+        45,
+        123,
+      ).toISOString();
+      booking.confirmation!.assigned_time_slot_overwrite = appointment;
+      const onSaveCustomization = vi.fn().mockResolvedValue({
+        ...customizationAck({ assigned_time_slot_overwrite: null }),
+        assigned_time_slot: booking.confirmation!.assigned_time_slot!,
+      });
+      renderWizard({ allBookings: [booking], visibleBookings: [booking], onSaveCustomization });
+      await selectBookings([0]);
+      await nextButton().click();
+
+      // Act
+      await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        assigned_time_slot_overwrite: null,
+      });
+      await expect
+        .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
+        .toHaveValue('2024-12-05T19:30');
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it.each([null, appointment])(
+    'Customize_SlotlessBooking(%s)_Expect_AppointmentDisabledAndIndependentHintCanSave',
+    async (override) => {
+      // Arrange
+      autosaveClock();
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.assigned_time_slot = undefined;
+      booking.confirmation!.assigned_time_slot_overwrite = override;
+      const onSaveCustomization = vi.fn().mockResolvedValue({
+        ...customizationAck({
+          additional_hint_text: 'Slotless hint',
+          assigned_time_slot_overwrite: override,
+        }),
+        assigned_time_slot: null,
+      });
+      const { store } = renderWizard({
+        allBookings: [booking],
+        visibleBookings: [booking],
+        onSaveCustomization,
+      });
+      store.selectAll(['booking-1']);
+      await nextButton().click();
+
+      // Act / Assert
+      await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
+      expect(onSaveCustomization).not.toHaveBeenCalled();
+
+      // Act
+      await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Slotless hint');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        additional_hint_text: 'Slotless hint',
+      });
+      await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('Customize_UnchangedCompletion_Expect_NoDraftWriteOrSentApproval', async () => {
+    // Arrange
+    autosaveClock();
+    const onSaveCustomization = vi.fn();
+    const view = renderWizard({ onSaveCustomization });
+    await selectBookings([0]);
+    await nextButton().click();
+    const booking = structuredClone(mockBookings[0]);
+    booking.confirmation!.confirmation_sent = true;
+    booking.confirmation!.assigned_time_slot_overwrite = appointment;
+    booking.confirmation!.additional_hint_text = 'Saved hint';
+    await view.rerender({ allBookings: [booking], visibleBookings: [booking] });
+
+    // Act
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-06T19:30');
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Saved hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    expect(onSaveCustomization).not.toHaveBeenCalled();
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it.each([
+    {
+      scenario: 'reassigned',
+      slot: {
+        documentId: 'authoritative-slot',
+        start: new Date(2024, 11, 8, 17, 45).toISOString(),
+        end: new Date(2024, 11, 8, 18, 15).toISOString(),
+      },
+      displayed: '2024-12-08T17:45',
+    },
+    { scenario: 'unassigned', slot: null, displayed: '' },
+  ])(
+    'Autosave_AuthoritativeSlot($scenario)_Expect_FullConfirmationReplacementWithoutCleanupWrite',
+    async ({ slot, displayed }) => {
+      // Arrange
+      autosaveClock();
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.assigned_time_slot_overwrite = appointment;
+      const original = structuredClone(booking);
+      const onSaveCustomization = vi.fn().mockResolvedValue({
+        ...customizationAck({
+          additional_hint_text: 'Saved hint',
+          assigned_time_slot_overwrite: null,
+        }),
+        assigned_time_slot: slot,
+      });
+      renderWizard({ allBookings: [booking], visibleBookings: [booking], onSaveCustomization });
+      await selectBookings([0]);
+      await nextButton().click();
+
+      // Act
+      await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Saved hint');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        additional_hint_text: 'Saved hint',
+      });
+      const input = page.getByTestId('timeslot-overwrite-input-booking-1');
+      await expect.element(input).toHaveValue(displayed);
+      if (slot) {
+        await expect.element(input).toBeEnabled();
+        await expect
+          .element(page.getByTestId('booking-timeslot-booking-1'))
+          .toHaveTextContent('08.12.2024');
+      } else {
+        await expect.element(input).toBeDisabled();
+        await expect
+          .element(page.getByTestId('booking-timeslot-booking-1'))
+          .toHaveTextContent('Kein Zeitslot zugewiesen');
+      }
+      expect(booking).toEqual(original);
+      expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
 
   it.each(['', 'Friday evening', '2024-12-06T19:30'])(
     'DraftRecovery_InvalidAppointment(%s)_Expect_DeferredWithActionableFeedbackAndNeverReplayed',
@@ -314,7 +610,7 @@ describe('EmailWizard.svelte', () => {
       await selectBookings([0]);
       await nextButton().click();
       await nextButton().click();
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       // Assert
       await expect.element(page.getByRole('alert')).toHaveTextContent(/Entwurf.*Termin.*entferne/i);
       await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
@@ -336,18 +632,153 @@ describe('EmailWizard.svelte', () => {
       seedDraft(1, 'booking-1', {
         assigned_time_slot_overwrite: { value: timestamp, version: 'recovered' },
       });
-      const onSaveCustomization = vi
-        .fn()
-        .mockResolvedValue(customizationAck({ assigned_time_slot_overwrite: timestamp }));
+      const onSaveCustomization = vi.fn().mockResolvedValue(
+        customizationAck({
+          assigned_time_slot_overwrite: timestamp,
+          additional_hint_text: 'Retained hint',
+        }),
+      );
       // Act
       renderWizard({ allBookings: [booking], visibleBookings: [booking], onSaveCustomization });
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       // Assert
       expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
         assigned_time_slot_overwrite: timestamp,
       });
     },
   );
+
+  it.each([
+    { scenario: 'invalid', value: 'Friday evening', slotless: false },
+    { scenario: 'slotless-set', value: newerAppointment, slotless: true },
+    { scenario: 'slotless-clear', value: null, slotless: true },
+  ])(
+    'DraftRecovery_DeferredAppointment($scenario)_Expect_OnlySafeSiblingRecoversAndSelectedPreviewStaysBlocked',
+    async ({ value, slotless }) => {
+      // Arrange
+      autosaveClock();
+      const deferredField = { value, version: 'deferred-appointment' };
+      const key = seedDraft(1, 'booking-1', {
+        assigned_time_slot_overwrite: deferredField,
+        additional_hint_text: { value: 'Recovered safe hint', version: 'safe-hint' },
+      });
+      const booking = structuredClone(mockBookings[0]);
+      if (slotless) booking.confirmation!.assigned_time_slot = undefined;
+      const acknowledgment = {
+        ...customizationAck({ additional_hint_text: 'Recovered safe hint' }),
+        assigned_time_slot: booking.confirmation!.assigned_time_slot ?? null,
+      };
+      const onSaveCustomization = vi
+        .fn()
+        .mockResolvedValueOnce(acknowledgment)
+        .mockResolvedValueOnce({
+          ...acknowledgment,
+          additional_hint_text: 'Fresh independent hint',
+        });
+      const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
+      const { store } = renderWizard({
+        allBookings: [booking],
+        visibleBookings: [booking],
+        onSaveCustomization,
+        onPreviewEmail,
+      });
+      store.selectAll(['booking-1']);
+      await nextButton().click();
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        additional_hint_text: 'Recovered safe hint',
+      });
+      await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toBeEnabled();
+      await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
+      await expect.element(page.getByRole('alert')).toHaveTextContent(/Entwurf.*Termin.*Entferne/i);
+      expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual({
+        assigned_time_slot_overwrite: deferredField,
+      });
+
+      // Act
+      await completeInput(
+        page.getByTestId('additional-hint-textarea-booking-1'),
+        'Fresh independent hint',
+      );
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      await nextButton().click();
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+      expect(onSaveCustomization).toHaveBeenLastCalledWith('booking-1', {
+        additional_hint_text: 'Fresh independent hint',
+      });
+      expect(onPreviewEmail).not.toHaveBeenCalled();
+      expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual({
+        assigned_time_slot_overwrite: deferredField,
+      });
+      expect(unloadPrevented()).toBe(true);
+    },
+  );
+
+  it('DraftRecovery_CurrentSlotAndSentFlagChange_Expect_RevalidationBeforeApprovalAndSubmission', async () => {
+    // Arrange
+    autosaveClock();
+    const key = seedDraft(1, 'booking-1', {
+      assigned_time_slot_overwrite: { value: newerAppointment, version: 'slotless-recovery' },
+    });
+    const slotless = structuredClone(mockBookings[0]);
+    slotless.confirmation!.assigned_time_slot = undefined;
+    const onSaveCustomization = vi
+      .fn()
+      .mockResolvedValue(customizationAck({ assigned_time_slot_overwrite: newerAppointment }));
+    const view = renderWizard({
+      allBookings: [slotless],
+      visibleBookings: [slotless],
+      onSaveCustomization,
+    });
+    const recover = page.getByRole('button', {
+      name: 'Entwurf wiederherstellen für Max Mustermann',
+      exact: true,
+    });
+    const current = structuredClone(mockBookings[0]);
+    current.confirmation!.confirmation_sent = true;
+
+    // Act
+    await recover.click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    expect(onSaveCustomization).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).not.toBeNull();
+
+    // Act
+    await view.rerender({ allBookings: [current], visibleBookings: [current] });
+    await recover.click();
+
+    // Assert
+    await expect.element(page.getByRole('dialog')).toBeVisible();
+    expect(onSaveCustomization).not.toHaveBeenCalled();
+
+    // Act
+    await view.rerender({ allBookings: [slotless], visibleBookings: [slotless] });
+    await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    expect(onSaveCustomization).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).not.toBeNull();
+
+    // Act
+    await view.rerender({ allBookings: [current], visibleBookings: [current] });
+    await recover.click();
+    await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+      assigned_time_slot_overwrite: newerAppointment,
+    });
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(current.confirmation!.confirmation_sent).toBe(true);
+  });
 
   it('DraftRecovery_StoredEmptyField_Expect_RestoredValueAndVersionUntilAcknowledged', async () => {
     // Arrange
@@ -377,11 +808,8 @@ describe('EmailWizard.svelte', () => {
       .toBeVisible();
     await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toHaveValue('');
     expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual(fields);
-    expect(onSaveCustomization).not.toHaveBeenCalled();
-
     // Act
-    const autosaveDebounce_ms = 2000;
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
@@ -413,8 +841,8 @@ describe('EmailWizard.svelte', () => {
     const input = page.getByTestId('additional-hint-textarea-booking-1');
 
     // Act
-    await input.fill('Latest private hint');
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await completeInput(input, 'Latest private hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     await expect
@@ -453,36 +881,53 @@ describe('EmailWizard.svelte', () => {
       additional_hint_text: { value: 'Own recovered hint', version: 'owned' },
     });
     const write = deferred<SavedCustomization>();
-    const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
+    const siblingWrite = deferred<SavedCustomization>();
+    const onSaveCustomization = vi
+      .fn()
+      .mockReturnValueOnce(write.promise)
+      .mockReturnValueOnce(siblingWrite.promise);
     renderWizard({ userId: 2, onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
     const input = page.getByTestId('additional-hint-textarea-booking-1');
     await expect.element(input).toHaveValue('Own recovered hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Act
-    await input.fill('Latest owner two hint');
+    await expect.element(input).toBeDisabled();
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-07T20:15');
 
     // Assert
     expect(JSON.parse(localStorage.getItem(ownedKey)!).fields.additional_hint_text.value).toBe(
-      'Latest owner two hint',
+      'Own recovered hint',
     );
+    expect(
+      JSON.parse(localStorage.getItem(ownedKey)!).fields.assigned_time_slot_overwrite.value,
+    ).toBe(newerAppointment);
     expect(localStorage.getItem(foreignKey)).toBe(foreignRecord);
     expect(document.body.textContent).not.toContain('Foreign secret');
-    expect(onSaveCustomization).not.toHaveBeenCalled();
-
     // Act
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
-      additional_hint_text: 'Latest owner two hint',
+      additional_hint_text: 'Own recovered hint',
     });
 
     // Act
-    write.resolve(customizationAck({ additional_hint_text: 'Latest owner two hint' }));
+    write.resolve(customizationAck({ additional_hint_text: 'Own recovered hint' }));
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
+    expect(onSaveCustomization).toHaveBeenLastCalledWith('booking-1', {
+      assigned_time_slot_overwrite: newerAppointment,
+    });
+    siblingWrite.resolve(
+      customizationAck({
+        assigned_time_slot_overwrite: newerAppointment,
+        additional_hint_text: 'Own recovered hint',
+      }),
+    );
     await expect.element(page.getByTestId('autosave-success')).toBeVisible();
     expect(localStorage.getItem(ownedKey)).toBeNull();
     expect(localStorage.getItem(foreignKey)).toBe(foreignRecord);
@@ -557,10 +1002,11 @@ describe('EmailWizard.svelte', () => {
       )
       .toBeVisible();
     await expect.element(recover).not.toBeInTheDocument();
-    expect(onSaveCustomization).not.toHaveBeenCalled();
 
     // Act
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    // Fake timers defer zero-delay work created by the deadline tick to the next timer tick.
+    const nestedTimerTick_ms = 1;
+    await vi.advanceTimersByTimeAsync(nestedTimerTick_ms);
 
     // Assert
     expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
@@ -594,7 +1040,7 @@ describe('EmailWizard.svelte', () => {
       // Act
       await recover.click();
       await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
       expect(onSaveCustomization).not.toHaveBeenCalled();
@@ -618,7 +1064,7 @@ describe('EmailWizard.svelte', () => {
         return;
       }
       await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
       expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
@@ -652,7 +1098,10 @@ describe('EmailWizard.svelte', () => {
     await nextButton().click();
 
     // Act
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Available booking edit');
+    await completeInput(
+      page.getByTestId('additional-hint-textarea-booking-1'),
+      'Available booking edit',
+    );
     await nextButton().click();
 
     // Assert
@@ -702,13 +1151,13 @@ describe('EmailWizard.svelte', () => {
     const { store } = renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Saved hint');
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Saved hint');
     const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new Error('Cannot clear draft');
     });
 
     // Act
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     await expect
@@ -763,9 +1212,10 @@ describe('EmailWizard.svelte', () => {
     const { store } = renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
-    await page.getByTestId('timeslot-overwrite-input-booking-1').fill('2024-12-06T19:30');
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Pending B');
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-06T19:30');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Pending B');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
     const key = draftKey(1, 'booking-1');
     const pendingVersion = JSON.parse(localStorage.getItem(key)!).fields.additional_hint_text;
     const originalSetItem = Storage.prototype.setItem;
@@ -783,20 +1233,20 @@ describe('EmailWizard.svelte', () => {
       .element(page.getByRole('alert'))
       .toHaveTextContent('Die Änderungen sind auf dem Server gespeichert');
     expect(store.getCustomization('booking-1')).toEqual({ additional_hint_text: 'Pending B' });
-    expect(onSaveCustomization).toHaveBeenCalledTimes(1);
+    expect(onSaveCustomization).toHaveBeenCalledTimes(2);
 
     // Act
     await page.getByRole('button', { name: 'Entwürfe erneut entfernen', exact: true }).click();
 
     // Assert
-    expect(onSaveCustomization).toHaveBeenCalledTimes(1);
+    expect(onSaveCustomization).toHaveBeenCalledTimes(2);
     expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual({
       additional_hint_text: pendingVersion,
     });
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
 
     // Act
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     expect(onSaveCustomization.mock.calls).toEqual([
@@ -854,22 +1304,28 @@ describe('EmailWizard.svelte', () => {
     { backing: 'other-value', accept: false, willUnload: false, prompt: true, cancelled: true },
     { backing: 'unreadable', accept: false, willUnload: false, prompt: true, cancelled: true },
     { backing: 'durable', accept: false, willUnload: false, prompt: false, cancelled: false },
+    { backing: 'unfinished', accept: false, willUnload: false, prompt: true, cancelled: true },
     { backing: 'failed-write', accept: false, willUnload: true, prompt: false, cancelled: false },
   ])(
     'DraftNavigation($backing,$accept,$willUnload)_Expect_OnlyUnsafeSpaExitRequiresApproval',
     async ({ backing, accept, willUnload, prompt, cancelled }) => {
       // Arrange
       autosaveClock();
-      const onSaveCustomization = vi.fn();
+      const write = deferred<SavedCustomization>();
+      const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
       renderWizard({ onSaveCustomization });
       await selectBookings([0]);
       await nextButton().click();
-      if (backing === 'failed-write')
+      if (backing === 'failed-write') {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
           throw new Error('Quota');
         });
+      }
       const input = page.getByTestId('additional-hint-textarea-booking-1');
-      await input.fill('Live unsynced value');
+      if (backing === 'unfinished') await input.fill('Live unsynced value');
+      else await completeInput(input, 'Live unsynced value');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       if (backing === 'removed') localStorage.removeItem(draftKey(1, 'booking-1'));
       if (backing === 'other-version' || backing === 'other-value') {
         const { fields } = JSON.parse(localStorage.getItem(draftKey(1, 'booking-1'))!);
@@ -896,7 +1352,9 @@ describe('EmailWizard.svelte', () => {
       expect(confirm).toHaveBeenCalledTimes(prompt ? 1 : 0);
       expect(cancel).toHaveBeenCalledTimes(cancelled ? 1 : 0);
       await expect.element(input).toHaveValue('Live unsynced value');
-      expect(onSaveCustomization).not.toHaveBeenCalled();
+      expect(onSaveCustomization).toHaveBeenCalledTimes(
+        backing === 'unfinished' || backing === 'failed-write' ? 0 : 1,
+      );
       expect(unloadPrevented()).toBe(true);
     },
   );
@@ -953,6 +1411,7 @@ describe('EmailWizard.svelte', () => {
         ...customizationAck(unselectedPatch),
         bookingId: 'booking-2',
         documentId: 'conf-2',
+        assigned_time_slot: mockBookings[1].confirmation!.assigned_time_slot!,
       };
       const onSaveCustomization = vi.fn((bookingId: string, patch: BookingCustomization) =>
         bookingId === 'booking-2'
@@ -966,6 +1425,13 @@ describe('EmailWizard.svelte', () => {
       if (reset) {
         allBookings[1].confirmation!.assigned_time_slot_overwrite = appointment;
         allBookings[1].confirmation!.additional_hint_text = 'Old saved hint';
+        seedDraft(1, 'booking-2', {
+          assigned_time_slot_overwrite: { value: null, version: 'unselected-reset' },
+          additional_hint_text: {
+            value: unselectedPatch.additional_hint_text,
+            version: 'unselected-hint',
+          },
+        });
       }
       if (outcome === 'partial-failure') {
         const thirdBooking = structuredClone(mockBookings[0]);
@@ -991,19 +1457,22 @@ describe('EmailWizard.svelte', () => {
       });
       await selectBookings([0, 1]);
       await nextButton().click();
-      if (reset) await page.getByTestId('timeslot-overwrite-input-booking-2').fill('');
-      await page.getByTestId('additional-hint-textarea-booking-2').fill('Unselected unsynced hint');
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      if (!reset)
+        await completeInput(
+          page.getByTestId('additional-hint-textarea-booking-2'),
+          'Unselected unsynced hint',
+        );
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       if (unselectedState === 'failed') {
         unselectedWrite.reject(new Error('Unselected save failed'));
         await expect
-          .element(page.getByText('Unselected save failed', { exact: true }))
-          .toBeVisible();
+          .element(page.getByTestId('autosave-error'))
+          .toHaveTextContent('Unselected save failed');
       }
       const key = draftKey(1, 'booking-2');
       const unselectedBackup = localStorage.getItem(key);
       store.selectAll(selectedIds);
-      await page.getByTestId('additional-hint-textarea-booking-1').fill('Selected hint');
+      await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Selected hint');
 
       // Act
       await nextButton().click();
@@ -1067,38 +1536,34 @@ describe('EmailWizard.svelte', () => {
         expect(unloadPrevented()).toBe(true);
         expect(localStorage.getItem(key)).toBe(unselectedBackup);
 
-        // Act
-        await overwrite.fill('2024-12-07T20:15');
-        await hint.fill('');
-        const latestBackup = localStorage.getItem(key);
-        if (unselectedState === 'in-flight') unselectedWrite.resolve(unselectedAcknowledgment);
-
         // Assert
-        await expect.element(overwrite).toHaveValue('2024-12-07T20:15');
-        await expect.element(hint).toHaveValue('');
-        await expect
-          .element(
-            page.getByTestId(
-              unselectedState === 'failed' ? 'autosave-error' : 'customization-pending',
-            ),
-          )
-          .toBeVisible();
-        expect(localStorage.getItem(key)).toBe(latestBackup);
+        await expect.element(overwrite).toBeDisabled();
+        await expect.element(hint).toBeDisabled();
+        expect(localStorage.getItem(key)).toBe(unselectedBackup);
         expect(onSaveCustomization).toHaveBeenCalledTimes(2);
         expect(unloadPrevented()).toBe(true);
 
         // Act
         if (unselectedState === 'failed') {
+          await page
+            .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+            .first()
+            .click();
           await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
         } else {
-          await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+          unselectedWrite.resolve(unselectedAcknowledgment);
+          await expect.element(hint).toBeEnabled();
+          await completeInput(hint, '');
         }
+        await vi.advanceTimersByTimeAsync(immediateSave_ms);
+        const latestBackup = localStorage.getItem(key);
+        const latestHint = unselectedState === 'failed' ? 'Unselected unsynced hint' : '';
+        const latestOverride = unselectedState === 'failed' ? appointment : null;
 
         // Assert
         expect(onSaveCustomization).toHaveBeenCalledTimes(3);
         expect(onSaveCustomization).toHaveBeenLastCalledWith('booking-2', {
-          assigned_time_slot_overwrite: newerAppointment,
-          additional_hint_text: '',
+          additional_hint_text: latestHint,
         });
         await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
         expect(localStorage.getItem(key)).toBe(latestBackup);
@@ -1106,14 +1571,18 @@ describe('EmailWizard.svelte', () => {
         // Act
         latestWrite.resolve({
           ...unselectedAcknowledgment,
-          assigned_time_slot_overwrite: newerAppointment,
-          additional_hint_text: '',
+          assigned_time_slot_overwrite: latestOverride,
+          additional_hint_text: latestHint,
         });
 
         // Assert
         await expect.element(page.getByTestId('autosave-success')).toBeVisible();
-        await expect.element(overwrite).toHaveValue('2024-12-07T20:15');
-        await expect.element(hint).toHaveValue('');
+        const displayedAppointment = (overwrite.element() as HTMLInputElement).value;
+        expect(new Date(displayedAppointment).toISOString()).toBe(
+          latestOverride ??
+            new Date(mockBookings[1].confirmation!.assigned_time_slot!.start).toISOString(),
+        );
+        await expect.element(hint).toHaveValue(latestHint);
         expect(store.getCustomization('booking-2')).toEqual({});
         expect(localStorage.getItem(key)).toBeNull();
         expect(unloadPrevented()).toBe(false);
@@ -1195,7 +1664,10 @@ describe('EmailWizard.svelte', () => {
     await nextButton().click();
 
     // Act
-    await page.getByTestId('additional-hint-textarea-booking-2').fill('Unrelated editable hint');
+    await completeInput(
+      page.getByTestId('additional-hint-textarea-booking-2'),
+      'Unrelated editable hint',
+    );
     await nextButton().click();
 
     // Assert
@@ -1224,7 +1696,7 @@ describe('EmailWizard.svelte', () => {
     expect(allBookings[0].confirmation!.confirmation_sent).toBe(true);
   });
 
-  it('Autosave_TwoSecondDebounce_Expect_InFlightWarningThenSavedFeedback', async () => {
+  it('Autosave_CompletedEdit_Expect_ImmediateWriteInFlightWarningThenSavedFeedback', async () => {
     // Arrange
     autosaveClock();
     const write = deferred<SavedCustomization>();
@@ -1235,15 +1707,8 @@ describe('EmailWizard.svelte', () => {
     expect(unloadPrevented()).toBe(false);
 
     // Act
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Latest hint');
-    await vi.advanceTimersByTimeAsync(1999);
-
-    // Assert
-    expect(onSaveCustomization).not.toHaveBeenCalled();
-    expect(unloadPrevented()).toBe(true);
-
-    // Act
-    await vi.advanceTimersByTimeAsync(1);
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Latest hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
@@ -1294,12 +1759,13 @@ describe('EmailWizard.svelte', () => {
       const input = page.getByTestId('additional-hint-textarea-booking-1');
 
       // Act
-      await input.fill('');
-      await vi.advanceTimersByTimeAsync(2000);
+      await completeInput(input, '');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
       await expect.element(page.getByText(message, { exact: true })).toBeVisible();
       await expect.element(input).toHaveValue('');
+      await expect.element(input).toBeDisabled();
       expect(unloadPrevented()).toBe(true);
 
       // Act
@@ -1315,60 +1781,405 @@ describe('EmailWizard.svelte', () => {
     },
   );
 
-  it('Autosave_SecondFieldEditedDuringWrite_Expect_OnlyUnacknowledgedPatchAndLatestDisplay', async () => {
+  it.each([
+    {
+      failedEdit: customizationCases[0],
+      independentEdit: customizationCases[1],
+      recovery: 'retry',
+    },
+    {
+      failedEdit: customizationCases[1],
+      independentEdit: customizationCases[0],
+      recovery: 'retry',
+    },
+    {
+      failedEdit: customizationCases[0],
+      independentEdit: customizationCases[1],
+      recovery: 'restore',
+    },
+    {
+      failedEdit: customizationCases[1],
+      independentEdit: customizationCases[0],
+      recovery: 'restore',
+    },
+  ])(
+    'Autosave_FailedGroup($failedEdit.field,$recovery)_Expect_NoIndependentReplayAndExplicitFieldRecovery',
+    async ({ failedEdit, independentEdit, recovery }) => {
+      // Arrange
+      autosaveClock();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const first = deferred<SavedCustomization>();
+      const independent = deferred<SavedCustomization>();
+      const retry = deferred<SavedCustomization>();
+      const onSaveCustomization = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(independent.promise)
+        .mockReturnValueOnce(retry.promise);
+      const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
+      const { store } = renderWizard({ onSaveCustomization, onPreviewEmail });
+      await selectBookings([0]);
+      await nextButton().click();
+      const failedInput = page.getByTestId(failedEdit.testId);
+      const independentInput = page.getByTestId(independentEdit.testId);
+      await completeInput(failedInput, failedEdit.value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      await completeInput(independentInput, independentEdit.value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Act
+      first.reject(new Error('First group failed'));
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      await nextButton().click();
+
+      // Assert
+      expect(onSaveCustomization.mock.calls).toEqual([
+        ['booking-1', { [failedEdit.field]: failedEdit.saved }],
+        ['booking-1', { [independentEdit.field]: independentEdit.saved }],
+      ]);
+      await expect.element(failedInput).toBeDisabled();
+      await expect.element(independentInput).toBeDisabled();
+      await expect.element(failedInput).toHaveValue(failedEdit.value);
+      expect(onPreviewEmail).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(true);
+      const key = draftKey(1, 'booking-1');
+      const failedIdentity = JSON.parse(localStorage.getItem(key)!).fields[failedEdit.field];
+      const independentAcknowledgment = customizationAck({
+        [independentEdit.field]: independentEdit.saved,
+      });
+
+      // Act
+      if (recovery === 'restore') {
+        await page
+          .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+          .click();
+        await expect.element(failedInput).toBeEnabled();
+        await expect.element(independentInput).toBeDisabled();
+        if (failedEdit.field === 'additional_hint_text') {
+          await expect.element(failedInput).toHaveValue('');
+        } else {
+          expect(new Date((failedInput.element() as HTMLInputElement).value).toISOString()).toBe(
+            new Date(mockBookings[0].confirmation!.assigned_time_slot!.start).toISOString(),
+          );
+        }
+        expect(store.getCustomization('booking-1')).toEqual({
+          [independentEdit.field]: independentEdit.saved,
+        });
+        expect(JSON.parse(localStorage.getItem(key)!).fields[failedEdit.field]).toBeUndefined();
+      }
+      independent.resolve({ ...independentAcknowledgment, confirmationSent: recovery === 'retry' });
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+      await expect.element(independentInput).toHaveValue(independentEdit.value);
+      if (recovery === 'retry') {
+        expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual({
+          [failedEdit.field]: failedIdentity,
+        });
+        await expect.element(page.getByTestId('autosave-success')).not.toBeInTheDocument();
+
+        // Act
+        await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+        // Assert
+        await expect
+          .element(page.getByRole('dialog'))
+          .toHaveTextContent('Bestätigung als gesendet markiert');
+        expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+
+        // Act
+        await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+        await nextButton().click();
+
+        // Assert
+        expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+        expect(onPreviewEmail).not.toHaveBeenCalled();
+        expect(JSON.parse(localStorage.getItem(key)!).fields[failedEdit.field]).toEqual(
+          failedIdentity,
+        );
+
+        // Act
+        await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+        await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+        await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+        // Assert
+        expect(onSaveCustomization).toHaveBeenNthCalledWith(3, 'booking-1', {
+          [failedEdit.field]: failedEdit.saved,
+        });
+        await expect.element(failedInput).toBeDisabled();
+        await expect.element(independentInput).toBeEnabled();
+
+        // Act
+        retry.resolve(
+          customizationAck({
+            [failedEdit.field]: failedEdit.saved,
+            [independentEdit.field]: independentEdit.saved,
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      }
+
+      // Act
+      await nextButton().click();
+
+      // Assert
+      await expect.element(page.getByTestId('email-preview')).toBeVisible();
+      expect(onSaveCustomization).toHaveBeenCalledTimes(recovery === 'retry' ? 3 : 2);
+      expect(store.getCustomization('booking-1')).toEqual({});
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('Autosave_RetryAppointmentAfterAuthoritativeUnassignment_Expect_CurrentCandidateRejectedAndFieldOnlyRestore', async () => {
     // Arrange
     autosaveClock();
-    const first = deferred<SavedCustomization>();
-    const second = deferred<SavedCustomization>();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const onSaveCustomization = vi
       .fn()
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise);
+      .mockRejectedValueOnce(new Error('Appointment write failed'))
+      .mockResolvedValueOnce({
+        ...customizationAck({ additional_hint_text: 'Authoritative saved hint' }),
+        assigned_time_slot: null,
+        confirmationSent: true,
+      });
     const { store } = renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
-    const hint = page.getByTestId('additional-hint-textarea-booking-1');
-    const overwrite = page.getByTestId('timeslot-overwrite-input-booking-1');
-    await overwrite.fill('2024-12-06T19:30');
-    await vi.advanceTimersByTimeAsync(2000);
+    const appointmentInput = page.getByTestId('timeslot-overwrite-input-booking-1');
+    const hintInput = page.getByTestId('additional-hint-textarea-booking-1');
+    await completeInput(appointmentInput, '2024-12-07T20:15');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    const key = draftKey(1, 'booking-1');
+    const failedFields = JSON.parse(localStorage.getItem(key)!).fields;
+    await completeInput(hintInput, 'Completed independent hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    await expect.element(hintInput).toHaveValue('Authoritative saved hint');
 
     // Act
-    await hint.fill('Newer hint');
-    first.resolve(customizationAck({ assigned_time_slot_overwrite: appointment }));
-    await vi.advanceTimersByTimeAsync(1999);
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
-    expect(onSaveCustomization).toHaveBeenCalledTimes(1);
-    expect(store.getCustomization('booking-1')).toEqual({ additional_hint_text: 'Newer hint' });
-    await expect.element(hint).toHaveValue('Newer hint');
+    expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('autosave-error'))
+      .toHaveTextContent('Ein Termin benötigt einen zugewiesenen Zeitslot und ein gültiges Datum.');
+    await expect.element(appointmentInput).toBeDisabled();
+    await expect.element(appointmentInput).toHaveValue('2024-12-07T20:15');
+    expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual(failedFields);
+    expect(store.getCustomization('booking-1')).toEqual({
+      assigned_time_slot_overwrite: newerAppointment,
+    });
     expect(unloadPrevented()).toBe(true);
 
     // Act
-    await vi.advanceTimersByTimeAsync(1);
+    await page
+      .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+      .click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
+    expect(onSaveCustomization.mock.calls).toEqual([
+      ['booking-1', { assigned_time_slot_overwrite: newerAppointment }],
+      ['booking-1', { additional_hint_text: 'Completed independent hint' }],
+    ]);
+    await expect.element(page.getByTestId('autosave-error')).not.toBeInTheDocument();
+    await expect.element(appointmentInput).toBeDisabled();
+    await expect.element(appointmentInput).toHaveValue('');
+    await expect.element(hintInput).toHaveValue('Authoritative saved hint');
+    expect(store.getCustomization('booking-1')).toEqual({});
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it.each([null, ''])(
+    'Autosave_RetryClearedHintAlreadySaved(%s)_Expect_IdentityCleanupWithoutWriteOrSentApproval',
+    async (savedHint) => {
+      // Arrange
+      autosaveClock();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.additional_hint_text = 'Previously saved hint';
+      const onSaveCustomization = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Hint clear failed'))
+        .mockResolvedValueOnce({
+          ...customizationAck({ assigned_time_slot_overwrite: newerAppointment }),
+          additional_hint_text: savedHint,
+          confirmationSent: true,
+        });
+      const { store } = renderWizard({
+        allBookings: [booking],
+        visibleBookings: [booking],
+        onSaveCustomization,
+      });
+      await selectBookings([0]);
+      await nextButton().click();
+      const hintInput = page.getByTestId('additional-hint-textarea-booking-1');
+      const appointmentInput = page.getByTestId('timeslot-overwrite-input-booking-1');
+      await completeInput(hintInput, '');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      const key = draftKey(1, 'booking-1');
+      const failedHint = JSON.parse(localStorage.getItem(key)!).fields.additional_hint_text;
+      await completeInput(appointmentInput, '2024-12-07T20:15');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      expect(JSON.parse(localStorage.getItem(key)!).fields).toEqual({
+        additional_hint_text: failedHint,
+      });
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization.mock.calls).toEqual([
+        ['booking-1', { additional_hint_text: '' }],
+        ['booking-1', { assigned_time_slot_overwrite: newerAppointment }],
+      ]);
+      await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+      await expect.element(page.getByTestId('autosave-error')).not.toBeInTheDocument();
+      await expect.element(hintInput).toBeEnabled();
+      await expect.element(hintInput).toHaveValue('');
+      await expect.element(appointmentInput).toHaveValue('2024-12-07T20:15');
+      expect(store.getCustomization('booking-1')).toEqual({});
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('Autosave_IndependentFailures_Expect_PerFieldErrorsAndRecoveryWithoutAcknowledgingSibling', async () => {
+    // Arrange
+    autosaveClock();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onSaveCustomization = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Hint write failed'))
+      .mockRejectedValueOnce(new Error('Appointment write failed'))
+      .mockResolvedValueOnce(customizationAck({ additional_hint_text: 'Retried hint' }));
+    renderWizard({ onSaveCustomization });
+    await selectBookings([0]);
+    await nextButton().click();
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Retried hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Act
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-07T20:15');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    await expect.element(page.getByTestId('autosave-error')).toHaveTextContent('Hint write failed');
+    await expect
+      .element(page.getByTestId('autosave-error'))
+      .toHaveTextContent('Appointment write failed');
+    expect(
+      page.getByRole('button', { name: 'Erneut versuchen', exact: true }).elements(),
+    ).toHaveLength(2);
     expect(onSaveCustomization).toHaveBeenNthCalledWith(2, 'booking-1', {
-      additional_hint_text: 'Newer hint',
+      assigned_time_slot_overwrite: newerAppointment,
     });
 
     // Act
-    second.resolve(
-      customizationAck({
-        assigned_time_slot_overwrite: appointment,
-        additional_hint_text: 'Newer hint',
-      }),
-    );
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).last().click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
-    await expect.element(page.getByTestId('autosave-success')).toBeVisible();
-    await expect.element(overwrite).toHaveValue('2024-12-06T19:30');
-    await expect.element(hint).toHaveValue('Newer hint');
+    expect(onSaveCustomization).toHaveBeenNthCalledWith(3, 'booking-1', {
+      additional_hint_text: 'Retried hint',
+    });
+    await expect
+      .element(page.getByTestId('autosave-error'))
+      .toHaveTextContent('Appointment write failed');
+    await expect
+      .element(page.getByTestId('autosave-error'))
+      .not.toHaveTextContent('Hint write failed');
+    await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
+    await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toBeEnabled();
+    expect(unloadPrevented()).toBe(true);
+
+    // Act
+    await page
+      .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+      .click();
+
+    // Assert
+    await expect.element(page.getByTestId('autosave-error')).not.toBeInTheDocument();
+    expect(onSaveCustomization).toHaveBeenCalledTimes(3);
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
     expect(unloadPrevented()).toBe(false);
-    expect(store.getCustomization('booking-1')).toEqual({});
   });
 
+  it.each([
+    { firstEdit: customizationCases[0], secondEdit: customizationCases[1] },
+    { firstEdit: customizationCases[1], secondEdit: customizationCases[0] },
+  ])(
+    'Autosave_SecondFieldEditedDuringWrite($firstEdit.field)_Expect_OnlyUnacknowledgedPatchAndLatestDisplay',
+    async ({ firstEdit, secondEdit }) => {
+      // Arrange
+      autosaveClock();
+      const first = deferred<SavedCustomization>();
+      const second = deferred<SavedCustomization>();
+      const onSaveCustomization = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const { store } = renderWizard({ onSaveCustomization });
+      await selectBookings([0]);
+      await nextButton().click();
+      const firstInput = page.getByTestId(firstEdit.testId);
+      const secondInput = page.getByTestId(secondEdit.testId);
+      await completeInput(firstInput, firstEdit.value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      await expect.element(firstInput).toBeDisabled();
+      await expect.element(secondInput).toBeEnabled();
+
+      // Act
+      await completeInput(secondInput, secondEdit.value);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledTimes(1);
+      expect(onSaveCustomization).toHaveBeenLastCalledWith('booking-1', {
+        [firstEdit.field]: firstEdit.saved,
+      });
+      await expect.element(secondInput).toBeDisabled();
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      first.resolve(customizationAck({ [firstEdit.field]: firstEdit.saved }));
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenNthCalledWith(2, 'booking-1', {
+        [secondEdit.field]: secondEdit.saved,
+      });
+      expect(store.getCustomization('booking-1')).toEqual({ [secondEdit.field]: secondEdit.saved });
+      await expect.element(firstInput).toBeEnabled();
+      await expect.element(secondInput).toHaveValue(secondEdit.value);
+
+      // Act
+      second.resolve(
+        customizationAck({
+          [firstEdit.field]: firstEdit.saved,
+          [secondEdit.field]: secondEdit.saved,
+        }),
+      );
+
+      // Assert
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      await expect.element(firstInput).toHaveValue(firstEdit.value);
+      await expect.element(secondInput).toHaveValue(secondEdit.value);
+      expect(unloadPrevented()).toBe(false);
+      expect(store.getCustomization('booking-1')).toEqual({});
+    },
+  );
+
   it.each(['First hint', 'Newer hint'])(
-    'Autosave_NewerSameFieldEdit(%s)_Expect_OlderAcknowledgmentCannotClearItsIdentity',
+    'Autosave_NewerStoredFieldIdentity(%s)_Expect_OlderAcknowledgmentCannotClearItsIdentity',
     async (latestValue) => {
       // Arrange
       autosaveClock();
@@ -1379,29 +2190,27 @@ describe('EmailWizard.svelte', () => {
         .mockReturnValueOnce(first.promise)
         .mockReturnValueOnce(second.promise);
       const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
-      renderWizard({ onSaveCustomization, onPreviewEmail });
+      const firstView = renderWizard({ onSaveCustomization, onPreviewEmail });
       await selectBookings([0]);
       await nextButton().click();
       const input = page.getByTestId('additional-hint-textarea-booking-1');
-      await input.fill('First hint');
-      await vi.advanceTimersByTimeAsync(2000);
+      await completeInput(input, 'First hint');
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+      await expect.element(input).toBeDisabled();
 
       // Act
-      await input.fill(latestValue);
-      const key = draftKey(1, 'booking-1');
-      const latestField = JSON.parse(localStorage.getItem(key)!).fields.additional_hint_text;
+      const latestField = { value: latestValue, version: 'newer-stored-identity' };
+      const key = seedDraft(1, 'booking-1', { additional_hint_text: latestField });
       first.resolve(
         customizationAck({
           additional_hint_text: 'First hint',
           assigned_time_slot_overwrite: newerAppointment,
         }),
       );
-      const debounceRemainder_ms = 1;
-      const beforeDebounce_ms = autosaveDebounce_ms - debounceRemainder_ms;
-      await vi.advanceTimersByTimeAsync(beforeDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
-      await expect.element(input).toHaveValue(latestValue);
+      await expect.element(input).toHaveValue('First hint');
       await expect
         .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
         .toHaveValue('2024-12-07T20:15');
@@ -1410,16 +2219,29 @@ describe('EmailWizard.svelte', () => {
         latestField,
       );
       expect(latestField.value).toBe(latestValue);
-      expect(unloadPrevented()).toBe(true);
+      expect(unloadPrevented()).toBe(false);
       expect(onPreviewEmail).not.toHaveBeenCalled();
 
       // Act
-      await vi.advanceTimersByTimeAsync(debounceRemainder_ms);
+      await firstView.unmount();
+      const booking = structuredClone(mockBookings[0]);
+      booking.confirmation!.additional_hint_text = 'First hint';
+      booking.confirmation!.assigned_time_slot_overwrite = newerAppointment;
+      renderWizard({
+        allBookings: [booking],
+        visibleBookings: [booking],
+        onSaveCustomization,
+        onPreviewEmail,
+      });
+      await selectBookings([0]);
+      await nextButton().click();
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
       expect(onSaveCustomization).toHaveBeenNthCalledWith(2, 'booking-1', {
         additional_hint_text: latestValue,
       });
+      await expect.element(input).toHaveValue(latestValue);
       expect(unloadPrevented()).toBe(true);
       expect(onPreviewEmail).not.toHaveBeenCalled();
 
@@ -1456,22 +2278,29 @@ describe('EmailWizard.svelte', () => {
     },
   );
 
-  it('Navigate_InFlightFailureThenNewerEdit_Expect_NoPreviewUntilSuccessfulExplicitFlush', async () => {
+  it('Navigate_InFlightFailureThenIndependentEdit_Expect_NoPreviewUntilExplicitFieldRetry', async () => {
     // Arrange
     autosaveClock();
     const first = deferred<SavedCustomization>();
     const onSaveCustomization = vi
       .fn()
       .mockReturnValueOnce(first.promise)
-      .mockResolvedValue(customizationAck({ additional_hint_text: 'Newest' }));
+      .mockResolvedValueOnce(customizationAck({ additional_hint_text: 'Newest' }))
+      .mockResolvedValueOnce(
+        customizationAck({
+          assigned_time_slot_overwrite: appointment,
+          additional_hint_text: 'Newest',
+        }),
+      );
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
     renderWizard({ onSaveCustomization, onPreviewEmail });
     await selectBookings([0]);
     await nextButton().click();
-    const input = page.getByTestId('additional-hint-textarea-booking-1');
-    await input.fill('First');
-    await vi.advanceTimersByTimeAsync(2000);
-    await input.fill('Newest');
+    const input = page.getByTestId('timeslot-overwrite-input-booking-1');
+    const hint = page.getByTestId('additional-hint-textarea-booking-1');
+    await completeInput(input, '2024-12-06T19:30');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    await completeInput(hint, 'Newest');
 
     // Act
     await progressStep('Vorschau').click();
@@ -1486,7 +2315,10 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     await expect.element(nextButton()).toBeEnabled();
-    await expect.element(input).toHaveValue('Newest');
+    await expect.element(input).toHaveValue('2024-12-06T19:30');
+    await expect.element(input).toBeDisabled();
+    await expect.element(hint).toHaveValue('Newest');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
     expect(onSaveCustomization).toHaveBeenNthCalledWith(2, 'booking-1', {
       additional_hint_text: 'Newest',
     });
@@ -1496,6 +2328,18 @@ describe('EmailWizard.svelte', () => {
     await nextButton().click();
 
     // Assert
+    expect(onSaveCustomization).toHaveBeenCalledTimes(2);
+    expect(onPreviewEmail).not.toHaveBeenCalled();
+
+    // Act
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    await nextButton().click();
+
+    // Assert
+    expect(onSaveCustomization).toHaveBeenNthCalledWith(3, 'booking-1', {
+      assigned_time_slot_overwrite: appointment,
+    });
     await expect.element(page.getByTestId('email-preview')).toBeVisible();
   });
 
@@ -1554,7 +2398,7 @@ describe('EmailWizard.svelte', () => {
       await view.rerender({ allBookings: [booking], visibleBookings: [booking] });
       const picker = page.getByTestId('timeslot-overwrite-input-booking-1');
       // Act
-      await picker.fill(localInput);
+      await completeInput(picker, localInput);
       // Assert
       await expect.element(page.getByRole('dialog')).toBeVisible();
       await expect.element(picker).toHaveValue('2024-12-06T19:30');
@@ -1562,22 +2406,21 @@ describe('EmailWizard.svelte', () => {
       expect(unloadPrevented()).toBe(false);
       // Act
       await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       // Assert
       await expect.element(picker).toHaveValue('2024-12-06T19:30');
       expect(onSaveCustomization).not.toHaveBeenCalled();
       expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
       // Act
-      await picker.fill(localInput);
+      await completeInput(picker, localInput);
       await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
       // Assert
       expect(
         JSON.parse(localStorage.getItem(draftKey(1, 'booking-1'))!).fields
           .assigned_time_slot_overwrite.value,
       ).toBe(timestamp);
-      expect(onSaveCustomization).not.toHaveBeenCalled();
       // Act
-      await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
       // Assert
       expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
         assigned_time_slot_overwrite: timestamp,
@@ -1606,7 +2449,7 @@ describe('EmailWizard.svelte', () => {
       const input = page.getByTestId('additional-hint-textarea-booking-1');
 
       // Act
-      await input.fill('Approved');
+      await completeInput(input, 'Approved hint');
 
       // Assert
       await expect.element(page.getByRole('dialog')).toBeVisible();
@@ -1624,11 +2467,10 @@ describe('EmailWizard.svelte', () => {
         })
         .click();
       if (outcome !== 'cancel') {
-        await input.fill('Approved hint');
         await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
         expect(unloadPrevented()).toBe(true);
       }
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
       // Assert
       expect(booking.confirmation!.confirmation_sent).toBe(true);
@@ -1643,21 +2485,26 @@ describe('EmailWizard.svelte', () => {
         await expect.element(input).toHaveValue('Approved hint');
 
         // Act
-        await input.fill('Another edit');
-
-        // Assert
         if (outcome === 'saved') {
+          await input.fill('Another edit');
+
+          // Assert
           await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
           await expect.element(input).toHaveValue('Another edit');
         } else {
-          await expect.element(page.getByRole('dialog')).toBeVisible();
+          // Assert
+          await expect.element(input).toBeDisabled();
           await expect.element(input).toHaveValue('Approved hint');
+          await expect
+            .element(page.getByRole('button', { name: 'Erneut versuchen', exact: true }))
+            .toBeVisible();
+          expect(onSaveCustomization).toHaveBeenCalledTimes(1);
         }
       }
     },
   );
 
-  it('Autosave_UnmountWithQueuedEdit_Expect_NoWriteAndWarningListenerRemoved', async () => {
+  it('Autosave_UnmountWithUnfinishedEdit_Expect_NoWriteAndWarningListenerRemoved', async () => {
     // Arrange
     autosaveClock();
     const onSaveCustomization = vi.fn();
@@ -1666,6 +2513,7 @@ describe('EmailWizard.svelte', () => {
     await nextButton().click();
     await page.getByTestId('additional-hint-textarea-booking-1').fill('Unsaved');
     expect(unloadPrevented()).toBe(true);
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
 
     // Act
     await view.unmount();
@@ -1674,6 +2522,7 @@ describe('EmailWizard.svelte', () => {
     // Assert
     expect(onSaveCustomization).not.toHaveBeenCalled();
     expect(unloadPrevented()).toBe(false);
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
   });
 
   it('Autosave_UnmountDuringWrite_Expect_NewInstanceRecoversLatestWithoutOldAcknowledgmentClearingIt', async () => {
@@ -1686,9 +2535,9 @@ describe('EmailWizard.svelte', () => {
     const first = renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Running');
-    await vi.advanceTimersByTimeAsync(2000);
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Queued after running');
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Running');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-07T20:15');
     const storedLatest = localStorage.getItem(draftKey(1, 'booking-1'));
 
     // Act
@@ -1697,7 +2546,7 @@ describe('EmailWizard.svelte', () => {
     await selectBookings([0]);
     await nextButton().click();
     write.resolve(customizationAck({ additional_hint_text: 'Running' }));
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
@@ -1705,16 +2554,25 @@ describe('EmailWizard.svelte', () => {
     });
     await expect
       .element(page.getByTestId('additional-hint-textarea-booking-1'))
-      .toHaveValue('Queued after running');
+      .toHaveValue('Running');
     expect(saveRecovered).toHaveBeenCalledExactlyOnceWith('booking-1', {
-      additional_hint_text: 'Queued after running',
+      additional_hint_text: 'Running',
+      assigned_time_slot_overwrite: newerAppointment,
     });
+    await expect
+      .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
+      .toHaveValue('2024-12-07T20:15');
     expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBe(storedLatest);
     await expect.element(page.getByTestId('autosave-success')).not.toBeInTheDocument();
     expect(unloadPrevented()).toBe(true);
 
     // Act
-    recoveredWrite.resolve(customizationAck({ additional_hint_text: 'Queued after running' }));
+    recoveredWrite.resolve(
+      customizationAck({
+        additional_hint_text: 'Running',
+        assigned_time_slot_overwrite: newerAppointment,
+      }),
+    );
 
     // Assert
     await expect.element(page.getByTestId('autosave-success')).toBeVisible();
@@ -1742,11 +2600,11 @@ describe('EmailWizard.svelte', () => {
     ] as const) {
       await root.getByRole('checkbox').first().click();
       await root.getByRole('button', { name: 'Weiter', exact: true }).click();
-      await root.getByTestId('additional-hint-textarea-booking-1').fill(value);
+      await completeInput(root.getByTestId('additional-hint-textarea-booking-1'), value);
     }
 
     // Act
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
     expect(firstSave).toHaveBeenCalledExactlyOnceWith('booking-1', {
@@ -1783,31 +2641,39 @@ describe('EmailWizard.svelte', () => {
     expect(secondSave).toHaveBeenCalledTimes(1);
     expect(unloadPrevented()).toBe(false);
   });
-  it('EmailWizard_CustomizationEdit_Expect_DebouncedPatchAndFlushBeforePreview', async () => {
+  it('EmailWizard_CustomizationEdit_Expect_ImmediatePatchAndFlushBeforePreview', async () => {
     // Arrange
     autosaveClock();
-    const onSaveCustomization = vi.fn().mockResolvedValue({
+    const write = deferred<SavedCustomization>();
+    const acknowledgment = {
       bookingId: 'booking-1',
       documentId: 'conf-1',
       confirmationSent: false,
+      assigned_time_slot: mockBookings[0].confirmation!.assigned_time_slot!,
       assigned_time_slot_overwrite: appointment,
       additional_hint_text: 'Saved hint',
-    });
+    };
+    const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
     renderWizard({ onSaveCustomization, onPreviewEmail });
     await selectBookings([0]);
     await nextButton().click();
 
     // Act
-    await page.getByTestId('timeslot-overwrite-input-booking-1').fill('2024-12-06T19:30');
-    await vi.advanceTimersByTimeAsync(1999);
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-06T19:30');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
-    expect(onSaveCustomization).not.toHaveBeenCalled();
-    await expect.element(page.getByTestId('customization-pending')).toBeVisible();
+    expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+      assigned_time_slot_overwrite: appointment,
+    });
+    await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
 
     // Act
     await nextButton().click();
+    expect(onPreviewEmail).not.toHaveBeenCalled();
+    await expect.element(nextButton()).toBeDisabled();
+    write.resolve(acknowledgment);
 
     // Assert
     await expect.element(page.getByTestId('email-preview')).toBeVisible();
@@ -2187,17 +3053,22 @@ describe('EmailWizard.svelte', () => {
       assigned_time_slot_overwrite: appointment,
       additional_hint_text: 'Ring the bell',
     };
-    const onSaveCustomization = vi.fn().mockResolvedValue(customizationAck(customization));
+    const onSaveCustomization = vi
+      .fn()
+      .mockResolvedValueOnce(customizationAck({ assigned_time_slot_overwrite: appointment }))
+      .mockResolvedValueOnce(customizationAck(customization));
     const onSendEmails = vi.fn().mockResolvedValue(successfulResults);
     const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
     renderWizard({ onSaveCustomization, onSendEmails, onPreviewEmail });
     const timeZone = mailTimeZone;
     await selectBookings([0]);
     await nextButton().click();
-    await page.getByTestId('timeslot-overwrite-input-booking-1').fill('2024-12-06T19:30');
-    await page
-      .getByTestId('additional-hint-textarea-booking-1')
-      .fill(customization.additional_hint_text);
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-06T19:30');
+    await expect.poll(() => onSaveCustomization.mock.calls.length).toBe(1);
+    await completeInput(
+      page.getByTestId('additional-hint-textarea-booking-1'),
+      customization.additional_hint_text,
+    );
     await nextButton().click();
     await finishPreview();
 
@@ -2205,7 +3076,10 @@ describe('EmailWizard.svelte', () => {
     await confirmSend();
 
     // Assert
-    expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', customization);
+    expect(onSaveCustomization.mock.calls).toEqual([
+      ['booking-1', { assigned_time_slot_overwrite: appointment }],
+      ['booking-1', { additional_hint_text: customization.additional_hint_text }],
+    ]);
     expect(onPreviewEmail).toHaveBeenCalledExactlyOnceWith(
       'booking-1',
       {},
@@ -2555,7 +3429,10 @@ describe('EmailWizard.svelte', () => {
         await nextButton().click();
       } else {
         await progressStep('Anpassungen').click();
-        await page.getByTestId('additional-hint-textarea-booking-1').fill('Current saved hint');
+        await completeInput(
+          page.getByTestId('additional-hint-textarea-booking-1'),
+          'Current saved hint',
+        );
       }
       await nextButton().click();
       const returnToResults = page.getByRole('button', {
@@ -2754,7 +3631,12 @@ describe('EmailWizard.svelte', () => {
     const onSaveCustomization = vi
       .fn()
       .mockReturnValueOnce(firstSave.promise)
-      .mockResolvedValueOnce(customizationAck({ additional_hint_text: 'Latest hint' }));
+      .mockResolvedValueOnce(
+        customizationAck({
+          additional_hint_text: 'First hint',
+          assigned_time_slot_overwrite: newerAppointment,
+        }),
+      );
     const onSendEmails = vi
       .fn()
       .mockResolvedValue(
@@ -2770,13 +3652,14 @@ describe('EmailWizard.svelte', () => {
     await confirmSend();
     autosaveClock();
     await progressStep('Anpassungen').click();
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('First hint');
-    await vi.advanceTimersByTimeAsync(2000);
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'First hint');
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
     await expect.poll(() => onSaveCustomization.mock.calls.length).toBe(1);
 
     // Act
     window.dispatchEvent(new Event('online'));
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Latest hint');
+    await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toBeDisabled();
+    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-07T20:15');
 
     // Assert
     expect(onReconcileSentStatus).not.toHaveBeenCalled();
@@ -2800,7 +3683,7 @@ describe('EmailWizard.svelte', () => {
     // Assert
     expect(onSaveCustomization).toHaveBeenCalledTimes(2);
     expect(onSaveCustomization).toHaveBeenLastCalledWith('booking-1', {
-      additional_hint_text: 'Latest hint',
+      assigned_time_slot_overwrite: newerAppointment,
     });
     expect(onReconcileSentStatus).toHaveBeenCalledExactlyOnceWith(['booking-1']);
     await expect
@@ -2852,7 +3735,7 @@ describe('EmailWizard.svelte', () => {
     read.resolve({ 'booking-1': { confirmationSent: true, confirmationDocumentId: 'conf-1' } });
     await expect.element(hint).toBeEnabled();
     await expect.element(overwrite).toBeEnabled();
-    await hint.fill('Requires sent approval');
+    await completeInput(hint, 'Requires sent approval');
 
     // Assert
     await expect
@@ -2943,7 +3826,7 @@ describe('EmailWizard.svelte', () => {
     renderWizard({ onSendEmails: vi.fn().mockResolvedValue(failedResults), onPreviewEmail });
     await selectBookings([0]);
     await nextButton().click();
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Temporary hint');
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Temporary hint');
     await nextButton().click();
     await finishPreview();
     await confirmSend();
@@ -3001,7 +3884,7 @@ describe('EmailWizard.svelte', () => {
       store.clearSelection();
       await selectBookings([1]);
       await nextButton().click();
-      await page.getByTestId('additional-hint-textarea-booking-2').fill('New batch hint');
+      await completeInput(page.getByTestId('additional-hint-textarea-booking-2'), 'New batch hint');
       await nextButton().click();
 
       // Assert
@@ -3461,7 +4344,7 @@ describe('EmailWizard.svelte', () => {
       await progressStep('Anpassungen').click();
 
       // Act
-      await page.getByTestId('additional-hint-textarea-booking-1').fill('Updated hint');
+      await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Updated hint');
       if (phase === 'after-results') {
         await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
       }
@@ -3523,7 +4406,7 @@ describe('EmailWizard.svelte', () => {
     await expect.poll(() => onPreviewEmail.mock.calls.length).toBe(1);
     const signal = onPreviewEmail.mock.calls[0][3] as AbortSignal;
     await page.getByRole('button', { name: 'Zurück' }).click();
-    await page.getByTestId('additional-hint-textarea-booking-1').fill('Current hint');
+    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Current hint');
     await nextButton().click();
     await expect.poll(() => onPreviewEmail.mock.calls.length).toBe(2);
 

@@ -130,6 +130,7 @@ function wizardFixture(): {
       data: { ...layoutData, bookings: [booking], config },
       assignmentProps: null,
       wizardProps: {
+        focusBookingId: null,
         userId: serverUser.id,
         allBookings: [booking],
         visibleBookings: [booking],

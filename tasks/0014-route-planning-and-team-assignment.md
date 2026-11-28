@@ -227,25 +227,26 @@ Goal: Administrators can adjust assignment times with immediate partial saves an
 
 #### Acceptance criteria (AC)
 
-- [ ] Assignment adds a time-only input using Phase 0's timestamp contract; it displays the override or assigned slot start in the browser's device timezone.
-- [ ] Returning either editor to the original slot's browser-local date/minute clears the override with `null`; seconds/milliseconds do not prevent clearing.
-- [ ] Explicit slot unassignment clears its override atomically; contradictory clear-slot/nonempty-override patches are rejected without writes or history.
-- [ ] With no assigned slot, appointment editing is unavailable; loading a record never rewrites stored data.
-- [ ] Assignment selections and completed time edits, and completed email customization edits, submit changed fields without the current deliberate two-second debounce; incomplete keystrokes do not trigger requests.
-- [ ] Slot and appointment-time controls form one scheduling conflict group per booking, extended with team controls in Phase 5; a queued/running edit or its approval locks that group across every repeated grid copy.
-- [ ] An unrelated hint input remains editable during a scheduling save, and other bookings remain editable; at most one write per booking is in flight, with independent completed changes queued immediately behind it.
-- [ ] Both protected save actions return resolved confirmation fields; successful responses update one saved confirmation, leave queued/unfinished independent inputs intact and acknowledge only the attempted work.
-- [ ] Failed writes retain explicit unsaved input/error feedback with retry or restore-saved-value actions; navigation guards retain pending/failed work, and no failed save is reported as saved.
-- [ ] Every grid copy shows the effective full appointment date/time and labels the original slot reference when different; reassignment feedback shows before/after values and whether the override is retained.
-- [ ] Default confirmation content explains approximate planned arrival without displaying visit duration; populated customized templates are preserved and require an operator wording check before release.
-- [ ] `docs/template-placeholders.md` describes approximate-arrival guidance while retaining Phase 0's original-slot versus effective-appointment distinction.
-- [ ] Confirmation-visible changes retain approval and successful-write sent-flag reset; unchanged values, cancellation and failed writes retain the sent flag and history semantics.
-- [ ] Before changing a currently sent confirmation, approval explains the family-visible consequence and need for an updated confirmation; after a successful change, the affected booking shows confirmation-pending feedback and an action into the existing email workflow.
-- [ ] Pending indicators/counts persist through reload by reusing `isReadyForConfirmation` and the current sent flag; they distinguish bookings needing a slot before confirmation without claiming to distinguish first sends from resends.
-- [ ] The follow-up action makes the affected booking visible in the protected email workflow without sending automatically or bypassing preview, current eligibility, failed-save guards or uncertain-delivery handling.
-- [ ] Email customization keeps account-scoped draft recovery and latest-edit acknowledgment; assignment keeps its existing pending-navigation boundary.
-- [ ] Fresh and recovered override edits use the same candidate validation before staging; invalid or approval-requiring recovered fields remain deferred for explicit review against current data.
-- [ ] Behavioral coverage exercises immediate submission, scheduling-group locks across repeated rows, an independent hint edit during a save, ordered patches without lost fields, authoritative cleanup, failure/retry/restore, time reset, recovered drafts and pending-confirmation navigation.
+- [x] Assignment adds a time-only input using Phase 0's timestamp contract; it displays the override or assigned slot start in the browser's device timezone.
+- [x] Returning either editor to the original slot's browser-local date/minute clears the override with `null`; seconds/milliseconds do not prevent clearing.
+- [x] Explicit slot unassignment clears its override atomically; contradictory clear-slot/nonempty-override patches are rejected without writes or history.
+- [x] With no assigned slot, appointment editing is unavailable; loading a record never rewrites stored data.
+- [x] Assignment selections and completed time edits, and completed email customization edits, submit changed fields without the current deliberate two-second debounce; incomplete keystrokes do not trigger requests.
+- [x] Slot and appointment-time controls form one scheduling conflict group per booking, extended with team controls in Phase 5; a queued/running edit or its approval locks that group across every repeated grid copy.
+- [x] An unrelated hint input remains editable during a scheduling save, and other bookings remain editable; at most one write per booking is in flight, with independent completed changes queued immediately behind it.
+- [x] Both protected save actions return resolved confirmation fields; successful responses update one saved confirmation, leave queued/unfinished independent inputs intact and acknowledge only the attempted work.
+- [x] Retire the superseded optimistic assignment store and its two dedicated tests after assignment-page regressions verify authoritative saved-state behavior and instance isolation.
+- [x] Failed writes retain explicit unsaved input/error feedback with retry or restore-saved-value actions; navigation guards retain pending/failed work, and no failed save is reported as saved.
+- [x] Every grid copy shows the effective full appointment date/time and labels the original slot reference when different; reassignment feedback shows before/after values and whether the override is retained.
+- [x] Default confirmation content explains approximate planned arrival without displaying visit duration; populated customized templates are preserved and require an operator wording check before release.
+- [x] `docs/template-placeholders.md` describes approximate-arrival guidance while retaining Phase 0's original-slot versus effective-appointment distinction.
+- [x] Confirmation-visible changes retain approval and successful-write sent-flag reset; unchanged values, cancellation and failed writes retain the sent flag and history semantics.
+- [x] Before changing a currently sent confirmation, approval explains the family-visible consequence and need for an updated confirmation; after a successful change, the affected booking shows confirmation-pending feedback and an action into the existing email workflow.
+- [x] Pending indicators/counts persist through reload by reusing `isReadyForConfirmation` and the current sent flag; they distinguish bookings needing a slot before confirmation without claiming to distinguish first sends from resends.
+- [x] The follow-up action makes the affected booking visible in the protected email workflow without sending automatically or bypassing preview, current eligibility, failed-save guards or uncertain-delivery handling.
+- [x] Email customization keeps account-scoped draft recovery and latest-edit acknowledgment; assignment keeps its existing pending-navigation boundary.
+- [x] Fresh and recovered override edits use the same candidate validation before staging; invalid or approval-requiring recovered fields remain deferred for explicit review against current data.
+- [x] Behavioral coverage exercises immediate submission, scheduling-group locks across repeated rows, an independent hint edit during a save, ordered patches without lost fields, authoritative cleanup, failure/retry/restore, time reset, recovered drafts and pending-confirmation navigation.
 
 #### Technical details
 
@@ -256,20 +257,34 @@ Explicit edits serialize minute precision, except that restoring the original di
 Do not extract a shared editor component: the two input controls have different responsibilities.
 
 Use one acknowledged confirmation per booking as the assignment source of truth; derive slot maps, appointment summaries and later team schedules from it.
+Removal of `assignmentStore.svelte.ts` and its two store-specific tests is approved; retain and adapt the assignment-page behavioral coverage.
 Keep unfinished/queued input separate from saved state and label it as unsaved; schedules update after the authoritative save response.
 Follow the cross-phase saving contract below.
 
 Extend Phase 0's appointment helper with the field transitions needed here; Phase 5 adds team transitions when introduced.
 Reuse those rules for candidate feedback and backend cleanup without maintaining a live optimistic allocation overlay.
 Send only changed fields, including a browser-composed UTC appointment when the same action needs it; backend cleanup returns in the saved response rather than a second client write.
+Save acknowledgments include the resolved assigned slot's document identity, start and end, alongside override, hint and sent status, so consumers can update the saved confirmation without another read or guessing slot dates.
 Contradictory combined patches fail rather than silently discard an edited value.
 
-Extend `backend/src/utils/ConfirmationEmail.ts` and the localized defaults in `backend/src/locales/de.json`.
+Reuse `backend/src/utils/ConfirmationEmail.ts`'s canonical renderer and update the localized defaults in `backend/src/locales/de.json`.
 Do not overwrite populated templates during startup.
 Reuse `isReadyForConfirmation` for pending work rather than add resend history or another status store.
 The per-booking follow-up action links to `/admin/send-emails?bookingId=<documentId>`; that page focuses the current authorized booking and handles missing/unavailable targets explicitly.
 The query does not select recipients or authorize dispatch.
+The assignment-page link opens email selection and highlights the booking; it does not change checkboxes.
+Do not add a separate person-switching workflow for hypothetical query changes during later wizard steps.
 After reload, the existing flag proves pending/sent status only, not whether any older email was delivered.
+
+Native synthetic checks verified time save/reload, atomic slot/override cleanup, completed hint saves, sent-change approval/cancellation and original-slot restoration.
+Canonical HTML/text preview and approved JSON-transport dispatch described approximate arrival in the configured New York zone while device-local inputs remained UTC.
+The follow-up link focused the authorized booking without selecting recipients or triggering email operations; sent, slotless and unavailable targets retained their safeguards.
+At 375 px, customization had no horizontal overflow and slotless appointment inputs remained disabled.
+Runtime refresh preserved populated templates before a separate native-CMS synthetic fixture update; production template review remains an operator release check.
+Final checks passed: backend 581 tests with coverage, frontend 2,800 tests with coverage, full E2E 544 passed with 5 existing skips.
+Formatting, lint, typecheck, production builds and independent reviews passed with no open findings; active screenshot baselines are unchanged.
+One E2E synchronization race was corrected by waiting for the required saved row membership before checking all appointment copies.
+Real SMTP delivery, PostgreSQL rollout behavior and unavailable security scanners remain unverified.
 
 ### Phase 4: Named daily-team management
 

@@ -3,7 +3,12 @@ import { describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { userEvent } from '@vitest/browser/context';
 import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
-import type { AdminBooking } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput } from '$lib/types/admin';
+
+const schedulingProps = {
+  schedulingInputs: new Map<string, AssignmentInput>(),
+  onTimeEdit: vi.fn(),
+};
 
 const createMockBooking = (id: string, firstName: string, lastName: string): AdminBooking => ({
   id,
@@ -22,6 +27,143 @@ const timeSlots = ['slot-1', 'slot-2'].map((documentId) => ({
 }));
 
 describe('BookingCheckboxGroup', () => {
+  it.each([
+    ['approval', 'slot-1', true, false],
+    ['saving', 'slot-1', true, false],
+    ['failed', 'slot-1', true, false],
+    ['input', 'slot-1', true, true],
+    ['input', 'slot-2', true, false],
+    ['saving', 'slot-1', false, false],
+  ] as const)(
+    'BookingCheckboxGroup_%sFrom%sWithSavedOverride%s_Expect_BookingScopedLocksAndSavedAppointment',
+    async (phase, sourceSlotId, savedOverride, timeEditable) => {
+      // Arrange
+      const slots = [
+        timeSlots[0],
+        {
+          ...timeSlots[1],
+          start: '2026-12-08T20:00:00Z',
+          end: '2026-12-08T20:30:00Z',
+        },
+      ];
+      const bookings: AdminBooking[] = [
+        createMockBooking('1', 'Alice', 'Smith'),
+        createMockBooking('2', 'Bob', 'Jones'),
+      ].map((booking) => ({
+        ...booking,
+        confirmation: {
+          id: `confirmation-${booking.documentId}`,
+          confirmation_sent: false,
+          assigned_time_slot: slots[0],
+          assigned_time_slot_overwrite:
+            savedOverride && booking.documentId === '1' ? '2026-12-07T18:45:00Z' : null,
+        },
+      }));
+      const onAssign = vi.fn();
+      const onTimeEdit = vi.fn();
+
+      // Act
+      render(BookingCheckboxGroup, {
+        timeSlots: slots,
+        timeZone: 'UTC',
+        bookings,
+        timeSlotId: 'slot-1',
+        assignments: new Map([
+          ['1', 'slot-2'],
+          ['2', 'slot-1'],
+        ]),
+        schedulingInputs: new Map<string, AssignmentInput>([
+          [
+            '1',
+            {
+              phase,
+              sourceSlotId,
+              timeValue: '19:15',
+              patch: { assigned_time_slot_overwrite: '2026-12-07T19:15:00Z' },
+            },
+          ],
+        ]),
+        loadingBookings: new Set<string>(),
+        maxBookings: 3,
+        canEdit: true,
+        onAssign,
+        onTimeEdit,
+        onShowDetails: vi.fn(),
+        onHoverChange: vi.fn(),
+      });
+
+      // Assert
+      const alice = page.getByRole('group', { name: 'Alice Smith', exact: true });
+      const checkbox = alice.getByRole('checkbox');
+      const chooser = alice.getByRole('combobox');
+      const time = alice.getByLabelText('Geplante Uhrzeit: Alice Smith', { exact: true });
+      await expect.element(checkbox).toBeDisabled();
+      await expect.element(chooser).toBeDisabled();
+      await expect.element(time).toHaveValue('19:15');
+      if (timeEditable) {
+        await expect.element(time).not.toBeDisabled();
+      } else {
+        await expect.element(time).toBeDisabled();
+      }
+      await expect
+        .element(alice.getByTestId('effective-appointment'))
+        .toHaveTextContent(
+          savedOverride
+            ? 'Termin: Montag 07.12.2026 um 18:45 Uhr'
+            : 'Termin: Sonntag 06.12.2026 um 17:00 Uhr',
+        );
+      if (savedOverride) {
+        await expect
+          .element(alice.getByTestId('original-slot-reference'))
+          .toHaveTextContent(/Ursprünglicher Zeitslot:.*06\.12\.2026.*17:00/);
+      } else {
+        expect(alice.getByTestId('original-slot-reference').all()).toHaveLength(0);
+      }
+      expect(alice.getByText('Nicht gespeichert', { exact: true }).all()).toHaveLength(
+        phase === 'approval' ? 0 : 1,
+      );
+      const bob = page.getByRole('group', { name: 'Bob Jones', exact: true });
+      await expect.element(bob.getByRole('checkbox')).not.toBeDisabled();
+      await expect.element(bob.getByRole('combobox')).not.toBeDisabled();
+      await expect
+        .element(bob.getByLabelText('Geplante Uhrzeit: Bob Jones', { exact: true }))
+        .not.toBeDisabled();
+
+      // Act
+      const checkboxElement = checkbox.element() as HTMLInputElement;
+      checkboxElement.checked = true;
+      checkboxElement.dispatchEvent(new Event('change', { bubbles: true }));
+      const chooserElement = chooser.element() as HTMLSelectElement;
+      chooserElement.value = 'slot-1';
+      chooserElement.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Assert
+      expect(onAssign).not.toHaveBeenCalled();
+      await expect.element(checkbox).not.toBeChecked();
+      await expect.element(chooser).toHaveValue('slot-2');
+
+      // Act
+      await bob.getByRole('checkbox').click();
+      if (timeEditable) {
+        const timeElement = time.element() as HTMLInputElement;
+        timeElement.value = '19:20';
+        timeElement.dispatchEvent(new Event('input', { bubbles: true }));
+        timeElement.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      // Assert
+      expect(onAssign).toHaveBeenCalledExactlyOnceWith('2', null);
+      if (timeEditable) {
+        expect(onTimeEdit.mock.calls).toEqual([
+          ['1', '19:20', 'slot-1', false],
+          ['1', '19:20', 'slot-1', true],
+        ]);
+      } else {
+        expect(onTimeEdit).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it.each([
     [undefined, undefined, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
     [null, null, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
@@ -51,6 +193,7 @@ describe('BookingCheckboxGroup', () => {
 
       // Act
       render(BookingCheckboxGroup, {
+        ...schedulingProps,
         timeSlots,
         timeZone: 'UTC',
         bookings: [booking],
@@ -78,6 +221,7 @@ describe('BookingCheckboxGroup', () => {
 
   it('shows "No bookings" message when bookings array is empty', async () => {
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -102,6 +246,7 @@ describe('BookingCheckboxGroup', () => {
     ];
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -126,6 +271,7 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -149,6 +295,7 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-2']]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -172,6 +319,7 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-2']]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -207,6 +355,7 @@ describe('BookingCheckboxGroup', () => {
     ]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -238,6 +387,7 @@ describe('BookingCheckboxGroup', () => {
     ]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -262,6 +412,7 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -285,6 +436,7 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -310,6 +462,7 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -334,6 +487,7 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -358,6 +512,7 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -381,6 +536,7 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -404,6 +560,7 @@ describe('BookingCheckboxGroup', () => {
     const loadingBookings = new Set(['1']);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -429,6 +586,7 @@ describe('BookingCheckboxGroup', () => {
     const loadingBookings = new Set(['1']);
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,
@@ -459,6 +617,7 @@ describe('BookingCheckboxGroup', () => {
     };
 
     render(BookingCheckboxGroup, {
+      ...schedulingProps,
       timeSlots,
       timeZone: 'UTC',
       canEdit: true,

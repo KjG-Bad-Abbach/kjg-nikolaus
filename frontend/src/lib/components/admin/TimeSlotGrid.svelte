@@ -8,11 +8,13 @@
    * <TimeSlotGrid
    *   timeSlots={allTimeSlots}
    *   bookings={allBookings}
-   *   assignments={$assignmentStore.assignments}
+   *   {assignments}
+   *   {schedulingInputs}
    *   {loadingBookings}
    *   maxBookings={config.max_time_slots}
    *   {canEdit}
    *   onAssign={handleAssign}
+   *   {onTimeEdit}
    *   onShowDetails={handleShowDetails}
    * />
    * ```
@@ -20,7 +22,8 @@
 
   import { onMount, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+  import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import { compareTimeSlotStarts } from '$lib/utils/bookingInventory';
   import {
     compareBookingLocations,
@@ -37,6 +40,7 @@
     bookings: AdminBooking[];
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
+    schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
     /** Maximum bookings per slot */
@@ -45,6 +49,12 @@
     canEdit: boolean;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onTimeEdit: (
+      bookingId: string,
+      value: string,
+      sourceSlotId: string | null,
+      complete: boolean,
+    ) => void;
     /** Open the page-owned read-only booking details */
     onShowDetails: (bookingId: string) => void;
   }
@@ -53,10 +63,12 @@
     timeSlots,
     bookings,
     assignments,
+    schedulingInputs,
     loadingBookings,
     maxBookings,
     canEdit,
     onAssign,
+    onTimeEdit,
     onShowDetails,
   }: Props = $props();
 
@@ -65,25 +77,28 @@
   let planningGrid: HTMLDivElement;
   let optionalSection = $state<HTMLDetailsElement>();
   const work = $derived(getPlanningWork(bookings, assignments));
+  const pendingConfirmations = $derived(bookings.filter(isReadyForConfirmation));
   let assignmentFocus = $state<{
     bookingId: string;
-    timeSlotId: string | null;
     control: HTMLInputElement | HTMLSelectElement;
   } | null>(null);
 
-  // Approval can outlive its native trigger; wait for staging and DOM removal before restoring focus.
+  // Approval and disabled saving controls can outlive focus; restore only if no other control took it.
   $effect.pre(() => {
     const origin = assignmentFocus;
-    if (!origin || (assignments.get(origin.bookingId) ?? null) !== origin.timeSlotId) return;
+    if (!origin || schedulingInputs.has(origin.bookingId)) return;
     assignmentFocus = null;
     const active = document.activeElement;
     const dialog =
       active instanceof HTMLElement ? active.closest<HTMLDialogElement>('dialog[open]') : null;
-    if (active !== origin.control && !dialog) return;
+    if (active !== origin.control && active !== document.body && !dialog) return;
     void tick().then(() => {
-      if (!planningGrid.isConnected || origin.control.isConnected || dialog?.open) return;
+      if (!planningGrid.isConnected || dialog?.open) return;
       if (document.activeElement !== document.body && document.activeElement !== active) return;
-      revealBooking(origin.bookingId).querySelector<HTMLSelectElement>('select')!.focus();
+      const target = origin.control.isConnected
+        ? origin.control
+        : revealBooking(origin.bookingId).querySelector<HTMLSelectElement>('select')!;
+      target.focus();
     });
   });
 
@@ -176,20 +191,50 @@
     section.scrollIntoView({ block: 'start' });
   }
 
-  function handleAssign(bookingId: string, timeSlotId: string | null): void {
-    const control = document.activeElement;
+  function recordAssignmentFocus(bookingId: string, control: Element | null): void {
     assignmentFocus =
       (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) &&
       planningGrid.contains(control) &&
-      control.closest<HTMLElement>('[data-booking-id]')?.dataset.bookingId === bookingId &&
-      (assignments.get(bookingId) ?? null) !== timeSlotId
-        ? { bookingId, timeSlotId, control }
+      control.closest<HTMLElement>('[data-booking-id]')?.dataset.bookingId === bookingId
+        ? { bookingId, control }
         : null;
+  }
+
+  function handleAssign(bookingId: string, timeSlotId: string | null): void {
+    recordAssignmentFocus(
+      bookingId,
+      (assignments.get(bookingId) ?? null) !== timeSlotId ? document.activeElement : null,
+    );
     onAssign(bookingId, timeSlotId);
+  }
+
+  function handleTimeEdit(
+    bookingId: string,
+    value: string,
+    sourceSlotId: string | null,
+    complete: boolean,
+  ): void {
+    const control = document.activeElement;
+    onTimeEdit(bookingId, value, sourceSlotId, complete);
+    const input = schedulingInputs.get(bookingId);
+    if (!complete || !input || input.phase === 'input') return;
+    if (
+      control instanceof HTMLInputElement &&
+      control.type === 'time' &&
+      (control.closest<HTMLElement>('[data-slot-id]')?.dataset.slotId ?? null) === sourceSlotId
+    ) {
+      recordAssignmentFocus(bookingId, control);
+    }
+  }
+
+  function handleFocusOut(event: FocusEvent): void {
+    // A native change can complete while the user leaves; only disabling should preserve the origin.
+    const origin = assignmentFocus;
+    if (origin?.control === event.target && !origin.control.disabled) assignmentFocus = null;
   }
 </script>
 
-<div bind:this={planningGrid}>
+<div bind:this={planningGrid} onfocusout={handleFocusOut}>
   {#if timeZone !== null}
     <nav aria-label="Planungsstand" class="mb-4 flex flex-wrap gap-2 text-sm">
       <button
@@ -216,7 +261,18 @@
       >
         {`Außerhalb der Wunschzeiten: ${work.flagged.length} · Erste anzeigen`}
       </button>
+      <button
+        type="button"
+        class="rounded border border-gray-300 px-3 py-2 text-left disabled:text-gray-500"
+        disabled={pendingConfirmations.length === 0}
+        onclick={() => revealBooking(pendingConfirmations[0].documentId).focus()}
+      >
+        {`Bestätigung ausstehend: ${pendingConfirmations.length} · Erste anzeigen`}
+      </button>
     </nav>
+    <p class="mb-4 text-xs text-gray-600">
+      Bestätigungsstatus laut gespeichertem Versandkennzeichen, kein Nachweis des E-Mail-Empfangs.
+    </p>
   {/if}
   <div
     class="grid gap-8 xl:grid-cols-[repeat(var(--day-count),minmax(0,1fr))] xl:gap-4"
@@ -256,11 +312,13 @@
                   {timeZone}
                   bookings={getBookingsForSlot(slot.documentId)}
                   {assignments}
+                  {schedulingInputs}
                   {loadingBookings}
                   {maxBookings}
                   {canEdit}
                   {hoveredBookingId}
                   onAssign={handleAssign}
+                  onTimeEdit={handleTimeEdit}
                   {onShowDetails}
                   onHoverChange={handleHoverChange}
                 />
@@ -290,11 +348,13 @@
         {timeSlots}
         {timeZone}
         {assignments}
+        {schedulingInputs}
         {loadingBookings}
         {maxBookings}
         {canEdit}
         {hoveredBookingId}
         onAssign={handleAssign}
+        onTimeEdit={handleTimeEdit}
         {onShowDetails}
         onHoverChange={handleHoverChange}
       />

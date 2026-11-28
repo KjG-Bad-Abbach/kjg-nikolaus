@@ -1,6 +1,7 @@
 import { getContext, setContext } from 'svelte';
 import { get, writable, type Readable } from 'svelte/store';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import type { TimeSlot } from '$lib/types/admin';
 
 export interface BookingCustomization {
   assigned_time_slot_overwrite?: string | null;
@@ -13,6 +14,10 @@ export interface SavedCustomization {
   confirmationSent: boolean;
   assigned_time_slot_overwrite: string | null;
   additional_hint_text: string | null;
+}
+
+export interface SavedAssignment extends SavedCustomization {
+  assigned_time_slot: Pick<TimeSlot, 'documentId' | 'start' | 'end'> | null;
 }
 
 export interface EmailSendResult {

@@ -307,6 +307,7 @@ describe('emailSelectionStore', () => {
     const formatDateTime = vi.spyOn(Date.prototype, 'toLocaleString');
     const resolveTimeZone = vi.spyOn(Intl, 'DateTimeFormat');
     const selectorProps = {
+      focusBookingId: null,
       bookings: [booking],
       visibleBookings: [booking],
       totalBookings: 1,
@@ -319,6 +320,11 @@ describe('emailSelectionStore', () => {
       props: {
         selectedBookings: [booking],
         customizations: new Map(),
+        inputs: new Map(),
+        failedFields: new Map(),
+        onInput: vi.fn(),
+        onRetry: vi.fn(),
+        onRestore: vi.fn(),
         canEdit: () => false,
         onCustomizationChange: vi.fn(() => false),
       },

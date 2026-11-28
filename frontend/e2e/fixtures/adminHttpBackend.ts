@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
-import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import {
+  isAppointmentTimestamp,
+  resolveAppointmentPatch,
+} from '@kjg/booking-completion/appointment';
 import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
 
 export const ADMIN_BACKEND_PORT = 13479;
@@ -760,7 +763,7 @@ export async function startAdminHttpBackend(
           await new Promise<void>((resolve) => heldSends.push(resolve));
         }
       } else if (stage === 'assignment') {
-        const data = body.data as AdminConfirmationPatch;
+        const data = resolveAppointmentPatch(body.data as AdminConfirmationPatch);
         const booking = scenario.bookings.find((entry) => entry.documentId === data.booking);
         const deadline_ms = Date.parse(scenario.config.route_planning_deadline);
         const previous = booking?.confirmation;
@@ -801,7 +804,9 @@ export async function startAdminHttpBackend(
           result = {
             data: {
               documentId: booking.confirmation.documentId,
-              assigned_time_slot: slot ? { documentId: slot.documentId } : null,
+              assigned_time_slot: slot
+                ? { documentId: slot.documentId, start: slot.start, end: slot.end }
+                : null,
               confirmation_sent: booking.confirmation.confirmation_sent,
               assigned_time_slot_overwrite: overwrite,
               additional_hint_text: hint,

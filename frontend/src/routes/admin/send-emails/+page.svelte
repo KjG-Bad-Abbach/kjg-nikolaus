@@ -13,7 +13,7 @@
   import type {
     EmailSendResult,
     BookingCustomization,
-    SavedCustomization,
+    SavedAssignment,
     ReconciledSentStatus,
   } from '$lib/stores/emailSelectionStore.svelte';
 
@@ -59,13 +59,13 @@
     bookingId: string,
     patch: BookingCustomization,
     expectedOwnerId: number,
-  ): Promise<SavedCustomization> {
+  ): Promise<SavedAssignment> {
     const formData = new FormData();
     formData.append('bookingId', bookingId);
     formData.append('customization', JSON.stringify(patch));
     formData.append('expectedOwnerId', String(expectedOwnerId));
     const response = await fetch('?/saveCustomization', { method: 'POST', body: formData });
-    const result = deserialize<{ customization: SavedCustomization }, { error: string }>(
+    const result = deserialize<{ customization: SavedAssignment }, { error: string }>(
       await response.text(),
     );
     if (result.type !== 'success') {
@@ -169,6 +169,12 @@
     </p>
   </div>
 
+  {#if data.bookingFocusError}
+    <p role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+      {data.bookingFocusError}
+    </p>
+  {/if}
+
   <!-- Search and filter -->
   <div class="space-y-4 rounded-lg border border-gray-200 bg-white p-4">
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -226,6 +232,7 @@
       userId={ownerId}
       bind:allBookings
       {visibleBookings}
+      focusBookingId={data.focusBookingId}
       maxTimeSlots={data.config.max_time_slots}
       mailTimeZone={data.config.time_zone}
       routePlanningDeadline={data.config.route_planning_deadline}

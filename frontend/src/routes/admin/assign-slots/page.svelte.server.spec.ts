@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 import type { PageData } from './$types';
 import BookingCheckboxGroup from '$lib/components/admin/BookingCheckboxGroup.svelte';
+import type { AssignmentInput } from '$lib/types/admin';
 import LayoutEditorHarness from '../__mocks__/LayoutEditorHarness.svelte';
 
 vi.mock('$app/state', () => ({
@@ -104,9 +105,11 @@ describe('AssignmentPage SSR', () => {
       bookings: [booking],
       timeSlotId: 'slot-a',
       assignments: new Map([['booking-a', 'slot-a']]),
+      schedulingInputs: new Map<string, AssignmentInput>(),
       loadingBookings: new Set<string>(),
       maxBookings: 1,
       onAssign: (): void => {},
+      onTimeEdit: (): void => {},
       onHoverChange: (): void => {},
     };
 

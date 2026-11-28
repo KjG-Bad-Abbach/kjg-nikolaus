@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     formatAppointmentTimestamp,
     isAppointmentTimestamp,
@@ -12,13 +12,35 @@
   interface Props {
     bookings?: AdminBooking[];
     visibleBookings?: AdminBooking[];
+    focusBookingId: string | null;
     totalBookings: number;
     maxTimeSlots: number;
   }
 
-  let { bookings = [], visibleBookings = [], totalBookings, maxTimeSlots }: Props = $props();
+  let {
+    bookings = [],
+    visibleBookings = [],
+    focusBookingId = $bindable(),
+    totalBookings,
+    maxTimeSlots,
+  }: Props = $props();
 
   const emailSelectionStore = useEmailSelectionStore();
+  let bookingList: HTMLDivElement;
+
+  // Query intent only: saved acknowledgments and subsequent filtering must not move focus.
+  $effect(() => {
+    const bookingId = focusBookingId;
+    if (!bookingId) return;
+    untrack(() => {
+      const row = bookingList.querySelector<HTMLElement>(
+        `[data-booking-id="${CSS.escape(bookingId)}"]`,
+      )!;
+      row.focus();
+      row.scrollIntoView({ block: 'nearest' });
+      focusBookingId = null;
+    });
+  });
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | undefined>();
@@ -104,7 +126,10 @@
   </div>
 
   <!-- Booking list -->
-  <div class="booking-list admin-scrollbar max-h-96 space-y-2 overflow-y-auto">
+  <div
+    bind:this={bookingList}
+    class="booking-list admin-scrollbar max-h-96 space-y-2 overflow-y-auto"
+  >
     {#each visibleBookings as booking (booking.documentId)}
       {@const isSelected = isBookingSelected(booking.documentId)}
       {@const canSelect = canSelectBooking(booking)}
@@ -112,7 +137,11 @@
       {@const overwrite = booking.confirmation?.assigned_time_slot_overwrite}
 
       <div
-        class="flex items-center gap-3 rounded-lg border p-3 {isSelected
+        role="group"
+        tabindex="-1"
+        aria-label={getBookingName(booking)}
+        data-booking-id={booking.documentId}
+        class="flex items-center gap-3 rounded-lg border p-3 focus:ring-2 focus:ring-amber-500 {isSelected
           ? 'border-blue-300 bg-blue-50'
           : 'border-gray-200 bg-white'} {!canSelect ? 'opacity-60' : ''}"
       >

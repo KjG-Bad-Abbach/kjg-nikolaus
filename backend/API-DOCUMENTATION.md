@@ -47,7 +47,10 @@ Only `assigned_time_slot`, `assigned_time_slot_overwrite`, and `additional_hint_
 `assigned_time_slot_overwrite` accepts an ISO timestamp with seconds, an explicit `Z` or numeric UTC offset, and at most millisecond precision, or `null` to clear it.
 Saves normalize timestamps to canonical UTC ISO strings; timezone-less input, empty strings, impossible calendar dates and free text are rejected.
 `additional_hint_text` accepts plain strings, not HTML, blocks, or `null`; `""` clears the hint.
-Omitted fields retain saved values, and `assigned_time_slot: null` unassigns the slot.
+Omitted fields retain saved values unless `assigned_time_slot: null` explicitly unassigns the slot.
+Slot unassignment clears the saved override in the same transaction, even when the override is omitted.
+Combining slot unassignment with a nonnull override returns 400 with guidance and no confirmation or history writes; an explicit null override is valid.
+Slot reassignment retains an existing override unless the request explicitly changes it.
 Clients cannot set the actor, `confirmation_sent`, `additional_hint_type`, or `additional_hint_rich`.
 
 For example, clear a saved override while retaining assignment and hint:
@@ -60,19 +63,51 @@ For example, clear a saved override while retaining assignment and hint:
 }
 ```
 
+To unassign a slot and clear its override together:
+
+```json
+{
+  "data": {
+    "assigned_time_slot": null
+  }
+}
+```
+
 Both endpoints call the [transactional mutation owner](src/api/booking-confirmation/services/assignment.ts).
 It permits writes only strictly after a valid `route_planning_deadline`; at the deadline or with a missing/invalid deadline it fails closed.
 Configuration must also provide a positive integer `max_time_slots`.
 Assignment changes validate slot existence and count linked bookings against that per-slot capacity.
 Create reuses an existing confirmation instead of detaching it through native one-to-one replacement.
 
-A changed assignment or customization commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.
+A changed assignment or customization, including automatic override cleanup, commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.
 A database-write failure rolls back that operation; an unchanged existing confirmation retains its identity and sent flag without a change-history entry.
 Approval for editing an already-sent confirmation belongs to the admin interaction; this API does not accept or verify an approval flag.
 Accepting a dialog or requesting preview does not reset sent status.
 
-Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, and the populated assigned slot identity or `null`.
+Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, and the populated assigned slot's `documentId`, `start` and `end`, or `null`.
+Changed writes and no-ops return the same authoritative projection, including any override cleanup; use these saved fields rather than reconstructing the result from the submitted patch.
 Do not assume a full populated booking is returned.
+
+For example, a saved assigned confirmation has this response shape (native numeric IDs may also be present):
+
+```json
+{
+  "data": {
+    "documentId": "confirmation-1",
+    "confirmation_sent": false,
+    "assigned_time_slot_overwrite": null,
+    "additional_hint_text": "Please ring the bell.",
+    "assigned_time_slot": {
+      "documentId": "slot-1",
+      "start": "2026-12-06T18:00:00.000Z",
+      "end": "2026-12-06T18:30:00.000Z"
+    }
+  },
+  "meta": {}
+}
+```
+
+After slot unassignment, both `assigned_time_slot` and `assigned_time_slot_overwrite` are `null` in this response.
 
 ## Preview returns canonical content without saving or sending
 

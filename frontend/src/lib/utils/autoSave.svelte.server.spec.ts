@@ -148,6 +148,37 @@ describe('autoSave', () => {
   });
 
   describe('cancel', () => {
+    it.each(['queued', 'failed'] as const)(
+      'Cancel_Selected%sBooking_Expect_UnrelatedWorkRetainedWithoutRetryingRestoredInput',
+      async (state) => {
+        // Arrange
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const saveHandler = vi.fn(async (bookingId: string): Promise<void> => {
+          if (bookingId === 'restored') throw new Error('Offline');
+        });
+        const autoSave = createAutoSave(saveHandler, 0);
+        autoSave.debouncedSave('restored', 'unsaved-slot');
+        if (state === 'failed') await vi.advanceTimersByTimeAsync(0);
+        autoSave.debouncedSave('other', 'other-slot');
+
+        // Act
+        autoSave.cancel(['restored']);
+        await vi.advanceTimersByTimeAsync(0);
+        await autoSave.flush(null);
+
+        // Assert
+        expect(saveHandler.mock.calls).toEqual(
+          state === 'failed'
+            ? [
+                ['restored', 'unsaved-slot'],
+                ['other', 'other-slot'],
+              ]
+            : [['other', 'other-slot']],
+        );
+        expect(autoSave.hasPending()).toBe(false);
+      },
+    );
+
     it('Cancel_PendingSaves_Expect_NoWritesAfterDelay', async () => {
       // Arrange
       const saveHandler = vi.fn().mockResolvedValue(undefined);
@@ -159,7 +190,7 @@ describe('autoSave', () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       // Act
-      autoSave.cancel();
+      autoSave.cancel(null);
 
       await vi.advanceTimersByTimeAsync(2000);
 
@@ -177,7 +208,7 @@ describe('autoSave', () => {
       expect(autoSave.hasPending()).toBe(true);
 
       // Act
-      autoSave.cancel();
+      autoSave.cancel(null);
       // Assert
       expect(autoSave.hasPending()).toBe(false);
     });
@@ -188,7 +219,7 @@ describe('autoSave', () => {
       const autoSave = createAutoSave(saveHandler, 2000);
 
       autoSave.debouncedSave('booking-1', 'slot-1');
-      autoSave.cancel();
+      autoSave.cancel(null);
 
       // Act
       autoSave.debouncedSave('booking-2', 'slot-2');
@@ -832,7 +863,7 @@ describe('autoSave', () => {
         autoSave.debouncedSave('booking-1', 'slot-2');
 
         // Act
-        autoSave.cancel();
+        autoSave.cancel(null);
 
         // Assert
         expect(autoSave.hasPending()).toBe(true);
@@ -891,7 +922,7 @@ describe('autoSave', () => {
       const autoSave = createAutoSave(saveHandler, 2000);
 
       autoSave.debouncedSave('booking-1', 'slot-1');
-      autoSave.cancel();
+      autoSave.cancel(null);
 
       // Act
       // Assert

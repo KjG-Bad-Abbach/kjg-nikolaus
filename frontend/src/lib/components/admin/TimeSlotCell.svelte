@@ -10,19 +10,21 @@
    *   timeSlots={allTimeSlots}
    *   timeZone={browserTimeZone}
    *   bookings={bookingsForSlot}
-   *   assignments={$assignmentStore.assignments}
+   *   {assignments}
+   *   {schedulingInputs}
    *   {loadingBookings}
    *   maxBookings={3}
    *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
+   *   {onTimeEdit}
    *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
    */
 
-  import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
 
   interface Props {
@@ -36,6 +38,7 @@
     bookings: AdminBooking[];
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
+    schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
     /** Maximum bookings allowed for this slot */
@@ -46,6 +49,12 @@
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onTimeEdit: (
+      bookingId: string,
+      value: string,
+      sourceSlotId: string | null,
+      complete: boolean,
+    ) => void;
     /** Open the page-owned read-only booking details */
     onShowDetails: (bookingId: string) => void;
     /** Callback when hover state changes */
@@ -58,11 +67,13 @@
     timeZone,
     bookings,
     assignments,
+    schedulingInputs,
     loadingBookings,
     maxBookings,
     canEdit,
     hoveredBookingId = null,
     onAssign,
+    onTimeEdit,
     onShowDetails,
     onHoverChange,
   }: Props = $props();
@@ -100,11 +111,13 @@
     {timeSlots}
     {timeZone}
     {assignments}
+    {schedulingInputs}
     {loadingBookings}
     {maxBookings}
     {canEdit}
     {hoveredBookingId}
     {onAssign}
+    {onTimeEdit}
     {onShowDetails}
     {onHoverChange}
   />

@@ -302,17 +302,24 @@ describe('assignment server load', () => {
 });
 
 const assignmentFields = { bookingId: 'booking-document', timeSlotId: slot.documentId };
+const assignedSlot = { documentId: slot.documentId, start: slot.start, end: slot.end };
+const appointmentTimestamp = '2026-12-06T18:30:00.000Z';
 const saveError =
   'Die Zuweisung konnte nicht gespeichert werden. Versuche es erneut oder wähle einen anderen Zeitslot.';
 
-function assignmentResponse(timeSlotId: string | null, confirmationSent: boolean): unknown {
+function assignmentResponse(
+  timeSlotId: string | null,
+  confirmationSent: boolean,
+): { data: Record<string, unknown>; meta: { private: string } } {
   return {
     data: {
       id: 88,
       documentId: 'persisted-confirmation',
-      assigned_time_slot: timeSlotId === null ? null : { id: 95, documentId: timeSlotId },
+      assigned_time_slot:
+        timeSlotId === null ? null : { ...slot, documentId: timeSlotId, jwt: 'private-jwt' },
+      assigned_time_slot_overwrite: timeSlotId === null ? null : appointmentTimestamp,
       confirmation_sent: confirmationSent,
-      additional_hint_text: 'private-hint',
+      additional_hint_text: 'Retained hint',
       jwt: 'private-jwt',
     },
     meta: { private: 'public-secret' },
@@ -391,7 +398,9 @@ describe('assignment server action', () => {
         assignment: {
           documentId: 'persisted-confirmation',
           bookingId: 'booking-document',
-          timeSlotId: timeSlotId || null,
+          assigned_time_slot: timeSlotId ? assignedSlot : null,
+          assigned_time_slot_overwrite: timeSlotId ? appointmentTimestamp : null,
+          additional_hint_text: 'Retained hint',
           confirmationSent,
         },
       });
@@ -401,7 +410,10 @@ describe('assignment server action', () => {
       expect(calls[1][1]).toMatchObject({
         method: 'POST',
         body: JSON.stringify({
-          data: { booking: 'booking-document', assigned_time_slot: timeSlotId || null },
+          data: {
+            booking: 'booking-document',
+            assigned_time_slot: timeSlotId || null,
+          },
         }),
       });
       for (const [url, options] of calls) {
@@ -415,7 +427,91 @@ describe('assignment server action', () => {
       }
       expect(new Headers(calls[1][1]?.headers).get('Content-Type')).toBe('application/json');
       expect(JSON.stringify(result)).not.toMatch(
-        /private-jwt|public-secret|private-hint|untrusted-confirmation/,
+        /private-jwt|public-secret|untrusted-confirmation|available_reservations/,
+      );
+    },
+  );
+
+  const partialAssignmentCases: {
+    name: string;
+    fields: Record<string, string>;
+    patch: Record<string, string | null>;
+    savedSlot: string | null;
+    savedOverride: string | null;
+  }[] = [
+    {
+      name: 'override only',
+      fields: {
+        assigned_time_slot_overwrite: JSON.stringify('2026-12-06T19:30:00+01:00'),
+      },
+      patch: { assigned_time_slot_overwrite: appointmentTimestamp },
+      savedSlot: slot.documentId,
+      savedOverride: appointmentTimestamp,
+    },
+    {
+      name: 'clear override only',
+      fields: { assigned_time_slot_overwrite: 'null' },
+      patch: { assigned_time_slot_overwrite: null },
+      savedSlot: slot.documentId,
+      savedOverride: null,
+    },
+    {
+      name: 'override without assigned slot',
+      fields: { assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp) },
+      patch: { assigned_time_slot_overwrite: appointmentTimestamp },
+      savedSlot: null,
+      savedOverride: appointmentTimestamp,
+    },
+    {
+      name: 'slot and override',
+      fields: {
+        timeSlotId: slot.documentId,
+        assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
+      },
+      patch: {
+        assigned_time_slot: slot.documentId,
+        assigned_time_slot_overwrite: appointmentTimestamp,
+      },
+      savedSlot: slot.documentId,
+      savedOverride: appointmentTimestamp,
+    },
+    {
+      name: 'clear slot and override',
+      fields: { timeSlotId: '', assigned_time_slot_overwrite: 'null' },
+      patch: { assigned_time_slot: null, assigned_time_slot_overwrite: null },
+      savedSlot: null,
+      savedOverride: null,
+    },
+  ];
+
+  it.each(partialAssignmentCases)(
+    'SaveAssignment_$name_Expect_PartialCanonicalIntentAndCompleteResolvedAcknowledgment',
+    async ({ fields, patch, savedSlot, savedOverride }) => {
+      // Arrange
+      const response = assignmentResponse(savedSlot, false);
+      response.data.assigned_time_slot_overwrite =
+        savedOverride === null ? null : '2026-12-06T19:30:00+01:00';
+      response.data.additional_hint_text = null;
+      const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
+        bookingId: assignmentFields.bookingId,
+        ...fields,
+      });
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+      // Assert
+      expect(result).toEqual({
+        assignment: {
+          bookingId: assignmentFields.bookingId,
+          documentId: 'persisted-confirmation',
+          assigned_time_slot: savedSlot === null ? null : assignedSlot,
+          assigned_time_slot_overwrite: savedOverride,
+          additional_hint_text: null,
+          confirmationSent: false,
+        },
+      });
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(event.fetch).mock.calls[1][1]?.body).toBe(
+        JSON.stringify({ data: { booking: assignmentFields.bookingId, ...patch } }),
       );
     },
   );
@@ -457,7 +553,10 @@ describe('assignment server action', () => {
     expect(result).toEqual({
       assignment: {
         documentId: 'persisted-confirmation',
-        ...assignmentFields,
+        bookingId: assignmentFields.bookingId,
+        assigned_time_slot: assignedSlot,
+        assigned_time_slot_overwrite: appointmentTimestamp,
+        additional_hint_text: 'Retained hint',
         confirmationSent: false,
       },
     });
@@ -502,8 +601,30 @@ describe('assignment server action', () => {
     ['missing booking', { timeSlotId: slot.documentId }],
     ['empty booking', { ...assignmentFields, bookingId: '  ' }],
     ['file booking', { ...assignmentFields, bookingId: new Blob(['private-jwt']) }],
-    ['missing slot', { bookingId: assignmentFields.bookingId }],
+    ['missing intent', { bookingId: assignmentFields.bookingId }],
     ['file slot', { ...assignmentFields, timeSlotId: new Blob(['private-jwt']) }],
+    ...[
+      ['file override', new Blob(['private-jwt'])],
+      ['malformed override JSON', '{'],
+      ['unencoded override', appointmentTimestamp],
+      ['invalid timestamp', JSON.stringify('After sunset')],
+      ['local timestamp', JSON.stringify('2026-12-06T18:30:00')],
+      ['impossible timestamp', JSON.stringify('2026-02-30T18:30:00Z')],
+      ['numeric override', '42'],
+      ['object override', '{}'],
+      ['array override', '[]'],
+    ].map(([label, value]): [string, Record<string, string | Blob>] => [
+      String(label),
+      { ...assignmentFields, assigned_time_slot_overwrite: value },
+    ]),
+    [
+      'contradictory clear slot and override',
+      {
+        bookingId: assignmentFields.bookingId,
+        timeSlotId: '',
+        assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
+      },
+    ],
   ] satisfies [string, Record<string, string | Blob>][])(
     'SaveAssignment_%s_Expect_ValidationFailureWithoutWrite',
     async (_, fields) => {
@@ -577,42 +698,43 @@ describe('assignment server action', () => {
     ['missing data', Response.json({})],
     ['null envelope', Response.json(null)],
     ['null data', Response.json({ data: null })],
-    [
-      'missing confirmation identity',
-      Response.json({ data: { confirmation_sent: false, assigned_time_slot: slot } }),
-    ],
-    [
-      'numeric confirmation identity',
+    ...(
+      [
+        ['missing confirmation identity', { documentId: undefined }],
+        ['numeric confirmation identity', { documentId: 88 }],
+        ['blank confirmation identity', { documentId: '  ' }],
+        ['missing sent status', { confirmation_sent: undefined }],
+        ['invalid sent status', { confirmation_sent: 'false' }],
+        ['missing slot relation', { assigned_time_slot: undefined }],
+        [
+          'missing slot identity',
+          { assigned_time_slot: { ...assignedSlot, documentId: undefined } },
+        ],
+        ['blank slot identity', { assigned_time_slot: { ...assignedSlot, documentId: '  ' } }],
+        ['missing slot start', { assigned_time_slot: { ...assignedSlot, start: undefined } }],
+        ['invalid slot start', { assigned_time_slot: { ...assignedSlot, start: 'invalid' } }],
+        [
+          'timezone-less slot start',
+          { assigned_time_slot: { ...assignedSlot, start: '2026-12-06T17:00:00' } },
+        ],
+        ['missing slot end', { assigned_time_slot: { ...assignedSlot, end: undefined } }],
+        ['invalid slot end', { assigned_time_slot: { ...assignedSlot, end: null } }],
+        [
+          'timezone-less slot end',
+          { assigned_time_slot: { ...assignedSlot, end: '2026-12-06T17:30:00' } },
+        ],
+        ['missing override', { assigned_time_slot_overwrite: undefined }],
+        ['invalid override', { assigned_time_slot_overwrite: 'Evening' }],
+        ['missing hint', { additional_hint_text: undefined }],
+        ['invalid hint', { additional_hint_text: 42 }],
+      ] satisfies [string, Record<string, unknown>][]
+    ).map(([label, fields]): [string, Response] => [
+      label,
       Response.json({
-        data: { documentId: 88, confirmation_sent: false, assigned_time_slot: slot },
+        ...assignmentResponse(slot.documentId, false),
+        data: { ...assignmentResponse(slot.documentId, false).data, ...fields },
       }),
-    ],
-    [
-      'blank confirmation identity',
-      Response.json({
-        data: { documentId: '  ', confirmation_sent: false, assigned_time_slot: slot },
-      }),
-    ],
-    [
-      'missing sent status',
-      Response.json({ data: { documentId: 'persisted', assigned_time_slot: slot } }),
-    ],
-    [
-      'invalid sent status',
-      Response.json({
-        data: { documentId: 'persisted', confirmation_sent: 'false', assigned_time_slot: slot },
-      }),
-    ],
-    [
-      'missing slot relation',
-      Response.json({ data: { documentId: 'persisted', confirmation_sent: false } }),
-    ],
-    [
-      'missing slot identity',
-      Response.json({
-        data: { documentId: 'persisted', confirmation_sent: false, assigned_time_slot: { id: 95 } },
-      }),
-    ],
+    ]),
     ['wrong slot', Response.json(assignmentResponse('different-slot', false))],
     ['unexpected unassignment', Response.json(assignmentResponse(null, false))],
   ])('SaveAssignment_%s_Expect_NoAcknowledgmentAndSafeFailure', async (_, response) => {
@@ -622,20 +744,59 @@ describe('assignment server action', () => {
     const result = await assignmentPage.actions.saveAssignment(event);
     // Assert
     expect(result).toEqual({ status: 502, data: { error: saveError } });
+    expect(event.fetch).toHaveBeenCalledTimes(2);
   });
 
   it.each([
-    ['contradictory slot', assignmentResponse(slot.documentId, false)],
-    ['missing slot', { data: { documentId: 'persisted-confirmation', confirmation_sent: false } }],
-  ])('SaveAssignment_UnassignmentWith%s_Expect_NoAcknowledgment', async (_, response) => {
+    [
+      'contradictory slot',
+      {
+        data: {
+          ...assignmentResponse(slot.documentId, false).data,
+          assigned_time_slot_overwrite: null,
+        },
+      },
+    ],
+    [
+      'missing slot',
+      { data: { ...assignmentResponse(null, false).data, assigned_time_slot: undefined } },
+    ],
+    [
+      'retained override',
+      {
+        data: {
+          ...assignmentResponse(null, false).data,
+          assigned_time_slot_overwrite: appointmentTimestamp,
+        },
+      },
+    ],
+  ])('SaveAssignment_ClearSlotAndOverrideWith%s_Expect_NoAcknowledgment', async (_, response) => {
     // Arrange
     const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
       ...assignmentFields,
       timeSlotId: '',
+      assigned_time_slot_overwrite: 'null',
     });
     // Act
     const result = await assignmentPage.actions.saveAssignment(event);
     // Assert
     expect(result).toEqual({ status: 502, data: { error: saveError } });
+  });
+
+  it('SaveAssignment_OverrideNotPersisted_Expect_NoAcknowledgmentWithoutFollowupRead', async () => {
+    // Arrange
+    const event = actionRequest(
+      'private-jwt',
+      [Response.json(user), Response.json(assignmentResponse(slot.documentId, false))],
+      {
+        bookingId: assignmentFields.bookingId,
+        assigned_time_slot_overwrite: 'null',
+      },
+    );
+    // Act
+    const result = await assignmentPage.actions.saveAssignment(event);
+    // Assert
+    expect(result).toEqual({ status: 502, data: { error: saveError } });
+    expect(event.fetch).toHaveBeenCalledTimes(2);
   });
 });

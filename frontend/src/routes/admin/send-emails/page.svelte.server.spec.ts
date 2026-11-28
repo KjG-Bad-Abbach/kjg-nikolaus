@@ -42,6 +42,8 @@ describe('SendEmailsPage SSR', () => {
       userId: 7,
       logoutUnconfirmed: false,
       bookingsError: null,
+      focusBookingId: null,
+      bookingFocusError: null,
       configError: null,
       config: {
         time_zone: 'Europe/Berlin',
@@ -142,6 +144,8 @@ const callbackData: PageData = {
   logoutUnconfirmed: false,
   bookings: [],
   bookingsError: null,
+  focusBookingId: null,
+  bookingFocusError: null,
   configError: null,
   config: {
     time_zone: 'Europe/Berlin',

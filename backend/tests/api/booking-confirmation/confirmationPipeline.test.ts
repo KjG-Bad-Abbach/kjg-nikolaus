@@ -622,37 +622,83 @@ describe('Canonical confirmation pipeline', () => {
     }
   );
 
-  it.each([undefined, null, [], [paragraph(' \n ')]])(
-    'PreviewAndSend_EmptyTemplates%j_Expect_LocalizedContentWithoutConfigMutation',
-    async (body) => {
+  it.each(
+    [
+      { source: 'missing', body: undefined },
+      { source: 'null', body: null },
+      { source: 'empty', body: [] },
+      { source: 'blank', body: [paragraph(' \n ')] },
+      { source: 'saved', body: defaults.confirmation_email_body_template },
+    ].flatMap(({ source, body }) =>
+      [
+        {
+          zone: 'Europe/Berlin',
+          original: 'Sonntag 6.12. um 00:30 Uhr',
+          override: 'Sonntag 06.12.2026 um 19:30 Uhr',
+          end: '01:00 Uhr',
+        },
+        {
+          zone: 'America/New_York',
+          original: 'Samstag 5.12. um 18:30 Uhr',
+          override: 'Sonntag 06.12.2026 um 13:30 Uhr',
+          end: '19:00 Uhr',
+        },
+      ].flatMap(({ zone, original, override, end }) =>
+        [null, '2026-12-06T18:30:00.000Z'].map((appointment) => ({
+          source,
+          body,
+          zone,
+          appointment,
+          expected: appointment ? override : original,
+          end,
+        }))
+      )
+    )
+  )(
+    'PreviewAndSend_DefaultTemplates($source)_Zone($zone)_Override($appointment)_Expect_ApproximateArrivalWithoutDurationOrConfigMutation',
+    async ({ source, body, zone, appointment, expected, end }) => {
       // Arrange
       const f = setup();
-      f.config.confirmation_email_subject_template = ' ';
+      f.config.time_zone = zone;
+      f.config.confirmation_email_subject_template =
+        source === 'saved' ? defaults.confirmation_email_subject_template : ' ';
       f.config.confirmation_email_body_template = body;
+      f.booking.confirmation.assigned_time_slot.end = '2026-12-06T00:00:00.000Z';
+      f.booking.confirmation.assigned_time_slot_overwrite = appointment;
       const original = structuredClone(f.config);
-      const ctx = f.context({ bookingId: 'booking', timeZone });
+      const ctx = f.context({ bookingId: 'booking', timeZone: zone });
       // Act
       await f.controller.previewEmail(ctx);
       await f.service.sendConfirmationEmails({
         bookingIds: ['booking'],
-        timeZone,
+        timeZone: zone,
       });
       // Assert
-      expect(ctx.body.subject).toBe(defaults.confirmation_email_subject_template);
+      expect(ctx.body.subject).toBe('Buchungsbestätigung - Geplante Ankunft des Nikolaus');
       for (const message of [
         'Buchung bestätigt!',
         'Hallo Alex Example,',
-        'vielen Dank für die Auswahl der Zeitslots. Wir haben für dich folgenden Zeitslot eingeplant:',
-        'Sonntag 06.12.2026 um 19:30 Uhr',
+        'vielen Dank für deine Buchung. Die geplante Ankunft des Nikolaus ist ungefähr:',
+        'Die Uhrzeit ist keine feste Zusage. Die tatsächliche Ankunft kann abweichen.',
+        expected,
         defaults.confirmation_email_body_template.at(-1)!.children[0].text,
       ]) {
         expect(ctx.body.html).toContain(message);
         expect(ctx.body.text).toContain(message);
       }
-      expect(f.log.warn).toHaveBeenCalledWith(
-        'Confirmation email templates missing; using default content.'
-      );
-      expect(f.send.mock.calls[0][0]).toMatchObject(ctx.body);
+      for (const output of [ctx.body.html, ctx.body.text]) {
+        expect(output).not.toMatch(/\b(?:Minuten|Dauer|Besuchsdauer)\b|\d{4}-\d{2}-\d{2}T/);
+        expect(output).not.toContain(end);
+      }
+      if (source === 'saved') expect(f.log.warn).not.toHaveBeenCalled();
+      else
+        expect(f.log.warn).toHaveBeenCalledWith(
+          'Confirmation email templates missing; using default content.'
+        );
+      expect(f.send).toHaveBeenCalledExactlyOnceWith({
+        to: 'alex@example.invalid',
+        ...ctx.body,
+      });
       expect(f.config).toEqual(original);
       expect(f.findFirst).toHaveBeenCalledTimes(2);
       expect(ctx.body.html).toMatch(

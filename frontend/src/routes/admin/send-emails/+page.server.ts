@@ -1,24 +1,33 @@
 import type { PageServerLoad, Actions } from './$types';
 import { error, fail } from '@sveltejs/kit';
 import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
-import type {
-  BookingCustomization,
-  SavedCustomization,
-} from '$lib/stores/emailSelectionStore.svelte';
+import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
 import { authenticateAdmin, requireAdmin } from '$lib/server/adminAuth';
 import { createAdminReadContext, readAdminBookings } from '$lib/server/adminBookingReads';
+import { savedCustomization } from '$lib/server/savedCustomization';
 import { projectEmailSendResults, UNCERTAIN_DELIVERY_MESSAGE } from '$lib/utils/emailDelivery';
 
 export const load: PageServerLoad = async (event) => {
   const { user } = await requireAdmin(event);
-  const { config, bookingsError, configError } = await event.parent();
+  const { config, bookings, bookingsError, configError } = await event.parent();
   if (bookingsError || configError || config === null) {
     throw error(
       500,
       'Buchungen oder Konfiguration konnten nicht geladen werden. Bitte versuche es erneut.',
     );
   }
-  return { userId: user.id, config };
+  const requestedBookingId = event.url.searchParams.get('bookingId');
+  const focusBookingId =
+    bookings.find((booking) => booking.documentId === requestedBookingId)?.documentId ?? null;
+  return {
+    userId: user.id,
+    config,
+    focusBookingId,
+    bookingFocusError:
+      requestedBookingId !== null && focusBookingId === null
+        ? 'Die angefragte Buchung ist nicht verfügbar. Lade die Buchungen neu oder suche in der Liste. Es wurde keine Buchung ausgewählt.'
+        : null,
+  };
 };
 
 const inputError =
@@ -134,39 +143,6 @@ function parseCustomizationRequest(form: FormData): {
     throw new Error('Invalid customization patch');
   }
   return { bookingId: bookingId.trim(), expectedOwnerId: Number(owner), customization };
-}
-
-function isNullableText(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
-}
-
-function savedCustomization(
-  response: unknown,
-  bookingId: string,
-  patch: BookingCustomization,
-): SavedCustomization {
-  const saved = isRecord(response) ? response.data : undefined;
-  if (!isRecord(saved)) throw new Error('Invalid customization response');
-  const assignedTimeSlotOverwrite = normalizeAppointmentTimestamp(
-    saved.assigned_time_slot_overwrite,
-  );
-  saved.assigned_time_slot_overwrite = assignedTimeSlotOverwrite;
-  if (
-    typeof saved.documentId !== 'string' ||
-    !saved.documentId.trim() ||
-    typeof saved.confirmation_sent !== 'boolean' ||
-    !isNullableText(saved.additional_hint_text) ||
-    Object.entries(patch).some(([field, content]) => saved[field] !== content)
-  ) {
-    throw new Error('Invalid customization response');
-  }
-  return {
-    bookingId,
-    documentId: saved.documentId,
-    confirmationSent: saved.confirmation_sent,
-    assigned_time_slot_overwrite: assignedTimeSlotOverwrite,
-    additional_hint_text: saved.additional_hint_text,
-  };
 }
 
 export const actions = {

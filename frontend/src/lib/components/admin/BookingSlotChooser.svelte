@@ -41,6 +41,7 @@
     const slotId = select.value || null;
     // Approval and staging belong to the page; cancellation must restore this native control too.
     select.value = assignedSlotId;
+    if (!canEdit || !canAssignToSlot(booking.documentId, slotId, assignments, maxBookings)) return;
     onAssign(booking.documentId, slotId);
   }
 </script>
