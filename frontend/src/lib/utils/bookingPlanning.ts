@@ -1,4 +1,8 @@
 import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+import {
+  formatAppointmentTimestamp,
+  isAppointmentTimestamp,
+} from '@kjg/booking-completion/appointment';
 import { getBookingName } from './bookingName';
 import { trim } from './string';
 
@@ -72,6 +76,57 @@ export function formatPlanningSlot(slot: TimeSlot, timeZone: string): string {
     minute: '2-digit',
   });
   return slot.label ? `${date} · ${slot.label}` : date;
+}
+
+function getPlanningAppointment(booking: AdminBooking): string | undefined {
+  return (
+    booking.confirmation?.assigned_time_slot_overwrite ??
+    booking.confirmation?.assigned_time_slot?.start
+  );
+}
+
+export function formatPlanningAppointment(booking: AdminBooking, timeZone: string): string {
+  const timestamp = getPlanningAppointment(booking);
+  if (timestamp === undefined) return 'Kein Termin zugewiesen';
+  if (!isAppointmentTimestamp(timestamp)) {
+    return 'Gespeicherter Termin ungültig. Bitte im E-Mail-Bereich korrigieren.';
+  }
+  return formatAppointmentTimestamp(timestamp, timeZone);
+}
+
+export function localPlanningTime(booking: AdminBooking): string {
+  const timestamp = getPlanningAppointment(booking);
+  if (!isAppointmentTimestamp(timestamp)) return '';
+  const date = new Date(timestamp);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export function isSameLocalMinute(date: Date, slotDate: Date): boolean {
+  return (
+    date.getFullYear() === slotDate.getFullYear() &&
+    date.getMonth() === slotDate.getMonth() &&
+    date.getDate() === slotDate.getDate() &&
+    date.getHours() === slotDate.getHours() &&
+    date.getMinutes() === slotDate.getMinutes()
+  );
+}
+
+export function planningTimeOverride(booking: AdminBooking, time: string): string | null {
+  const timestamp = getPlanningAppointment(booking);
+  if (!isAppointmentTimestamp(timestamp) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    throw new TypeError('Provide a valid appointment and clock time.');
+  }
+  const date = new Date(timestamp);
+  const [hours_h, minutes_min] = time.split(':').map(Number);
+  date.setHours(hours_h, minutes_min, 0, 0);
+  const original = booking.confirmation?.assigned_time_slot?.start;
+  if (isAppointmentTimestamp(original)) {
+    const slotDate = new Date(original);
+    if (isSameLocalMinute(date, slotDate)) {
+      return null;
+    }
+  }
+  return date.toISOString();
 }
 
 export function getSavedSlotAssignments(bookings: AdminBooking[]): Map<string, string> {

@@ -491,7 +491,12 @@ describe('shared admin layout data', () => {
     });
     expect(overview).toEqual({ timeSlots: [], inventoryError: null });
     expect(assignment).toEqual({ timeSlots: [], error: null });
-    expect(email).toEqual({ userId: user.id, config: shared?.config });
+    expect(email).toEqual({
+      userId: user.id,
+      config: shared?.config,
+      focusBookingId: null,
+      bookingFocusError: null,
+    });
     expect(parentData).toHaveBeenCalledTimes(3);
     const paths = vi.mocked(event.fetch).mock.calls.map(([url]) => new URL(String(url)).pathname);
     expect(paths.filter((path) => path === '/api/users/me')).toHaveLength(1);

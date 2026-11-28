@@ -72,6 +72,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -88,6 +89,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -103,6 +105,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: [],
         visibleBookings: [],
@@ -119,6 +122,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -132,6 +136,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_CheckboxSelected_Expect_SelectedCounterUpdated', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -150,6 +155,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_AssignedBookingSelected_Expect_AssignedCounterUpdated', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -168,6 +174,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -183,6 +190,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings.slice(0, 2),
@@ -198,6 +206,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_CheckboxClickedTwice_Expect_SelectedThenDeselected', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -220,6 +229,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_SelectAllVisible_Expect_OnlyEligibleVisibleBookingsSelected', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings.slice(0, 2),
@@ -241,6 +251,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_ClearSelection_Expect_ZeroSelected', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -262,6 +273,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: [],
         visibleBookings: [],
@@ -277,6 +289,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -294,6 +307,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -309,6 +323,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -323,6 +338,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -338,6 +354,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -353,6 +370,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_BookingSelected_Expect_Highlighted', async () => {
       // Arrange
       const { container } = render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -372,6 +390,7 @@ describe('BookingSelector', () => {
       // Arrange
       // Act
       const { container } = render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -403,6 +422,7 @@ describe('BookingSelector', () => {
 
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,
@@ -433,6 +453,7 @@ describe('BookingSelector', () => {
 
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: bookingsWithOverwrite,
         visibleBookings: bookingsWithOverwrite,
@@ -470,6 +491,7 @@ describe('BookingSelector', () => {
 
         // Act
         render(BookingSelector, {
+          focusBookingId: null,
           maxTimeSlots: 3,
           bookings: [booking],
           visibleBookings: [booking],
@@ -502,6 +524,7 @@ describe('BookingSelector', () => {
         ],
       };
       const { rerender } = render(BookingSelector, {
+        focusBookingId: null,
         bookings: [booking],
         visibleBookings: [booking],
         totalBookings: 1,
@@ -518,7 +541,7 @@ describe('BookingSelector', () => {
 
     it('BookingSelector_OptionalInventoryOmitted_Expect_EmptyListAndZeroCounters', async () => {
       // Arrange
-      render(BookingSelector, { totalBookings: 0, maxTimeSlots: 3 });
+      render(BookingSelector, { focusBookingId: null, totalBookings: 0, maxTimeSlots: 3 });
 
       // Act
       const selectAll = page.getByRole('button', { name: 'Alle sichtbaren auswählen' });
@@ -532,6 +555,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_IndependentRoots_Expect_SelectionChangesStayLocal', async () => {
       // Arrange
       const props = {
+        focusBookingId: null,
         bookings: mockBookings,
         visibleBookings: mockBookings,
         totalBookings: mockBookings.length,
@@ -568,6 +592,7 @@ describe('BookingSelector', () => {
 
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: bookingsWithoutTimeSlots,
         visibleBookings: bookingsWithoutTimeSlots,
@@ -603,6 +628,7 @@ describe('BookingSelector', () => {
 
       // Act
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: variedBookings,
         visibleBookings: variedBookings,
@@ -619,6 +645,7 @@ describe('BookingSelector', () => {
     it('BookingSelector_AssignedSelection_Expect_AssignedCounter', async () => {
       // Arrange
       render(BookingSelector, {
+        focusBookingId: null,
         maxTimeSlots: 3,
         bookings: mockBookings,
         visibleBookings: mockBookings,

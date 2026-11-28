@@ -4,6 +4,7 @@ import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
 import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type { AdminBooking } from '$lib/types/admin';
+import { getBookingName } from '$lib/utils/bookingName';
 import SendEmailsPage from './+page.svelte';
 import type { PageData } from './$types';
 import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
@@ -53,6 +54,8 @@ const data: PageData = {
   publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
   user: null,
   userId: 7,
+  focusBookingId: null,
+  bookingFocusError: null,
   logoutUnconfirmed: false,
   bookings,
   bookingsError: null,
@@ -101,6 +104,19 @@ function sent(retry: boolean): Response {
   );
 }
 
+function completeEdit(input: ReturnType<typeof page.getByTestId>): void {
+  input.element().dispatchEvent(new Event('change', { bubbles: true }));
+  input.element().dispatchEvent(new FocusEvent('blur'));
+}
+
+async function editAndComplete(
+  input: ReturnType<typeof page.getByTestId>,
+  value: string,
+): Promise<void> {
+  await input.fill(value);
+  completeEdit(input);
+}
+
 async function openPreview(): Promise<void> {
   render(SendEmailsPage, { data: structuredClone(data) });
   await page.getByRole('button', { name: 'Alle sichtbaren auswählen' }).click();
@@ -108,8 +124,9 @@ async function openPreview(): Promise<void> {
   await next.click();
   const hint = page.getByTestId('additional-hint-textarea-booking-a');
   await hint.fill('Temporary');
-  await hint.fill('');
-  await page.getByTestId('timeslot-overwrite-input-booking-b').fill('2026-12-06T19:30');
+  await editAndComplete(hint, '');
+  expect(fetch).not.toHaveBeenCalled();
+  await editAndComplete(page.getByTestId('timeslot-overwrite-input-booking-b'), '2026-12-06T19:30');
   await next.click();
 }
 
@@ -176,12 +193,17 @@ function customized(options: RequestInit | undefined): Response {
           confirmationSent: 4,
           assigned_time_slot_overwrite: 5,
           additional_hint_text: 6,
+          assigned_time_slot: 7,
         },
         bookingId,
         bookingId.replace('booking-', 'confirmation-'),
         false,
         saved.assigned_time_slot_overwrite,
         saved.additional_hint_text,
+        { documentId: 8, start: 9, end: 10 },
+        slot.documentId,
+        slot.start,
+        slot.end,
       ]),
     }),
   );
@@ -211,6 +233,87 @@ afterEach(() => {
 });
 
 describe('customization autosave action integration', () => {
+  it.each(filterBookings.map((booking) => [booking.documentId, booking] as const))(
+    'SendEmailsPage_FollowUp%s_Expect_FocusedRowWithoutSelectionOrRequestsAndNoFocusSteal',
+    async (_, booking) => {
+      // Arrange
+      const loaded = {
+        ...structuredClone(data),
+        bookings: structuredClone(filterBookings),
+        focusBookingId: booking.documentId,
+      };
+      // Act
+      const view = render(SendEmailsPage, { data: loaded });
+      const row = page.getByRole('group', { name: getBookingName(booking), exact: true });
+      const search = page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' });
+
+      // Assert
+      await expect.element(row).toBeVisible();
+      await expect.element(row).toHaveFocus();
+      await expect.element(row.getByRole('checkbox')).not.toBeChecked();
+      if (booking.confirmation?.confirmation_sent) {
+        await expect.element(row.getByRole('checkbox')).toBeDisabled();
+      }
+      await expect
+        .element(page.getByRole('button', { name: 'Weiter', exact: true }))
+        .toBeDisabled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      // Act
+      await search.click();
+      const wizard = vi.mocked(EmailWizard).mock.calls.at(-1)![1];
+      wizard.allBookings = wizard.allBookings.map((savedBooking) =>
+        savedBooking.confirmation
+          ? {
+              ...savedBooking,
+              confirmation: {
+                ...savedBooking.confirmation,
+                additional_hint_text: 'Acknowledged hint',
+              },
+            }
+          : savedBooking,
+      );
+      // Assert
+      await expect.element(search).toHaveFocus();
+      // Act
+      await search.fill('no matching booking');
+      await view.rerender({ data: structuredClone(loaded) });
+
+      // Assert
+      await expect.element(search).toHaveFocus();
+      await expect.element(row).not.toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('SendEmailsPage_UnavailableFollowUp_Expect_SafeGuidanceWithoutSelection', async () => {
+    // Arrange
+    const bookingFocusError =
+      'Die angefragte Buchung ist nicht verfügbar. Lade die Buchungen neu oder suche in der Liste. Es wurde keine Buchung ausgewählt.';
+    // Act
+    render(SendEmailsPage, { data: { ...structuredClone(data), bookingFocusError } });
+    // Assert
+    await expect.element(page.getByRole('status')).toHaveTextContent(bookingFocusError);
+    await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendEmailsPage_ReturnToSelection_Expect_ConsumedEntryFocusAndUnchangedManualSelection', async () => {
+    // Arrange
+    render(SendEmailsPage, { data: { ...structuredClone(data), focusBookingId: 'booking-a' } });
+    const row = page.getByRole('group', { name: 'a Family', exact: true });
+    await expect.element(row).toHaveFocus();
+    // Act
+    await row.getByRole('checkbox').click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+    // Assert
+    await expect.element(row).toBeVisible();
+    await expect.element(row).not.toHaveFocus();
+    await expect.element(row.getByRole('checkbox')).toBeChecked();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('HandleSaveCustomization_RetainedClientCallback_Expect_OwnerSnapshotUnaffectedByNewPageData', async () => {
     // Arrange
     mockRequests(async () => previewed());
@@ -240,10 +343,10 @@ describe('customization autosave action integration', () => {
     await page.getByRole('checkbox').first().click();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await page.getByTestId('additional-hint-textarea-booking-a').fill('Previous account only');
-    const autosaveDebounce_ms = 2000;
+    const unfinishedWait_ms = 2000;
     // Act
     await view.rerender({ data: { ...structuredClone(data), userId: 8 } });
-    await vi.advanceTimersByTimeAsync(autosaveDebounce_ms);
+    await vi.advanceTimersByTimeAsync(unfinishedWait_ms);
     // Assert
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' }))
@@ -278,7 +381,7 @@ describe('customization autosave action integration', () => {
     },
     { state: 'network', response: new Error('Connection lost'), message: 'Connection lost' },
   ])(
-    'SaveCustomization_$stateFlushAndNewEditDuringRetry_Expect_DecodedFailureAndOnlyUnsyncedPatchesBeforePreview',
+    'SaveCustomization_$stateCompletedEditAndNewEditDuringRetry_Expect_DecodedFailureAndOnlyUnsyncedPatchesBeforePreview',
     async ({ response, message }) => {
       // Arrange
       vi.useFakeTimers({
@@ -326,27 +429,50 @@ describe('customization autosave action integration', () => {
 
       // Act
       await hint.fill('');
-      await vi.advanceTimersByTimeAsync(1999);
+      const unfinishedWait_ms = 2000;
+      await vi.advanceTimersByTimeAsync(unfinishedWait_ms);
 
       // Assert
       expect(fetch).not.toHaveBeenCalled();
 
       // Act
-      await next.click();
+      completeEdit(hint);
+      await vi.advanceTimersByTimeAsync(0);
 
       // Assert
       await expect.element(page.getByText(message, { exact: true })).toBeVisible();
       expect(previewRequests()).toHaveLength(0);
       await expect.element(hint).toHaveValue('');
+      await expect.element(hint).toBeDisabled();
+      await expect.element(overwrite).toBeEnabled();
+
+      // Act
+      await next.click();
+
+      // Assert
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(previewRequests()).toHaveLength(0);
 
       // Act
       await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(0);
       await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
-      await overwrite.fill('2026-12-07T20:15');
+      await editAndComplete(overwrite, '2026-12-07T20:15');
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(save).toHaveBeenCalledTimes(2);
+      await expect.element(hint).toBeDisabled();
+      await expect.element(overwrite).toHaveValue('2026-12-07T20:15');
+
+      // Act
       resolveRetry(customized(retryOptions));
+      await vi.advanceTimersByTimeAsync(0);
 
       // Assert
       await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      await expect.element(hint).toBeEnabled();
+      await expect.element(overwrite).toBeEnabled();
       const patches = save.mock.calls.map(
         ([, options]) =>
           JSON.parse(
@@ -386,7 +512,7 @@ describe('customization autosave action integration', () => {
     },
   );
 
-  it('SaveCustomization_SentConfirmation_Expect_CancelWithoutRequestThenApprovedDebouncedAction', async () => {
+  it('SaveCustomization_SentConfirmation_Expect_CancelWithoutRequestThenApprovedImmediateAction', async () => {
     // Arrange
     vi.useFakeTimers({
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -402,6 +528,13 @@ describe('customization autosave action integration', () => {
 
     // Act
     await hint.fill('Cancelled hint');
+
+    // Assert
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Act
+    completeEdit(hint);
     await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
     await vi.advanceTimersByTimeAsync(2000);
 
@@ -410,15 +543,15 @@ describe('customization autosave action integration', () => {
     await expect.element(hint).toHaveValue('');
 
     // Act
-    await hint.fill('Approved hint');
-    await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
-    await vi.advanceTimersByTimeAsync(1999);
+    await editAndComplete(hint, 'Approved hint');
 
     // Assert
+    await expect.element(page.getByRole('dialog')).toBeVisible();
     expect(fetch).not.toHaveBeenCalled();
 
     // Act
-    await vi.advanceTimersByTimeAsync(1);
+    await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(0);
 
     // Assert
     await expect.element(page.getByTestId('autosave-success')).toBeVisible();
@@ -432,11 +565,13 @@ describe('customization autosave action integration', () => {
     ]);
 
     // Act
-    await hint.fill('After saved flag reset');
+    await editAndComplete(hint, 'After saved flag reset');
+    await vi.advanceTimersByTimeAsync(0);
 
     // Assert
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
     await expect.element(hint).toHaveValue('After saved flag reset');
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(current.bookings[0].confirmation!.confirmation_sent).toBe(true);
   });
 });
@@ -666,7 +801,6 @@ describe('send emails callback', () => {
       [
         'customizations',
         JSON.stringify({
-          'booking-a': {},
           'booking-b': {},
         }),
       ],
@@ -1052,7 +1186,6 @@ describe('canonical preview callback', () => {
     expect(options?.signal).toBeInstanceOf(AbortSignal);
     expect([...(options?.body as FormData).entries()]).toEqual([
       ['bookingId', 'booking-a'],
-      ['customization', JSON.stringify({})],
       ['timeZone', data.config.time_zone],
     ]);
     // Act

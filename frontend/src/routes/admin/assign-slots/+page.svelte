@@ -8,26 +8,34 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { deserialize } from '$app/forms';
   import { beforeNavigate } from '$app/navigation';
-  import { createAssignmentStore } from '$lib/stores/assignmentStore.svelte';
+  import { resolveAppointmentPatch } from '@kjg/booking-completion/appointment';
   import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
   import { createAutoSave } from '$lib/utils/autoSave.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { registerBeforeUnload } from '$lib/utils/beforeUnloadWarning.svelte';
   import { useAdminPendingWork } from '$lib/utils/adminPendingWork';
-  import { needsConfirmationWarning } from '$lib/utils/confirmationWarning.svelte';
+  import {
+    confirmationChangeWarning,
+    needsConfirmationWarning,
+  } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
   import {
+    canAssignToSlot,
     formatBookingAddress,
+    formatPlanningAppointment,
     formatPlanningSlot,
     getSavedSlotAssignments,
     isOutsidePreferences,
+    localPlanningTime,
+    planningTimeOverride,
   } from '$lib/utils/bookingPlanning';
   import { trim } from '$lib/utils/string';
   import TimeSlotGrid from '$lib/components/admin/TimeSlotGrid.svelte';
   import AutoSaveIndicator from '$lib/components/admin/AutoSaveIndicator.svelte';
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
-  import type { AdminBooking } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, AssignmentPatch } from '$lib/types/admin';
+  import type { SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
   import type { PageData } from './$types';
 
   interface Props {
@@ -36,16 +44,19 @@
 
   let { data }: Props = $props();
 
-  const assignmentStore = createAssignmentStore();
   const bookings = $state<AdminBooking[]>(untrack(() => structuredClone(data.bookings)));
+  // Initialize assignments from existing request data, including distinct numeric/document IDs.
+  const assignments = $derived(getSavedSlotAssignments(bookings));
   const maxBookings = $derived(data.config?.max_time_slots);
   const clock = useAdminDeadlineClock();
   const canEdit = $derived(
     canAdminAssignSlots(data.config?.route_planning_deadline, clock.timestamp_ms),
   );
   const loadingBookings = new SvelteSet<string>();
-  const errors = new SvelteMap<string, string>();
-  const error = $derived([...errors.values()].join(' ') || null);
+  const schedulingInputs = new SvelteMap<string, AssignmentInput>();
+  const error = $derived(
+    [...schedulingInputs.values()].flatMap((input) => input.error ?? []).join(' ') || null,
+  );
 
   // State
   let showSaveSuccess = $state(false);
@@ -56,15 +67,10 @@
   let confirmDialogState = $state<{
     open: boolean;
     bookingId: string | null;
-    timeSlotId: string | null;
   }>({
     open: false,
     bookingId: null,
-    timeSlotId: null,
   });
-
-  // Initialize assignments from existing request data, including distinct numeric/document IDs.
-  assignmentStore.initializeAssignments(new SvelteMap(getSavedSlotAssignments(bookings)));
 
   const saveError =
     'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
@@ -80,24 +86,24 @@
   });
 
   // Create auto-save handler
-  const autoSave = createAutoSave(async (bookingId: string, timeSlotId: string | null) => {
+  const autoSave = createAutoSave(async (bookingId: string, patch: AssignmentPatch) => {
     loadingBookings.add(bookingId);
-    errors.delete(bookingId);
     showSaveSuccess = false;
     let message = saveError;
     try {
       const body = new FormData();
       body.set('bookingId', bookingId);
-      body.set('timeSlotId', timeSlotId ?? '');
+      if ('assigned_time_slot' in patch) body.set('timeSlotId', patch.assigned_time_slot ?? '');
+      if ('assigned_time_slot_overwrite' in patch) {
+        body.set(
+          'assigned_time_slot_overwrite',
+          JSON.stringify(patch.assigned_time_slot_overwrite),
+        );
+      }
       const response = await fetch('?/saveAssignment', { method: 'POST', body });
       const result = deserialize<
         {
-          assignment: {
-            documentId: string;
-            bookingId: string;
-            timeSlotId: string | null;
-            confirmationSent: boolean;
-          };
+          assignment: SavedAssignment;
         },
         { error: string }
       >(await response.text());
@@ -109,31 +115,46 @@
       const booking = bookings.find((booking) => booking.documentId === saved.bookingId)!;
       // Saved metadata is authoritative, but the scheduler alone acknowledges edit identities.
       booking.confirmation = {
-        ...booking.confirmation,
         id: saved.documentId,
         documentId: saved.documentId,
+        assigned_time_slot: saved.assigned_time_slot,
+        assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+        additional_hint_text: saved.additional_hint_text,
         confirmation_sent: saved.confirmationSent,
       };
+      schedulingInputs.delete(bookingId);
 
       // Show success indicator briefly
       showSaveSuccess = true;
     } catch (cause) {
-      errors.set(bookingId, message);
+      // The save handler retains actionable per-booking feedback and scheduler dirty work.
+      schedulingInputs.set(bookingId, {
+        ...schedulingInputs.get(bookingId)!,
+        phase: 'failed',
+        error: message,
+      });
       throw cause;
     } finally {
       loadingBookings.delete(bookingId);
     }
-  }, 2000);
+  }, 0);
 
-  const hasPending = $derived(autoSave.hasPending());
-  const unregisterPendingWork = useAdminPendingWork().register(() => autoSave.hasPending());
+  function hasPendingWork(): boolean {
+    return (
+      autoSave.hasPending() ||
+      [...schedulingInputs.values()].some((input) => input.phase !== 'approval')
+    );
+  }
+
+  const hasPending = $derived(hasPendingWork());
+  const unregisterPendingWork = useAdminPendingWork().register(hasPendingWork);
 
   beforeNavigate((navigation) => {
     // Full-document exits retain the existing beforeunload warning; reused pages keep their work.
     if (
       navigation.willUnload ||
       navigation.to?.route.id === navigation.from?.route.id ||
-      !autoSave.hasPending()
+      !hasPendingWork()
     )
       return;
     if (
@@ -146,90 +167,195 @@
 
   onMount(() => {
     // Register beforeunload warning
-    return registerBeforeUnload(() => autoSave.hasPending());
+    return registerBeforeUnload(hasPendingWork);
   });
 
   onDestroy(() => {
     unregisterPendingWork();
     // Cleanup
-    autoSave.cancel();
+    autoSave.cancel(null);
   });
 
   // Handle assignment changes
   function handleAssign(bookingId: string, timeSlotId: string | null): void {
-    if (!canEdit) return;
+    if (!canEdit || schedulingInputs.has(bookingId)) return;
+    if ((assignments.get(bookingId) ?? null) === timeSlotId) return;
+    stageAssignment(bookingId, { assigned_time_slot: timeSlotId }, null, undefined);
+  }
+
+  function stageAssignment(
+    bookingId: string,
+    patch: AssignmentPatch,
+    sourceSlotId: string | null,
+    timeValue: string | undefined,
+  ): void {
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+    const timeSlotId =
+      'assigned_time_slot' in patch
+        ? patch.assigned_time_slot
+        : (assignments.get(bookingId) ?? null);
+    if (
+      'assigned_time_slot' in patch &&
+      !canAssignToSlot(bookingId, patch.assigned_time_slot!, assignments, maxBookings!)
+    ) {
+      schedulingInputs.set(bookingId, {
+        patch,
+        sourceSlotId,
+        timeValue,
+        phase: 'failed',
+        error:
+          'Dieser Zeitslot ist voll. Stelle den gespeicherten Wert wieder her und wähle einen anderen Zeitslot.',
+      });
+      return;
+    }
 
     // Check if confirmation has been sent or the selected slot needs exception approval
-    if (needsConfirmationWarning(booking) || isOutsidePreferences(booking, timeSlotId)) {
+    if (
+      needsConfirmationWarning(booking) ||
+      ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId))
+    ) {
       // Show confirmation dialog
+      schedulingInputs.set(bookingId, { patch, sourceSlotId, timeValue, phase: 'approval' });
       confirmDialogState = {
         open: true,
         bookingId,
-        timeSlotId,
       };
       return;
     }
 
     // Proceed with assignment
-    proceedWithAssignment(bookingId, timeSlotId);
+    proceedWithAssignment(bookingId, { patch, sourceSlotId, timeValue, phase: 'saving' });
   }
 
-  function proceedWithAssignment(bookingId: string, timeSlotId: string | null): void {
+  function proceedWithAssignment(bookingId: string, input: AssignmentInput): void {
     showSaveSuccess = false;
-    if (timeSlotId) {
-      assignmentStore.assignBookingToSlot(bookingId, timeSlotId);
-    } else {
-      assignmentStore.unassignBooking(bookingId);
-    }
+    schedulingInputs.set(bookingId, { ...input, phase: 'saving', error: undefined });
 
     // Trigger auto-save
-    autoSave.debouncedSave(bookingId, timeSlotId);
+    autoSave.debouncedSave(bookingId, input.patch);
   }
 
   function handleConfirmProceed(): void {
-    const { bookingId, timeSlotId } = confirmDialogState;
+    const { bookingId } = confirmDialogState;
     if (bookingId && canEdit) {
       // Approval stages the edit; only a successful atomic write resets the sent flag.
-      proceedWithAssignment(bookingId, timeSlotId);
+      proceedWithAssignment(bookingId, schedulingInputs.get(bookingId)!);
+      confirmDialogState = { open: false, bookingId: null };
+      return;
     }
     handleConfirmCancel();
   }
 
   function handleConfirmCancel(): void {
-    confirmDialogState = { open: false, bookingId: null, timeSlotId: null };
+    const bookingId = confirmDialogState.bookingId;
+    if (bookingId) restoreSaved(bookingId);
+    confirmDialogState = { open: false, bookingId: null };
   }
 
   // Get confirmation dialog message
   function getConfirmMessage(): string {
-    const { bookingId, timeSlotId } = confirmDialogState;
+    const { bookingId } = confirmDialogState;
     const booking = bookings.find((booking) => booking.documentId === bookingId);
     if (!booking) return '';
+    const patch = schedulingInputs.get(booking.documentId)!.patch;
 
     const name = getBookingName(booking);
     const email = booking.contact_person.email || 'Keine E-Mail';
 
     const warnings: string[] = [];
-    if (isOutsidePreferences(booking, timeSlotId)) {
+    const timeSlotId = patch.assigned_time_slot;
+    if (timeSlotId && isOutsidePreferences(booking, timeSlotId)) {
       const slot = data.timeSlots.find((slot) => slot.documentId === timeSlotId)!;
       warnings.push(
         `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
       );
     }
     if (needsConfirmationWarning(booking)) {
-      warnings.push(
-        'Diese Buchung hat bereits eine Bestätigungs-E-Mail erhalten.\n\nWenn die Änderung erfolgreich gespeichert wird, wird das Kennzeichen confirmation_sent zurückgesetzt und die Familie muss gegebenenfalls eine neue Bestätigungs-E-Mail erhalten.',
-      );
+      warnings.push(confirmationChangeWarning);
     }
+    warnings.push(describeChange(booking, patch));
     return `Name: ${name}\nE-Mail: ${email}\n\n${warnings.join('\n\n')}\n\nMöchtest du fortfahren?`;
   }
 
-  async function retry(): Promise<void> {
-    try {
-      await autoSave.flush(null);
-    } catch {
-      // The save handler retains actionable per-booking feedback and scheduler dirty work.
+  function describeChange(booking: AdminBooking, patch: AssignmentPatch): string {
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const resolvedPatch = resolveAppointmentPatch(patch);
+    const candidate: AdminBooking = {
+      ...booking,
+      confirmation: {
+        id: booking.confirmation?.id ?? '',
+        confirmation_sent: booking.confirmation?.confirmation_sent ?? false,
+        ...booking.confirmation,
+        ...resolvedPatch,
+        assigned_time_slot:
+          'assigned_time_slot' in patch
+            ? (data.timeSlots.find((slot) => slot.documentId === patch.assigned_time_slot) ?? null)
+            : booking.confirmation?.assigned_time_slot,
+      },
+    };
+    const retained =
+      'assigned_time_slot' in patch &&
+      patch.assigned_time_slot !== null &&
+      !!booking.confirmation?.assigned_time_slot_overwrite;
+    const original = booking.confirmation?.assigned_time_slot;
+    const nextSlot = candidate.confirmation?.assigned_time_slot;
+    const references =
+      'assigned_time_slot' in patch
+        ? `\nBisheriger Zeitslot: ${original ? formatPlanningSlot(original, timeZone) : 'Nicht zugewiesen'}\nZeitslot danach: ${nextSlot ? formatPlanningSlot(nextSlot, timeZone) : 'Nicht zugewiesen'}`
+        : '';
+    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}${retained ? '\nDie abweichende Terminzeit bleibt erhalten; nur der ursprüngliche Zeitslot wird geändert.' : ''}`;
+  }
+
+  function retry(bookingId: string): void {
+    const input = schedulingInputs.get(bookingId);
+    if (!canEdit || input?.phase !== 'failed') return;
+    autoSave.cancel([bookingId]);
+    stageAssignment(bookingId, input.patch, input.sourceSlotId, input.timeValue);
+  }
+
+  function restoreSaved(bookingId: string): void {
+    if (loadingBookings.has(bookingId)) return;
+    autoSave.cancel([bookingId]);
+    schedulingInputs.delete(bookingId);
+  }
+
+  function handleTimeEdit(
+    bookingId: string,
+    timeValue: string,
+    sourceSlotId: string | null,
+    complete: boolean,
+  ): void {
+    const input = schedulingInputs.get(bookingId);
+    if (!canEdit || (input && (input.phase !== 'input' || input.sourceSlotId !== sourceSlotId))) {
+      return;
     }
+    const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+    if (!booking.confirmation?.assigned_time_slot) return;
+    if (!complete && timeValue === localPlanningTime(booking)) {
+      schedulingInputs.delete(bookingId);
+      return;
+    }
+    schedulingInputs.set(bookingId, { patch: {}, phase: 'input', sourceSlotId, timeValue });
+    if (!complete) return;
+    let override: string | null;
+    try {
+      override = planningTimeOverride(booking, timeValue);
+    } catch {
+      schedulingInputs.set(bookingId, {
+        patch: {},
+        phase: 'input',
+        sourceSlotId,
+        timeValue,
+        error:
+          'Gib eine vollständige gültige Uhrzeit ein oder stelle den gespeicherten Wert wieder her.',
+      });
+      return;
+    }
+    if (override === (booking.confirmation.assigned_time_slot_overwrite ?? null)) {
+      schedulingInputs.delete(bookingId);
+      return;
+    }
+    stageAssignment(bookingId, { assigned_time_slot_overwrite: override }, sourceSlotId, timeValue);
   }
 
   function closeDetails(): void {
@@ -283,23 +409,52 @@
       {error}
       success={showSaveSuccess && !hasPending}
     />
-    {#if error && hasPending}
-      <button type="button" onclick={retry} disabled={loadingBookings.size > 0}>
-        Erneut versuchen
-      </button>
-    {/if}
   </div>
+
+  {#each [...schedulingInputs] as [bookingId, input] (bookingId)}
+    {@const booking = bookings.find((booking) => booking.documentId === bookingId)!}
+    {#if input.phase !== 'approval'}
+      <section
+        role="group"
+        aria-label={`Nicht gespeichert: ${getBookingName(booking)}`}
+        class="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+      >
+        <p class="font-semibold">
+          Nicht gespeichert: {getBookingName(booking)}
+          {input.phase === 'saving' ? ' · Wird gespeichert …' : ''}
+        </p>
+        {#if input.phase === 'input'}
+          <p>Uhrzeit noch nicht abgeschlossen: {input.timeValue || 'Unvollständig'}</p>
+        {:else}
+          <p class="whitespace-pre-line">{describeChange(booking, input.patch)}</p>
+        {/if}
+        {#if input.error}<p role="alert">{input.error}</p>{/if}
+        {#if input.phase === 'failed'}
+          <button type="button" class="mr-3 underline" onclick={() => retry(bookingId)}>
+            Erneut versuchen
+          </button>
+        {/if}
+        {#if input.phase !== 'saving'}
+          <button type="button" class="underline" onclick={() => restoreSaved(bookingId)}>
+            Gespeicherten Wert wiederherstellen
+          </button>
+        {/if}
+      </section>
+    {/if}
+  {/each}
 
   {#if maxBookings !== undefined && !data.bookingsError && !data.error}
     <DeadlineGate {canEdit} deadlineDate={data.config?.route_planning_deadline}>
       <TimeSlotGrid
         timeSlots={data.timeSlots}
         {bookings}
-        assignments={$assignmentStore.assignments}
+        {assignments}
+        {schedulingInputs}
         {loadingBookings}
         {maxBookings}
         {canEdit}
         onAssign={handleAssign}
+        onTimeEdit={handleTimeEdit}
         onShowDetails={(bookingId) => (detailsBookingId = bookingId)}
       />
     </DeadlineGate>

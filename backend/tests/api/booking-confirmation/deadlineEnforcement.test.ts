@@ -434,6 +434,11 @@ describe('Assignment mutation boundaries', () => {
         assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
         additional_hint_text: 'Saved plain hint',
       });
+      expect(saved.data.assigned_time_slot).toMatchObject({
+        documentId: slots[1],
+        start: '2026-12-06T18:00:00.000Z',
+        end: '2026-12-06T18:30:00.000Z',
+      });
       expect(repeated).toEqual(saved);
       expect(await app.documents(confirmationUid).count()).toBe(1);
       expect(reloaded).toMatchObject({
@@ -479,6 +484,91 @@ describe('Assignment mutation boundaries', () => {
     }
   );
 
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [false, true].flatMap((assigned) =>
+        [false, true].map((explicitOverrideClear) => ({ action, assigned, explicitOverrideClear }))
+      )
+    )
+  )(
+    'ClearSlot($action)_Assigned($assigned)_ExplicitOverrideClear($explicitOverrideClear)_Expect_AtomicCleanupAndResolvedNoOp',
+    async ({ action, assigned, explicitOverrideClear }) => {
+      // Arrange
+      const slotId = assigned ? slots[0] : null;
+      const id = await confirmation(bookings[0], slotId, true);
+      const patch = {
+        assigned_time_slot: null,
+        ...(explicitOverrideClear ? { assigned_time_slot_overwrite: null } : {}),
+        ...(action === 'create' ? { booking: bookings[0] } : {}),
+      };
+      // Act
+      const saved = await mutate(action, patch, id);
+      const state = await readState();
+      await app
+        .documents(confirmationUid)
+        .update({ documentId: id, data: { confirmation_sent: true } });
+      const beforeNoOp = await readState();
+      const repeated = await mutate(action, patch, id);
+      // Assert
+      expect(saved.data).toMatchObject({
+        documentId: id,
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: null,
+        additional_hint_text: 'Saved plain hint',
+        confirmation_sent: false,
+      });
+      expect(state.confirmations).toHaveLength(1);
+      expect(state.confirmations[0]).toMatchObject(saved.data);
+      expect(state.history).toHaveLength(1);
+      expect(state.history[0].change).toEqual({
+        actor: { id: 42 },
+        before: {
+          assigned_time_slot: slotId,
+          assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
+          additional_hint_text: 'Saved plain hint',
+          confirmation_sent: true,
+        },
+        after: {
+          assigned_time_slot: null,
+          assigned_time_slot_overwrite: null,
+          additional_hint_text: 'Saved plain hint',
+          confirmation_sent: false,
+        },
+      });
+      expect(repeated.data).toEqual({ ...saved.data, confirmation_sent: true });
+      expect(await readState()).toEqual(beforeNoOp);
+    }
+  );
+
+  it.each([
+    { action: 'create' as const, existing: false },
+    { action: 'create' as const, existing: true },
+    { action: 'update' as const, existing: true },
+  ])(
+    'ClearSlotWithOverride($action)_Existing($existing)_Expect_ActionableRejectionWithoutWrites',
+    async ({ action, existing }) => {
+      // Arrange
+      const id = existing ? await confirmation(bookings[0], slots[0], true) : undefined;
+      const original = await readState();
+      const ctx = context(
+        action,
+        {
+          assigned_time_slot: null,
+          assigned_time_slot_overwrite: '2026-12-07T19:30:00+01:00',
+          additional_hint_text: 'Must not persist',
+          ...(action === 'create' ? { booking: bookings[0] } : {}),
+        },
+        id
+      );
+      // Act
+      const result = await invoke(action, ctx);
+      // Assert
+      expect(ctx.status).toBe(400);
+      expect(result.error.message).toMatch(/clear.*slot.*override/i);
+      expect(await readState()).toEqual(original);
+    }
+  );
+
   it.each(['create', 'update'] as const)(
     '%s_IdenticalSentAssignment_Expect_NoFlagResetOrAudit',
     async (action) => {
@@ -501,13 +591,16 @@ describe('Assignment mutation boundaries', () => {
 
   it.each(
     (['create', 'update'] as const).flatMap((action) =>
-      [false, true].map((customization) => ({ action, customization }))
+      ['assignment', 'customization', 'unassignment'].map((change) => ({ action, change }))
     )
   )(
-    '$action_HistoryWriteFailure_Customization_$customization_Expect_AllStateIncludingResetRolledBack',
-    async ({ action, customization }) => {
+    'HistoryWriteFailure($action)_Change($change)_Expect_AllStateIncludingResetRolledBack',
+    async ({ action, change }) => {
       // Arrange
-      const id = action === 'update' ? await confirmation(bookings[0], slots[0], true) : undefined;
+      const id =
+        action === 'update' || change === 'unassignment'
+          ? await confirmation(bookings[0], slots[0], true)
+          : undefined;
       const original = await readState();
       const history = vi
         .spyOn(app.documents(historyUid), 'create')
@@ -515,12 +608,12 @@ describe('Assignment mutation boundaries', () => {
       const ctx = context(
         action,
         {
-          ...(customization
+          ...(change === 'customization'
             ? {
                 additional_hint_text: 'Must roll back',
                 assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z',
               }
-            : { assigned_time_slot: slots[1] }),
+            : { assigned_time_slot: change === 'unassignment' ? null : slots[1] }),
           ...(action === 'create' ? { booking: bookings[0] } : {}),
         },
         id
@@ -802,11 +895,15 @@ describe('Assignment mutation boundaries', () => {
     }
   );
 
-  it.each(['create', 'update'] as const)(
-    '%s_AppointmentTimestamp_Expect_CanonicalPersistenceInstantNoOpAndAudit',
-    async (action) => {
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [false, true].map((assigned) => ({ action, assigned }))
+    )
+  )(
+    'AppointmentTimestamp($action)_Assigned($assigned)_Expect_CanonicalPersistenceInstantNoOpAndAudit',
+    async ({ action, assigned }) => {
       // Arrange
-      const id = await confirmation(bookings[0], slots[0], true);
+      const id = await confirmation(bookings[0], assigned ? slots[0] : null, true);
       const identity = action === 'create' ? { booking: bookings[0] } : {};
       const original = await readState();
       // Act
@@ -833,6 +930,13 @@ describe('Assignment mutation boundaries', () => {
       expect(afterNoOp).toEqual(original);
       expect(saved.data).toMatchObject({
         assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z',
+        assigned_time_slot: assigned
+          ? {
+              documentId: slots[0],
+              start: '2026-12-06T17:00:00.000Z',
+              end: '2026-12-06T17:30:00.000Z',
+            }
+          : null,
         confirmation_sent: false,
       });
       expect(reloaded.confirmations[0]).toMatchObject(saved.data);

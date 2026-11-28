@@ -13,7 +13,10 @@ Keep history serialization in the [booking service](../src/api/booking/services/
 ## Appointment overrides are nullable datetimes
 
 `booking-confirmation.assigned_time_slot_overwrite` stores an optional appointment instant.
-Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it; omitted fields retain saved values.
+Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it.
+Explicit slot unassignment also clears its override in the existing config-locked assignment transaction, with sent-flag reset and history only when resolved values change.
+Combining slot unassignment with a nonnull override is rejected without writes or history.
+Otherwise omitted fields retain saved values, including overrides on slot reassignment; loading or restarting does not repair valid slotless overrides.
 See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax and hint-clearing rules.
 
 The [startup migration](migrations/2026.11.27T00.00.00.appointment-timestamps.js) runs before Strapi's automatic schema synchronization, not during application bootstrap.

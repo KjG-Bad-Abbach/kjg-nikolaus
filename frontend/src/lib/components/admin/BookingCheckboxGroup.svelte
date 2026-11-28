@@ -10,26 +10,33 @@
    *   timeSlotId="slot-1"
    *   timeSlots={allTimeSlots}
    *   timeZone={browserTimeZone}
-   *   assignments={$assignmentStore.assignments}
+   *   {assignments}
+   *   {schedulingInputs}
    *   {loadingBookings}
    *   maxBookings={3}
    *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
+   *   {onTimeEdit}
    *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
    */
 
-  import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+  import { resolve } from '$app/paths';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import {
     canAssignToSlot,
     countSlotAssignments,
     formatBookingAddress,
+    formatPlanningAppointment,
+    formatPlanningSlot,
     isOutsidePreferences,
     isSlotAtCapacity,
+    localPlanningTime,
   } from '$lib/utils/bookingPlanning';
   import { isFilled } from '$lib/utils/string';
   import BookingSlotChooser from './BookingSlotChooser.svelte';
@@ -45,6 +52,7 @@
     timeZone: string;
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
+    schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
     /** Maximum bookings allowed for this slot */
@@ -55,6 +63,12 @@
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onTimeEdit: (
+      bookingId: string,
+      value: string,
+      sourceSlotId: string | null,
+      complete: boolean,
+    ) => void;
     /** Open the page-owned read-only booking details */
     onShowDetails: (bookingId: string) => void;
     /** Callback when hover state changes */
@@ -67,11 +81,13 @@
     timeSlots,
     timeZone,
     assignments,
+    schedulingInputs,
     loadingBookings,
     maxBookings,
     canEdit,
     hoveredBookingId = null,
     onAssign,
+    onTimeEdit,
     onShowDetails,
     onHoverChange,
   }: Props = $props();
@@ -99,7 +115,7 @@
 
   // Check if checkbox should be disabled
   function isCheckboxDisabled(bookingId: string): boolean {
-    if (!canEdit) return true;
+    if (!canEdit || schedulingInputs.has(bookingId)) return true;
     return !canAssignToSlot(bookingId, timeSlotId, assignments, maxBookings);
   }
 
@@ -108,6 +124,7 @@
     const checked = input.checked;
     // The parent owns selection; cancelled approval must restore the native checkbox too.
     input.checked = isAssignedToThisSlot(bookingId);
+    if (isCheckboxDisabled(bookingId)) return;
     if (checked) {
       onAssign(bookingId, timeSlotId);
     } else {
@@ -149,6 +166,9 @@
       {@const isLoading = loadingBookings.has(bookingId)}
       {@const isHovered = hoveredBookingId === bookingId}
       {@const isDisabled = isCheckboxDisabled(bookingId)}
+      {@const input = schedulingInputs.get(bookingId)}
+      {@const confirmation = booking.confirmation}
+      {@const original = confirmation?.assigned_time_slot}
 
       <div
         role="group"
@@ -184,6 +204,33 @@
         <p class="mt-1 text-xs break-words" data-testid="booking-address">
           {formatBookingAddress(booking.location)}
         </p>
+        <p class="mt-1 text-xs text-gray-800" data-testid="effective-appointment">
+          Termin: {formatPlanningAppointment(booking, timeZone)}
+        </p>
+        <p class="mt-1 text-xs font-medium text-gray-800" data-testid="confirmation-status">
+          {#if isReadyForConfirmation(booking)}
+            Bestätigung ausstehend
+          {:else if confirmation?.confirmation_sent === true}
+            Als gesendet markiert
+          {:else}
+            Vor einer Bestätigung ist ein Zeitslot nötig
+          {/if}
+        </p>
+        {#if isReadyForConfirmation(booking)}
+          <a
+            href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(bookingId)}`)}
+            class="mt-1 inline-block text-xs text-blue-700 underline hover:text-blue-900"
+            >Bestätigung vorbereiten</a
+          >
+        {/if}
+        {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
+          <p class="mt-1 text-xs" data-testid="original-slot-reference">
+            Ursprünglicher Zeitslot: {formatPlanningSlot(original, timeZone)}
+          </p>
+        {/if}
+        {#if input && input.phase !== 'approval'}
+          <p class="mt-1 text-xs font-medium text-amber-800">Nicht gespeichert</p>
+        {/if}
         {#if isOutsidePreferences(booking, assignments.get(bookingId))}
           <p class="mt-1 text-xs font-medium text-amber-800">Außerhalb der Wunschzeiten</p>
         {/if}
@@ -193,9 +240,24 @@
           {timeZone}
           {assignments}
           {maxBookings}
-          {canEdit}
+          canEdit={canEdit && !input}
           {onAssign}
         />
+        <label class="mt-2 block text-xs text-gray-700">
+          Geplante Uhrzeit
+          <input
+            type="time"
+            step="60"
+            aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
+            class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
+            value={input?.timeValue ?? localPlanningTime(booking)}
+            disabled={!canEdit ||
+              !original ||
+              (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId))}
+            oninput={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false)}
+            onchange={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, true)}
+          />
+        </label>
         <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
           {#if isFilled(booking.additional_notes)}
             <span class="text-xs font-medium text-amber-800" data-testid="booking-notes-cue">

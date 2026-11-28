@@ -51,7 +51,7 @@ export default defineConfig({
         'src/routes/admin/**': changedFileThresholds,
         'src/lib/{components/admin,server}/**': changedFileThresholds,
         'src/lib/{config/index,api/client}.ts': changedFileThresholds,
-        'src/lib/stores/{assignmentStore,derivedBookingStores,derivedStores,emailSelectionStore}.svelte.ts':
+        'src/lib/stores/{derivedBookingStores,derivedStores,emailSelectionStore}.svelte.ts':
           changedFileThresholds,
         'src/lib/utils/{adminDeadlineClock.svelte,autoSave.svelte,beforeUnloadWarning.svelte,bookingApi,bookingInventory,bookingName,confirmationWarning.svelte,isolateEmailHtml,pagination,richText,stepNavigation,string}.ts':
           changedFileThresholds,

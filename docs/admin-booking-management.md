@@ -63,6 +63,7 @@ Shared field-completion checks drive status, warnings, and todos using configure
 Assigned slots, appointment overrides and configured deadlines use the configured mail zone, never an implicit server zone.
 Rich-text blocks preserve supported formatting and generated lists/buttons while scalar/template text and attributes are escaped and URLs are validated.
 The verification-email caller shares the replacement/rendering wrapper without sharing confirmation-specific parameters or dispatch effects.
+Default confirmations describe approximate planned arrival without a visit duration; populated templates require the [operator wording check](template-placeholders.md#confirmation-times-describe-approximate-arrival) before release rather than an automatic rewrite.
 
 The browser's existing send callback forwards its loaded configured mail zone through the authenticated SvelteKit action, native controller, and service.
 Action results use SvelteKit `deserialize`; authentication/permission errors retain 401/403 with fixed guidance, without forwarding upstream error bodies or replaying sends.
@@ -234,9 +235,9 @@ For accepted same-origin logout, clear frontend cookies even when upstream clean
 The assignment scheduler retains queued, running, and failed work until the latest edit is acknowledged.
 Writes for one booking are serialized; different bookings can save independently.
 `flush()` drains queued and running writes, including distinct edits arriving while it waits, then rejects the first observed failure without automatically retrying failed edit identities.
-`cancel()` discards queued edits but cannot cancel running writes; failed running work remains retryable.
-The page owns optimistic values and save feedback; the scheduler alone acknowledges edit identities.
-Its reactive pending state drives success feedback and instance-owned tab-close warnings; retry invokes the same flush operation.
+`cancel(bookingIds | null)` discards the selected queued edits but cannot cancel running writes; failed running work remains retryable.
+The page owns acknowledged confirmations, separate unsaved input and save feedback; the scheduler alone acknowledges edit identities.
+Success and navigation checks combine scheduler work with unfinished or failed input; [assignment retry](#the-assignment-grid-uses-the-browsers-day-boundaries) reevaluates the candidate before staging it again.
 Internal route exits consult the same pending state and require confirmation; cancellation retains the page and its edits.
 Queued saves can start and running saves can finish while the destination loads; only actual page destruction cancels queued work.
 
@@ -273,6 +274,17 @@ Assigned bookings also appear in their assigned slot, without duplication inside
 Unique-booking counts distinguish remaining preferred-slot work, optional totals/unassigned bookings and out-of-preference assignments, with reveal actions.
 These cues are derived from the existing assignment owner, not stored as another booking status.
 
+The assignment owner is the page's acknowledged booking confirmations; slot membership, summaries and work counts change only after a successful save response.
+Unfinished, approval-pending and failed scheduling input stays separate and explicitly unsaved.
+Completed slot/time edits submit partial patches immediately through the existing per-booking serializer.
+Their scheduling group locks across repeated rows, while unrelated bookings remain editable; retry reevaluates the candidate and restore discards only that booking's unsaved work.
+The time-only editor retains the effective browser-local day; returning to the original slot's local date/minute clears the override and restores its exact timestamp.
+
+Confirmation cues and the unique pending count reuse `isReadyForConfirmation` against saved confirmations.
+Slotless rows explain that confirmation needs an assigned slot; optional bookings remain optional.
+The saved sent flag proves neither delivery nor whether pending work is a first send or resend.
+Sent-change approval in both editors shares one family-visible consequence message; cancellation and failed writes leave the saved flag unchanged.
+
 The page and banner share one context-owned clock sample, so enabled controls, status text, and countdown cross the deadline together.
 The clock is unavailable during SSR, updates once per second after mount, and is disposed by its owning component.
 A standalone admin banner owns its own clock; no mutable time is shared across requests or route instances.
@@ -290,12 +302,14 @@ See [database transition and recovery instructions](../backend/database/README.m
 ```mermaid
 flowchart TB
     subgraph Browser
-        View[Instance-owned edits]
-        Saved[Saved confirmation metadata]
+        View[Instance-owned input]
+        Saved[Saved confirmations]
         Clock[Scoped deadline clock]
-        Queue[Debounced pending edits]
+        Queue[Per-booking pending patches]
+        Allocation[Grid and work counts]
         Clock --> View
         Saved --> View
+        Saved --> Allocation
         View -->|Approved intent| Queue
     end
     Action[Protected SvelteKit action]
@@ -331,33 +345,42 @@ Any database-write failure rolls back the transaction.
 Unchanged confirmation fields retain their sent flag and identity without a change-history entry.
 The public booking history path remains unchanged; confirmation content rendering now follows the shared pipeline described above.
 
+Explicit slot unassignment resolves the appointment override to `null` inside that same transaction.
+A combined clear-slot/nonempty-override patch is rejected without writes or history; omitted fields otherwise retain their saved values, and slot reassignment retains an explicit override.
+Change detection and history use the resolved cleanup fields, so successful cleanup cannot leave an orphaned override or omit its audit effect.
+
 The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines wrapped assignment/customization patches and omitted-versus-null override semantics.
 The controller derives the actor from authenticated native user state; callers cannot supply actor, sent flag, rich-hint fields, or a replacement booking through this operation.
-Successful responses use Strapi's sanitized `{data,meta}` envelope with confirmation/slot identity and sent status.
+Native mutation responses use Strapi's sanitized `{data,meta}` envelope with confirmation identity, resolved slot identity/start/end, override, hint and sent status.
 Missing authentication, non-admin access, invalid input/configuration, missing records, capacity rejection, and unexpected failures have distinct safe responses.
 
 Tests execute actual controllers/services against disposable SQLite with supplied authenticated state, including rollback and native registration after restart.
 HTTP/JWT middleware, body-parser ordering, runtime grants, and PostgreSQL row-lock behavior remain unverified.
-The browser submits `bookingId` and `timeSlotId` to `?/saveAssignment`; an empty slot represents unassignment.
-The action authenticates before parsing, invokes the transactional create/upsert operation, and returns only persisted identity/status or a fixed safe failure.
+The browser submits `bookingId` with changed `timeSlotId` and/or JSON `assigned_time_slot_overwrite` fields to `?/saveAssignment`; an empty slot represents unassignment, and omitted fields retain saved values.
+The action authenticates before parsing, invokes the transactional create/upsert operation, and returns the resolved confirmation or a fixed safe failure.
+Both save actions reuse one saved-confirmation validator for identity, slot dates, override, hint and sent status.
 Mutation-time 401/403 responses retain their authentication/permission status with fixed guidance; the action neither forwards upstream bodies nor automatically replays writes.
 The browser decodes SvelteKit's action result with `deserialize`, never reads token cookies, and does not choose a confirmation ID or perform a separate sent-flag reset.
 
-Dialog approval stages intent only; cancellation restores the checkbox, failed saves retain pending intent and sent status, and successful acknowledgments update metadata without replacing newer optimistic selections.
+Dialog approval stages intent only; cancellation restores the controls, failed saves retain unsaved intent and sent status, and successful acknowledgments replace the saved confirmation.
+The superseded optimistic assignment store is retired; pending input never acts as a second allocation source.
 Grid rows and approval messages share `getBookingName`, preserving partial names and using `Unbenannt` for missing names; email fallback and cancellation behavior are unchanged.
 Native disabled controls enforce view-only mode for keyboard and pointer interaction.
 The approved obsolete store transport/batch, standalone reset/browser-confirm, and global unload APIs were replaced after behavioral coverage passed.
 
-## Customization autosave preserves newer field edits
+## Completed customization edits save independently
 
-`EmailWizard` stages approved override/hint changes through the same scheduler as assignment; the protected `saveCustomization` action forwards only the field patch and booking identity to the shared mutation.
+`EmailCustomizer` retains unfinished datetime/hint input locally and completes valid edits through one change/blur path.
+Completed changes save immediately through `EmailWizard`'s existing per-booking scheduler; the protected `saveCustomization` action forwards only the field patch and booking identity to the shared mutation.
 The action compares the page's captured `expectedOwnerId` with the authenticated user before forwarding a write; a mismatch returns 409 without revoking the current session.
 Per-field edit identities prevent an older acknowledgment from clearing newer input or replaying an already-acknowledged sibling field.
 The selection context retains only unsynced customization fields; the page's canonical booking array owns acknowledged fields and sent status through its wizard binding.
-Customizer values and preview warnings fall back to that canonical data, with explicit clearing edits taking precedence.
-Accepted typing leaves the native control value and caret alone; rejected or approval-pending input restores the controlled display.
-Pending, saving, success, and actionable failure feedback follow the scheduler, and preview/send navigation waits for a successful flush of queued and in-flight writes.
-Failed saves remain retryable without silently clearing the sent flag or newer input.
+Acknowledgments replace the full saved confirmation, including its slot, without replacing unfinished or queued independent input.
+Scheduling and hint fields lock independently through approval, saving and failure; the other field and other bookings remain editable.
+The datetime editor requires an assigned slot and uses the same original-local-minute reset comparison as assignment.
+Failed fields remain unsaved until explicit retry or restore and are excluded from later independent patches.
+Retry validates current saved data and sent-change approval; restore retires only that field's edit and draft identity.
+Preview/send barriers wait for queued and in-flight writes but do not retry failed fields or complete unfinished input.
 
 ## Draft recovery is scoped to the verified account
 
@@ -368,7 +391,8 @@ Same-account login after expiry retains recovery data; explicit logout and accou
 Initialization discovers foreign-account records even after an interrupted purge removed the owner marker.
 
 Recovery reuses the existing field-edit owner and scheduler.
-Unavailable bookings, closed deadlines, and pending sent-change approval defer only affected bookings; unrelated editing and dispatch remain usable.
+Fresh and recovered appointments share current-data validation.
+Missing slots, invalid timestamps, unavailable bookings, closed deadlines and sent-change approval defer affected recovered fields; unrelated editing and dispatch remain usable.
 A successful server acknowledgment retires matching in-memory edits independently of browser cleanup.
 Failed version-matched cleanup has its own retry and never resends acknowledged network fields.
 
@@ -376,6 +400,16 @@ Logout checks instance-scoped live scheduler callbacks as well as stored drafts 
 Internal wizard navigation also warns when edits lack a current backup or acknowledged drafts still need cleanup.
 Storage events and a native, metadata-only `BroadcastChannel` retire old-owner editors in other open pages; they do not replicate edits or coordinate authentication.
 Storage failures remain visible and do not prevent native logout; the UI gives recovery or manual-cleanup guidance rather than claiming a safe backup or complete purge.
+
+## Confirmation follow-up locates a booking without selecting it
+
+Ready rows link to `/admin/send-emails?bookingId=<documentId>` through the assignment page's existing pending-navigation boundary.
+The protected email loader resolves the target against its authorized parent booking collection without another lookup.
+Missing targets produce safe guidance; failed collection/config reads retain the existing load error.
+The newly mounted selection step consumes the target once, focuses and reveals its row, and leaves recipient checkboxes unchanged.
+Sent and slotless targets retain their normal status and restrictions.
+Later filtering, save acknowledgments and returning to selection do not rearm focus.
+The link neither previews nor dispatches email; current eligibility, explicit failed-save recovery, reviewed preview and uncertain-delivery safeguards still apply.
 
 ## Delivery recovery never automatically resends
 

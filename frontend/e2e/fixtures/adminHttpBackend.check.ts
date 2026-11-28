@@ -498,6 +498,8 @@ test('customization fixture creates patch-only confirmations, retains omissions 
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
   scenario.config.max_time_slots = 1;
   scenario.bookings[0].confirmation!.additional_hint_text = 'Saved Ada hint';
+  const { documentId, start, end } = scenario.timeSlots[0];
+  const assignedTimeSlot = { documentId, start, end };
   const backend = await startAdminHttpBackend(scenario, 0);
   try {
     const client = await emailClient(backend);
@@ -528,7 +530,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.equal(assigned.status, 201);
     assert.deepEqual((await assigned.json()).data, {
       ...created.data,
-      assigned_time_slot: { documentId: 'admin-slot-1' },
+      assigned_time_slot: assignedTimeSlot,
     });
     const cleared = await client.post('', {
       data: { booking: 'admin-booking-grace', additional_hint_text: '' },
@@ -536,7 +538,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.equal(cleared.status, 201);
     assert.deepEqual((await cleared.json()).data, {
       ...created.data,
-      assigned_time_slot: { documentId: 'admin-slot-1' },
+      assigned_time_slot: assignedTimeSlot,
       additional_hint_text: '',
     });
     const saved = backend.command({ action: 'snapshot' }).bookings[1].confirmation;
@@ -552,7 +554,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     const reset = await resetResponse.json();
     assert.deepEqual(reset.data, {
       ...created.data,
-      assigned_time_slot: { documentId: 'admin-slot-1' },
+      assigned_time_slot: assignedTimeSlot,
       assigned_time_slot_overwrite: null,
       additional_hint_text: '',
     });

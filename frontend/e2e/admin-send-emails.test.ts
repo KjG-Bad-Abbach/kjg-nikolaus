@@ -63,6 +63,56 @@ test.describe('Admin Send Emails Workflow', () => {
     ).toEqual([]);
   });
 
+  for (const [bookingId, name, isSent] of [
+    ['admin-booking-ada', 'Ada Alpha', true],
+    [graceId, 'Grace Bravo', false],
+    ['admin-booking-linus', 'Linus Charlie', false],
+  ] as const) {
+    test(`booking follow-up focuses ${name} without selecting or making email requests`, async ({
+      page,
+      adminBackend,
+    }) => {
+      // Arrange
+      await loginAdmin(page);
+      // Act
+      await page.goto(`/admin/send-emails?bookingId=${bookingId}`);
+      // Assert
+      const target = bookingRow(page, name);
+      await expect(target).toBeFocused();
+      await expect(target.getByRole('checkbox')).not.toBeChecked();
+      if (isSent) await expect(target.getByRole('checkbox')).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+      // Act
+      const search = page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)', exact: true });
+      await search.fill('does not match');
+      // Assert
+      await expect(target).toHaveCount(0);
+      await expect(search).toBeFocused();
+      expect(
+        (await adminBackend({ action: 'snapshot' })).requests.filter((request) =>
+          request.path.startsWith('/api/booking-confirmations'),
+        ),
+      ).toEqual([]);
+    });
+  }
+
+  test('unavailable booking follow-up gives safe recovery guidance without selecting', async ({
+    page,
+  }) => {
+    // Arrange
+    await loginAdmin(page);
+    // Act
+    await page.goto('/admin/send-emails?bookingId=unavailable');
+    // Assert
+    await expect(page.getByRole('status')).toContainText(
+      'Die angefragte Buchung ist nicht verfügbar',
+    );
+    await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+    await expect(
+      page.locator('.booking-list').getByRole('checkbox', { checked: true }),
+    ).toHaveCount(0);
+  });
+
   test('should display email wizard with step indicators', async ({ page }) => {
     // Arrange
     await openEmailSelection(page, seededBookingNames);
@@ -122,7 +172,7 @@ test.describe('Admin Send Emails Workflow', () => {
     const appointmentOverwrite = card.getByLabel('Termin überschreiben (optional)', {
       exact: true,
     });
-    await expect(appointmentOverwrite).toBeEditable();
+    await expect(appointmentOverwrite).toBeDisabled();
     await expect(appointmentOverwrite).toHaveAttribute('type', 'datetime-local');
     await expect(
       card.getByRole('textbox', { name: 'Zusätzlicher Hinweis (optional)', exact: true }),

@@ -28,6 +28,19 @@ function normalizeAppointmentTimestamp(value) {
   return new Date(value).toISOString();
 }
 
+function resolveAppointmentPatch(patch) {
+  if (patch.assigned_time_slot !== null) return patch;
+  if (
+    patch.assigned_time_slot_overwrite !== undefined &&
+    patch.assigned_time_slot_overwrite !== null
+  ) {
+    throw new TypeError(
+      'Cannot clear the assigned slot and set an appointment override together. Omit the override or set it to null when clearing the slot.',
+    );
+  }
+  return { ...patch, assigned_time_slot_overwrite: null };
+}
+
 function formatAppointmentTimestamp(value, timeZone) {
   const timestamp = normalizeAppointmentTimestamp(value);
   if (timestamp === null) return '';
@@ -50,4 +63,5 @@ function formatAppointmentTimestamp(value, timeZone) {
 
 exports.isAppointmentTimestamp = isAppointmentTimestamp;
 exports.normalizeAppointmentTimestamp = normalizeAppointmentTimestamp;
+exports.resolveAppointmentPatch = resolveAppointmentPatch;
 exports.formatAppointmentTimestamp = formatAppointmentTimestamp;

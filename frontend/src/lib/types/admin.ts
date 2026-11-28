@@ -55,6 +55,19 @@ export interface BookingConfirmation {
   confirmation_sent: boolean;
 }
 
+export interface AssignmentPatch {
+  assigned_time_slot?: string | null;
+  assigned_time_slot_overwrite?: string | null;
+}
+
+export interface AssignmentInput {
+  patch: AssignmentPatch;
+  phase: 'input' | 'approval' | 'saving' | 'failed';
+  sourceSlotId: string | null;
+  timeValue?: string;
+  error?: string;
+}
+
 export interface AdminBooking {
   id: string;
   documentId: string;

@@ -1,5 +1,8 @@
 import type { Core, Data } from '@strapi/strapi';
-import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import {
+  normalizeAppointmentTimestamp,
+  resolveAppointmentPatch,
+} from '@kjg/booking-completion/appointment';
 import {
   ConfirmationInputError,
   validateConfirmationCustomization,
@@ -159,7 +162,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     actor,
     now,
   }: AssignmentRequest): Promise<Data.ContentType<typeof confirmationUid>> {
-    const { bookingId, patch } = assignmentInput(data, confirmationId === null);
+    const { bookingId, patch: submittedPatch } = assignmentInput(data, confirmationId === null);
     return strapi.db.transaction(async ({ trx }) => {
       // The singleton config row serializes assignment reads/writes across processes,
       // including creation when there is no confirmation row to lock yet.
@@ -179,6 +182,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         ),
         additional_hint_text: current?.additional_hint_text ?? null,
       };
+      let patch: ConfirmationPatch;
+      try {
+        patch = resolveAppointmentPatch(submittedPatch);
+      } catch (error) {
+        if (error instanceof TypeError) throw new AssignmentError('badRequest', error.message);
+        throw error;
+      }
       const after = { ...before, ...patch, confirmation_sent: false };
       const changed = Object.entries(patch).some(([field, value]) => before[field] !== value);
       await requireAvailableSlot(
@@ -191,7 +201,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const confirmations = strapi.documents(confirmationUid);
       const output = {
         fields: ['confirmation_sent', 'assigned_time_slot_overwrite', 'additional_hint_text'],
-        populate: { assigned_time_slot: { fields: 'documentId' } },
+        populate: { assigned_time_slot: { fields: ['documentId', 'start', 'end'] } },
       } satisfies Pick<Parameters<typeof confirmations.findOne>[0], 'fields' | 'populate'>;
       let saved: Data.ContentType<typeof confirmationUid>;
       if (!current) {

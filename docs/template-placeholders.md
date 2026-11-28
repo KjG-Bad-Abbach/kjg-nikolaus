@@ -42,6 +42,17 @@ Clearing it with `null` restores the original slot for `{{assigned_time_slot}}` 
 Malformed saved overrides stop preview and delivery with a repair message.
 Warnings and actions check contact details, address, children and their details, slot preferences, and the location of gifts.
 
+## Confirmation times describe approximate arrival
+
+Use `{{assigned_time_slot}}` for the planned arrival, not a guaranteed appointment or a visit duration.
+The default confirmation explains that arrival is approximate and may differ from the planned time.
+The original-slot and override-only placeholders keep the meanings above; neither adds a visit duration.
+
+Before release, review the saved confirmation subject and body in **Strapi Content Manager → Config**.
+Populated templates, including previously saved defaults, are preserved during provisioning and startup; updated defaults apply only to missing or empty fields.
+Update authored wording manually if it promises a fixed arrival time or gives a visit duration.
+Preview both HTML and plain text with an override and without one, using the configured email timezone, before sending.
+
 ## Bodies preserve generated formatting
 
 In bodies, generated lists, summaries, warnings and buttons become HTML formatting and corresponding plain-text/Markdown content.
@@ -73,14 +84,15 @@ Hello {{first_name}} {{last_name}},
 Subject:
 
 ```text
-Your confirmed visit: {{assigned_time_slot}}
+Your visit's approximate planned arrival: {{assigned_time_slot}}
 ```
 
 Body paragraphs:
 
 ```text
 Hello {{first_name}} {{last_name}},
-Your visit: {{assigned_time_slot}}
+Approximate planned arrival: {{assigned_time_slot}}
+This is not a fixed appointment; actual arrival may differ.
 {{todo_list}}
 {{button('View booking')}}
 ```
