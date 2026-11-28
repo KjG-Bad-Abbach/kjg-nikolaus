@@ -67,6 +67,90 @@ async function expectSavedAssignment(
 adminTest.describe('Persistent assignment', () => {
   adminTest.use({ timezoneId: 'Europe/Berlin' });
 
+  adminTest(
+    'explicit exception and optional assignments preserve copies, approval, counts and reload state',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      scenario.bookings[1].time_slots = [scenario.timeSlots[0]];
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const graceChooser = slotCell(page, 'admin-slot-1').getByRole('combobox', {
+        name: 'Zeitslot: Grace Bravo',
+        exact: true,
+      });
+      const supplementary = page.getByTestId('optional-bookings');
+      await expect(supplementary).not.toHaveAttribute('open');
+
+      // Act
+      await graceChooser.selectOption('admin-slot-3');
+      // Assert
+      const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+      await expect(approval).toContainText('außerhalb der gewählten Wunschzeiten');
+      await expect(graceChooser).toHaveValue('');
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(0);
+      // Act
+      await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+      await graceChooser.selectOption('admin-slot-3');
+      await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await page.clock.runFor(2000);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
+      for (const slotId of ['admin-slot-1', 'admin-slot-3']) {
+        await expect(
+          slotCell(page, slotId).getByRole('combobox', {
+            name: 'Zeitslot: Grace Bravo',
+            exact: true,
+          }),
+        ).toHaveValue('admin-slot-3');
+      }
+      await expect(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ })).toContainText(
+        ': 1',
+      );
+      // Act
+      await page.reload();
+      await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
+      const optionalChooser = supplementary.getByRole('combobox', {
+        name: 'Zeitslot: Linus Charlie',
+        exact: true,
+      });
+      await optionalChooser.selectOption('admin-slot-2');
+      await page.clock.runFor(2000);
+      // Assert
+      await expectSavedAssignment('admin-booking-linus', 'admin-slot-2', 2);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }),
+      ).toContainText('1 · davon unzugewiesen: 0');
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toBeChecked();
+      // Act
+      await supplementary
+        .getByRole('button', { name: 'Details: Linus Charlie', exact: true })
+        .click();
+      // Assert
+      await expect(page.getByRole('dialog')).toContainText('Keine Zeitfenster gewählt');
+      // Act
+      await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+      await page.reload();
+      // Assert
+      await expect(supplementary).not.toHaveAttribute('open');
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toBeChecked();
+      // Act
+      await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
+      await optionalChooser.selectOption('');
+      await page.clock.runFor(2000);
+      // Assert
+      await expectSavedAssignment('admin-booking-linus', null, 3);
+      await expect(
+        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }),
+      ).toContainText('1 · davon unzugewiesen: 1');
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ })).toContainText(
+        ': 1',
+      );
+    },
+  );
+
   for (const [state, control, linkName] of [
     ['queued', 'branding', 'KjG Admin Verwaltung der Nikolaus-Buchungen'],
     ['queued', 'back', 'Zur Übersicht'],
@@ -335,7 +419,7 @@ adminTest.describe('Persistent assignment', () => {
         for (const item of await page.locator('[data-booking-id="admin-booking-ada"]').all())
           await expect(item).toHaveClass(/bg-blue-50/);
       }
-      await expect(page.getByTestId('confirm-dialog')).toBeHidden();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       const snapshot = await adminBackend({ action: 'snapshot' });
       // Login loads the overview inventory before assignment loads the same native pages.
       expect(
@@ -455,12 +539,14 @@ adminTest.describe('Persistent assignment', () => {
         // Act
         await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada').click();
         // Assert
-        await expect(page.getByTestId('confirm-dialog')).toContainText('Ada Alpha');
+        await expect(
+          page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true }),
+        ).toContainText('Ada Alpha');
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
         await page
           .getByTestId(outcome === 'cancel' ? 'confirm-dialog-cancel' : 'confirm-dialog-confirm')
           .click();
-        await expect(page.getByTestId('confirm-dialog')).toBeHidden();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         await page.clock.runFor(2000);
         if (outcome === 'approve') {
           await expectSavedAssignment('admin-booking-ada', 'admin-slot-1', 1);
@@ -574,7 +660,7 @@ adminTest.describe('Persistent assignment', () => {
   );
 
   adminTest(
-    'future deadline disables keyboard editing and rejects direct assignment writes',
+    'future deadline permits read-only details but disables keyboard editing and rejects direct assignment writes',
     async ({ page, adminBackend, baseURL }) => {
       // Arrange
       await loginAdmin(page);
@@ -594,6 +680,35 @@ adminTest.describe('Persistent assignment', () => {
       }
       await expect(unassigned).not.toBeChecked();
       await expect(assigned).toBeChecked();
+      // Act
+      const detailsButton = slotCell(page, 'admin-slot-3').getByRole('button', {
+        name: 'Details: Ada Alpha',
+        exact: true,
+      });
+      await detailsButton.click();
+      // Assert
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Ada Alpha' });
+      await expect(details).toBeVisible();
+      for (const field of [
+        'zebra@example.test',
+        '+49 123 456789',
+        'Main Street 1',
+        '93077 Bad Abbach',
+        'Behind the garage',
+        'Mila',
+        'Blue coat',
+        'Very helpful',
+        'Gewählte Zeitfenster',
+      ]) {
+        await expect(details).toContainText(field);
+      }
+      await expect(details.locator('input, select, textarea')).toHaveCount(0);
+      // Act
+      await page.getByRole('button', { name: 'Schließen', exact: true }).click();
+      // Assert
+      await expect(detailsButton).toBeFocused();
+      await expect(assigned).toBeChecked();
+      await expect(assigned).toBeDisabled();
       expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
       const rejected = await page.request.post('/admin/assign-slots?/saveAssignment', {
         headers: { Origin: baseURL! },

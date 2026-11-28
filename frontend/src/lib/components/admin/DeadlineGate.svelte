@@ -1,12 +1,12 @@
 <script lang="ts">
   /**
    * Deadline gate component
-   * Wraps content and shows view-only mode before deadline
+   * Shows the assignment deadline warning; callers disable mutation controls
    *
    * @example
    * ```svelte
-   * <DeadlineGate canEdit={pastDeadline} deadlineDate="2024-12-01T23:59:59+01:00">
-   *   <TimeSlotGrid ... />
+   * <DeadlineGate {canEdit} deadlineDate="2024-12-01T23:59:59+01:00">
+   *   <TimeSlotGrid {canEdit} ... />
    * </DeadlineGate>
    * ```
    */
@@ -75,9 +75,9 @@
       </div>
     </div>
 
-    <fieldset disabled class="pointer-events-none opacity-60" data-testid="deadline-gate-content">
+    <div data-testid="deadline-gate-content">
       {@render children()}
-    </fieldset>
+    </div>
   </div>
 {:else}
   <div data-testid="deadline-gate-editable">

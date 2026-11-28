@@ -45,27 +45,49 @@ const data = {
 afterEach(() => vi.useRealTimers());
 
 describe('overview work focus', () => {
-  it('AdminPage_AssignedIncompleteBookingBeforeFinal_Expect_IndependentWorkHintsAndUnchangedLinks', async () => {
-    // Arrange
-    // Act
-    render(AdminPage, { data });
-    // Assert
-    await expect
-      .element(page.getByTestId('booking-work-focus'))
-      .toHaveTextContent('Adresse oder Zeitfenster fehlen nach der Routenplanungsfrist');
-    await expect
-      .element(page.getByTestId('booking-work-focus'))
-      .not.toHaveTextContent('nach der endgültigen Änderungsfrist');
-    await expect
-      .element(page.getByTestId('assignment-work-focus'))
-      .toHaveTextContent('Alle Zeitslots zugewiesen');
-    await expect
-      .element(page.getByTestId('email-work-focus'))
-      .toHaveTextContent('Bestätigungen versenden');
-    await expect
-      .element(page.getByRole('link', { name: 'E-Mails versenden', exact: true }))
-      .toHaveAttribute('href', '/admin/send-emails');
-  });
+  it.each([true, false])(
+    'AdminPage_OptionalBookingAssigned%sBeforeFinal_Expect_IndependentWorkHintsAndUnchangedLinks',
+    async (assigned) => {
+      // Arrange
+      const requestData = {
+        ...data,
+        bookings: [
+          {
+            ...data.bookings[0],
+            confirmation: assigned ? data.bookings[0].confirmation : undefined,
+          },
+        ],
+      };
+      // Act
+      render(AdminPage, { data: requestData });
+      // Assert
+      await expect
+        .element(page.getByTestId('booking-work-focus'))
+        .toHaveTextContent('Adresse oder Zeitfenster fehlen nach der Routenplanungsfrist');
+      await expect
+        .element(page.getByTestId('booking-work-focus'))
+        .not.toHaveTextContent('nach der endgültigen Änderungsfrist');
+      await expect
+        .element(page.getByTestId('assignment-work-focus'))
+        .toHaveTextContent('Alle Buchungen mit Wunschzeiten zugewiesen.');
+      await expect.element(page.getByTestId('assignment-work-focus')).toHaveClass('bg-green-50');
+      await expect
+        .element(page.getByTestId('assignment-work-focus'))
+        .toHaveTextContent(
+          `Ohne Wunschzeit (optional): 1 Buchung; davon unzugewiesen: ${assigned ? 0 : 1}.`,
+        );
+      await expect
+        .element(page.getByTestId('email-work-focus'))
+        .toHaveTextContent(
+          assigned
+            ? 'mit Zeitslot: Bestätigungen versenden'
+            : 'Bestätigungen nach der Zeitslot-Zuweisung versenden.',
+        );
+      await expect
+        .element(page.getByRole('link', { name: 'E-Mails versenden', exact: true }))
+        .toHaveAttribute('href', '/admin/send-emails');
+    },
+  );
 
   it.each([
     { ...data, bookings: [] },
@@ -83,7 +105,7 @@ describe('overview work focus', () => {
         await expect
           .element(page.getByTestId(testId))
           .not.toHaveTextContent(
-            /Angaben vollständig|Alle Zeitslots zugewiesen|Alle Bestätigungen versendet/,
+            /Angaben vollständig|Alle Buchungen mit Wunschzeiten zugewiesen|Alle Bestätigungen versendet/,
           );
       }
     },
@@ -96,7 +118,7 @@ describe('overview work focus', () => {
     vi.setSystemTime(new Date('2026-11-16T00:00:00Z'));
     const requestData = {
       ...data,
-      bookings: [{ ...data.bookings[0], confirmation: undefined }],
+      bookings: [{ ...data.bookings[0], time_slots: [slot], confirmation: undefined }],
       config: {
         ...data.config,
         route_planning_deadline: '2026-11-16T00:00:01Z',

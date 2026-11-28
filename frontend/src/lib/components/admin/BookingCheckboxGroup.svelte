@@ -1,41 +1,62 @@
 <script lang="ts">
   /**
    * Booking checkbox group component
-   * Displays checkboxes for bookings in a time slot with max limit enforcement
+   * Displays planning rows with shared slot controls; supplementary rows have no slot checkbox
    *
    * @example
    * ```svelte
    * <BookingCheckboxGroup
    *   bookings={bookingsForSlot}
    *   timeSlotId="slot-1"
+   *   timeSlots={allTimeSlots}
+   *   timeZone={browserTimeZone}
    *   assignments={$assignmentStore.assignments}
    *   {loadingBookings}
    *   maxBookings={3}
+   *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
+   *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
    */
 
-  import type { AdminBooking } from '$lib/types/admin';
+  import type { AdminBooking, TimeSlot } from '$lib/types/admin';
   import { getBookingName } from '$lib/utils/bookingName';
+  import {
+    canAssignToSlot,
+    countSlotAssignments,
+    formatBookingAddress,
+    isOutsidePreferences,
+    isSlotAtCapacity,
+  } from '$lib/utils/bookingPlanning';
+  import { isFilled } from '$lib/utils/string';
+  import BookingSlotChooser from './BookingSlotChooser.svelte';
 
   interface Props {
-    /** Bookings that selected this time slot */
+    /** Bookings visible in this slot or in the supplementary section */
     bookings: AdminBooking[];
-    /** Time slot ID */
-    timeSlotId: string;
+    /** Row slot, or null for supplementary bookings without preferences */
+    timeSlotId: string | null;
+    /** All slots offered by the explicit booking chooser */
+    timeSlots: TimeSlot[];
+    /** Browser IANA time zone, resolved by the grid after mounting */
+    timeZone: string;
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
     /** Maximum bookings allowed for this slot */
     maxBookings: number;
+    /** Whether assignment controls are enabled */
+    canEdit: boolean;
     /** Currently hovered booking ID */
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    /** Open the page-owned read-only booking details */
+    onShowDetails: (bookingId: string) => void;
     /** Callback when hover state changes */
     onHoverChange: (bookingId: string | null) => void;
   }
@@ -43,21 +64,27 @@
   let {
     bookings,
     timeSlotId,
+    timeSlots,
+    timeZone,
     assignments,
     loadingBookings,
     maxBookings,
+    canEdit,
     hoveredBookingId = null,
     onAssign,
+    onShowDetails,
     onHoverChange,
   }: Props = $props();
 
   // Count how many bookings are assigned to this slot
   let assignedCount = $derived(
-    Array.from(assignments.values()).filter((slotId) => slotId === timeSlotId).length,
+    timeSlotId === null ? 0 : countSlotAssignments(assignments, timeSlotId),
   );
 
   // Check if this slot is at capacity
-  let isAtCapacity = $derived(assignedCount >= maxBookings);
+  let isAtCapacity = $derived(
+    timeSlotId !== null && isSlotAtCapacity(assignments, timeSlotId, maxBookings),
+  );
 
   // Check if a booking is assigned to this slot
   function isAssignedToThisSlot(bookingId: string): boolean {
@@ -67,23 +94,13 @@
   // Check if a booking is assigned to a different slot
   function isAssignedElsewhere(bookingId: string): boolean {
     const assignedSlot = assignments.get(bookingId);
-    return assignedSlot !== undefined && assignedSlot !== timeSlotId;
+    return timeSlotId !== null && assignedSlot !== undefined && assignedSlot !== timeSlotId;
   }
 
   // Check if checkbox should be disabled
   function isCheckboxDisabled(bookingId: string): boolean {
-    // Can always uncheck
-    if (isAssignedToThisSlot(bookingId)) {
-      return false;
-    }
-
-    // Cannot check if at capacity
-    if (isAtCapacity) {
-      return true;
-    }
-
-    // Can check otherwise
-    return false;
+    if (!canEdit) return true;
+    return !canAssignToSlot(bookingId, timeSlotId, assignments, maxBookings);
   }
 
   // Handle checkbox change
@@ -99,6 +116,28 @@
   }
 </script>
 
+{#snippet bookingIdentity(booking: AdminBooking, isElsewhere: boolean, isLoading: boolean)}
+  <span class="flex-1" class:line-through={isElsewhere}>
+    {getBookingName(booking)}
+  </span>
+  {#if isLoading}
+    <svg
+      class="h-3 w-3 animate-spin text-gray-400"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+    >
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
+      ></circle>
+      <path
+        class="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      ></path>
+    </svg>
+  {/if}
+{/snippet}
+
 <div class="space-y-1" data-testid="booking-checkbox-group">
   {#if bookings.length === 0}
     <p class="text-sm text-gray-400" data-testid="no-bookings">Keine Buchungen</p>
@@ -111,46 +150,68 @@
       {@const isHovered = hoveredBookingId === bookingId}
       {@const isDisabled = isCheckboxDisabled(bookingId)}
 
-      <label
-        class="flex items-center gap-2 rounded px-2 py-1 text-sm transition-colors"
+      <div
+        role="group"
+        tabindex="-1"
+        aria-label={getBookingName(booking)}
+        class="rounded px-2 py-1 text-sm transition-colors focus:ring-2 focus:ring-amber-500"
         class:bg-blue-50={isHovered}
         class:text-gray-400={isElsewhere && !isAssigned}
         class:opacity-50={isLoading}
-        data-testid="booking-checkbox-item"
+        data-testid={timeSlotId === null ? 'optional-booking-item' : 'booking-checkbox-item'}
         data-booking-id={bookingId}
         onmouseenter={() => onHoverChange(bookingId)}
         onmouseleave={() => onHoverChange(null)}
       >
-        <input
-          type="checkbox"
-          checked={isAssigned}
-          disabled={isDisabled}
-          onchange={(e) => handleChange(bookingId, e.currentTarget)}
-          class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-          data-testid="booking-checkbox"
-        />
+        {#if timeSlotId !== null}
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={isAssigned}
+              disabled={isDisabled}
+              onchange={(e) => handleChange(bookingId, e.currentTarget)}
+              class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              data-testid="booking-checkbox"
+            />
 
-        <span class="flex-1" class:line-through={isElsewhere && !isAssigned}>
-          {getBookingName(booking)}
-        </span>
-
-        {#if isLoading}
-          <svg
-            class="h-3 w-3 animate-spin text-gray-400"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-          >
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
-            ></circle>
-            <path
-              class="opacity-75"
-              fill="currentColor"
-              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-            ></path>
-          </svg>
+            {@render bookingIdentity(booking, isElsewhere, isLoading)}
+          </label>
+        {:else}
+          <div class="flex items-center gap-2">
+            {@render bookingIdentity(booking, false, isLoading)}
+          </div>
         {/if}
-      </label>
+        <p class="mt-1 text-xs break-words" data-testid="booking-address">
+          {formatBookingAddress(booking.location)}
+        </p>
+        {#if isOutsidePreferences(booking, assignments.get(bookingId))}
+          <p class="mt-1 text-xs font-medium text-amber-800">Außerhalb der Wunschzeiten</p>
+        {/if}
+        <BookingSlotChooser
+          {booking}
+          {timeSlots}
+          {timeZone}
+          {assignments}
+          {maxBookings}
+          {canEdit}
+          {onAssign}
+        />
+        <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
+          {#if isFilled(booking.additional_notes)}
+            <span class="text-xs font-medium text-amber-800" data-testid="booking-notes-cue">
+              Hinweise vorhanden
+            </span>
+          {/if}
+          <button
+            type="button"
+            class="text-blue-700 underline hover:text-blue-900"
+            aria-label={`Details: ${getBookingName(booking)}`}
+            onclick={() => onShowDetails(bookingId)}
+          >
+            Details
+          </button>
+        </div>
+      </div>
     {/each}
   {/if}
 

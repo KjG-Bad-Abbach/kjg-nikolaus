@@ -4,19 +4,21 @@ import { render } from 'vitest-browser-svelte';
 import DeadlineGateTest from './DeadlineGate.test.svelte';
 
 describe('DeadlineGate', () => {
-  it('DeadlineGate_ViewOnlyToEditable_Expect_NativeControlDisabledStateTracksGate', async () => {
+  it('DeadlineGate_ViewOnlyToEditable_Expect_CallerDisablesMutationsButDetailsStayEnabled', async () => {
     // Arrange
     const { rerender } = render(DeadlineGateTest, { canEdit: false });
     const checkbox = page.getByRole('checkbox', { name: 'Test assignment' });
     await expect.element(checkbox).toBeDisabled();
+    await expect.element(page.getByRole('button', { name: 'Test details' })).toBeEnabled();
 
     // Act
     await rerender({ canEdit: true });
 
     // Assert
     await expect.element(checkbox).not.toBeDisabled();
+    await expect.element(page.getByRole('button', { name: 'Test details' })).toBeEnabled();
   });
-  it('DeadlineGate_Readonly_Expect_WarningAndDisabledContentWithoutEditableContent', async () => {
+  it('DeadlineGate_Readonly_Expect_WarningAndReadableContentWithoutEditableContent', async () => {
     // Arrange
     // Act
     render(DeadlineGateTest, {
@@ -33,8 +35,10 @@ describe('DeadlineGate', () => {
       .toHaveTextContent('Die Zeitslot-Zuweisung ist erst nach der Routenplanungsfrist möglich.');
 
     const content = page.getByTestId('deadline-gate-content');
-    await expect.element(content).toHaveClass('pointer-events-none');
-    await expect.element(content).toHaveClass('opacity-60');
+    await expect.element(content).not.toHaveClass('pointer-events-none');
+    await expect.element(content).not.toHaveClass('opacity-60');
+    await expect.element(page.getByRole('checkbox')).toBeDisabled();
+    await expect.element(page.getByRole('button', { name: 'Test details' })).toBeEnabled();
 
     await expect.element(page.getByTestId('deadline-gate-editable')).not.toBeInTheDocument();
   });

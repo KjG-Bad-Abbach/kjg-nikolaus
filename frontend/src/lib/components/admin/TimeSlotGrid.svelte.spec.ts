@@ -38,6 +38,133 @@ const createMockBooking = (
 });
 
 describe('TimeSlotGrid', () => {
+  it('TimeSlotGrid_SharedAssignmentsAndWork_Expect_UniqueCountsMembershipAndFocusedReveal', async () => {
+    // Arrange
+    const timeSlots = ['slot-1', 'slot-2', 'slot-3'].map((id, index) =>
+      createMockTimeSlot(id, `2024-12-05T${18 + index}:00:00Z`, `2024-12-05T${18 + index}:30:00Z`),
+    );
+    const bookings = [
+      createMockBooking('flagged', 'Flagged', 'Family', ['slot-1', 'slot-2']),
+      createMockBooking('remaining', 'Remaining', 'Family', ['slot-1', 'slot-2']),
+      createMockBooking('optional-assigned', 'Optional', 'Assigned', []),
+      createMockBooking('optional-open', 'Optional', 'Open', []),
+    ];
+    const onAssign = vi.fn();
+    const view = render(TimeSlotGrid, {
+      timeSlots,
+      bookings,
+      assignments: new Map([
+        ['flagged', 'slot-3'],
+        ['optional-assigned', 'slot-2'],
+      ]),
+      loadingBookings: new Set<string>(),
+      maxBookings: 3,
+      canEdit: true,
+      onAssign,
+      onShowDetails: vi.fn(),
+    });
+
+    // Assert
+    const remaining = page.getByRole('button', { name: /Noch mit Wunschzeit zuzuweisen:/ });
+    const flagged = page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ });
+    const optional = page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ });
+    await expect.element(remaining).toHaveTextContent(': 1');
+    await expect.element(flagged).toHaveTextContent(': 1');
+    await expect.element(optional).toHaveTextContent('2 · davon unzugewiesen: 1');
+    expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(6);
+    const cells = page.getByTestId('time-slot-cell').all();
+    for (const cell of cells) {
+      expect(
+        cell.getByRole('combobox', { name: 'Zeitslot: Flagged Family', exact: true }).all(),
+      ).toHaveLength(1);
+    }
+    await expect
+      .element(cells[2].getByRole('checkbox', { name: 'Flagged Family', exact: true }))
+      .toBeChecked();
+    for (const select of page
+      .getByRole('combobox', { name: 'Zeitslot: Flagged Family', exact: true })
+      .all()) {
+      await expect.element(select).toHaveValue('slot-3');
+    }
+
+    // Act
+    await remaining.click();
+
+    // Assert
+    expect(document.activeElement?.getAttribute('data-booking-id')).toBe('remaining');
+
+    // Act
+    await flagged.click();
+
+    // Assert
+    expect(document.activeElement?.getAttribute('data-booking-id')).toBe('flagged');
+
+    // Act
+    await optional.click();
+    await cells[1].getByRole('group', { name: 'Optional Assigned', exact: true }).hover();
+
+    // Assert
+    const supplementary = page.getByTestId('optional-bookings');
+    await expect.element(supplementary).toHaveAttribute('open');
+    const optionalCopy = supplementary.getByTestId('optional-booking-item').all()[0];
+    await expect.element(optionalCopy).toHaveClass('bg-blue-50');
+    await expect.element(optionalCopy.getByRole('combobox')).toHaveValue('slot-2');
+    expect(onAssign).not.toHaveBeenCalled();
+
+    // Act
+    await view.rerender({ assignments: new Map([['flagged', 'slot-2']]) });
+
+    // Assert
+    await expect.element(flagged).toHaveTextContent(': 0');
+    await expect.element(flagged).toBeDisabled();
+    await expect.element(optional).toHaveTextContent('2 · davon unzugewiesen: 2');
+    expect(
+      cells[1].getByRole('checkbox', { name: 'Flagged Family', exact: true }).all(),
+    ).toHaveLength(1);
+    expect(cells[2].getByTestId('booking-checkbox-item').all()).toHaveLength(0);
+  });
+
+  it('TimeSlotGrid_Locations_Expect_VillageStreetNaturalNumberAndStableIdentityOrder', async () => {
+    // Arrange
+    const timeSlots = [
+      createMockTimeSlot('slot-1', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z'),
+    ];
+    const bookings = [
+      ['z', 'Amy', 'Bonn', 'Bachweg', '2'],
+      ['d', 'Zoe', 'Aachen', 'Bachweg', '10'],
+      ['c', 'Zoe', 'Aachen', 'Bachweg', '2b'],
+      ['b', 'Zoe', 'Aachen', 'Bachweg', '2'],
+      ['a', 'Zoe', 'Aachen', 'Bachweg', '2'],
+      ['name', 'Amy', 'Aachen', 'Bachweg', '2'],
+      ['street', 'Zoe', 'Aachen', 'Amselweg', '99'],
+    ].map(([id, name, place, street, houseNumber]) => ({
+      ...createMockBooking(id, name, 'Family', ['slot-1']),
+      location: { place, street, house_number: houseNumber, zip_code: '12345' },
+    }));
+    const originalOrder = bookings.map((booking) => booking.documentId);
+
+    // Act
+    render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
+      timeSlots,
+      bookings,
+      assignments: new Map(),
+      loadingBookings: new Set<string>(),
+      maxBookings: 3,
+      onAssign: vi.fn(),
+    });
+
+    // Assert
+    expect(
+      page
+        .getByTestId('booking-checkbox-item')
+        .all()
+        .map((row) => row.element().getAttribute('data-booking-id')),
+    ).toEqual(['street', 'name', 'a', 'b', 'c', 'd', 'z']);
+    expect(bookings.map((booking) => booking.documentId)).toEqual(originalOrder);
+  });
+
   beforeEach(async () => {
     useBrowserTimeZone('UTC');
     await page.viewport(1280, 720);
@@ -57,6 +184,8 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -102,6 +231,8 @@ describe('TimeSlotGrid', () => {
 
     // Act
     const view = render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map([['booking-a', 'slot-a']]),
@@ -153,6 +284,8 @@ describe('TimeSlotGrid', () => {
   });
   it('shows empty state when no time slots', async () => {
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots: [],
       bookings: [],
       assignments: new Map(),
@@ -174,6 +307,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -194,6 +329,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -215,6 +352,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -237,6 +376,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -258,6 +399,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -283,6 +426,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -309,6 +454,8 @@ describe('TimeSlotGrid', () => {
     const loadingBookings = new Set(['1']);
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments,
@@ -339,6 +486,8 @@ describe('TimeSlotGrid', () => {
       ];
       // Act
       render(TimeSlotGrid, {
+        canEdit: true,
+        onShowDetails: vi.fn(),
         timeSlots,
         bookings: Array.from({ length: 6 }, (_, index) =>
           createMockBooking(`booking-${index}`, 'Alice', 'Smith', ['1']),
@@ -409,6 +558,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -446,6 +597,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -473,6 +626,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -496,6 +651,8 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -527,6 +684,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -553,6 +712,8 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -574,6 +735,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),
@@ -615,6 +778,8 @@ describe('TimeSlotGrid', () => {
 
     // Act
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -639,6 +804,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings,
       assignments: new Map(),
@@ -657,6 +824,8 @@ describe('TimeSlotGrid', () => {
     ];
 
     render(TimeSlotGrid, {
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlots,
       bookings: [],
       assignments: new Map(),

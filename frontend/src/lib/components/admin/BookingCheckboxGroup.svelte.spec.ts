@@ -15,9 +15,73 @@ const createMockBooking = (id: string, firstName: string, lastName: string): Adm
   },
 });
 
+const timeSlots = ['slot-1', 'slot-2'].map((documentId) => ({
+  documentId,
+  start: '2026-12-06T17:00:00Z',
+  end: '2026-12-06T17:30:00Z',
+}));
+
 describe('BookingCheckboxGroup', () => {
+  it.each([
+    [undefined, undefined, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
+    [null, null, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
+    [
+      { street: ' Bachweg ', house_number: null, zip_code: ' ', place: ' Dorf ' },
+      '   ',
+      'Bachweg Hausnummer fehlt, PLZ fehlt Dorf',
+      false,
+    ],
+    [
+      { street: 'Bachweg', house_number: '2', zip_code: '12345', place: 'Dorf' },
+      'Ring quietly',
+      'Bachweg 2, 12345 Dorf',
+      true,
+    ],
+  ])(
+    'BookingCheckboxGroup_Address%jAndNotes%j_Expect_ExplicitMissingPartsAndFilledNotesCue',
+    async (location, notes, expectedAddress, notesPresent) => {
+      // Arrange
+      const booking = {
+        ...createMockBooking('doc-1', '', ''),
+        location,
+        additional_notes: notes,
+      } as AdminBooking;
+      const onAssign = vi.fn();
+      const onShowDetails = vi.fn();
+
+      // Act
+      render(BookingCheckboxGroup, {
+        timeSlots,
+        timeZone: 'UTC',
+        bookings: [booking],
+        timeSlotId: 'slot-1',
+        assignments: new Map(),
+        loadingBookings: new Set<string>(),
+        maxBookings: 1,
+        canEdit: false,
+        onAssign,
+        onShowDetails,
+        onHoverChange: vi.fn(),
+      });
+      await page.getByRole('button', { name: 'Details: Unbenannt', exact: true }).click();
+
+      // Assert
+      await expect.element(page.getByTestId('booking-address')).toHaveTextContent(expectedAddress);
+      await expect
+        .element(page.getByRole('checkbox', { name: 'Unbenannt', exact: true }))
+        .toBeDisabled();
+      expect(page.getByTestId('booking-notes-cue').all()).toHaveLength(notesPresent ? 1 : 0);
+      expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('doc-1');
+      expect(onAssign).not.toHaveBeenCalled();
+    },
+  );
+
   it('shows "No bookings" message when bookings array is empty', async () => {
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings: [],
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -38,6 +102,10 @@ describe('BookingCheckboxGroup', () => {
     ];
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -58,6 +126,10 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -77,6 +149,10 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-2']]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -96,6 +172,10 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-2']]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -127,6 +207,10 @@ describe('BookingCheckboxGroup', () => {
     ]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -154,6 +238,10 @@ describe('BookingCheckboxGroup', () => {
     ]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -174,6 +262,10 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -193,6 +285,10 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -214,6 +310,10 @@ describe('BookingCheckboxGroup', () => {
     const assignments = new Map([['1', 'slot-1']]);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments,
@@ -234,6 +334,10 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -254,6 +358,10 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -273,6 +381,10 @@ describe('BookingCheckboxGroup', () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -292,6 +404,10 @@ describe('BookingCheckboxGroup', () => {
     const loadingBookings = new Set(['1']);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -313,6 +429,10 @@ describe('BookingCheckboxGroup', () => {
     const loadingBookings = new Set(['1']);
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings,
       timeSlotId: 'slot-1',
       assignments: new Map(),
@@ -339,6 +459,10 @@ describe('BookingCheckboxGroup', () => {
     };
 
     render(BookingCheckboxGroup, {
+      timeSlots,
+      timeZone: 'UTC',
+      canEdit: true,
+      onShowDetails: vi.fn(),
       bookings: [booking],
       timeSlotId: 'slot-1',
       assignments: new Map(),

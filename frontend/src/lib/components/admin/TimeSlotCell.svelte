@@ -7,13 +7,16 @@
    * ```svelte
    * <TimeSlotCell
    *   timeSlot={slot}
+   *   timeSlots={allTimeSlots}
    *   timeZone={browserTimeZone}
    *   bookings={bookingsForSlot}
    *   assignments={$assignmentStore.assignments}
    *   {loadingBookings}
    *   maxBookings={3}
+   *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
+   *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
@@ -25,9 +28,11 @@
   interface Props {
     /** Time slot data */
     timeSlot: TimeSlot;
+    /** All slots offered by the explicit booking chooser */
+    timeSlots: TimeSlot[];
     /** Browser IANA time zone, resolved by the grid after mounting */
     timeZone: string;
-    /** Bookings that selected this time slot */
+    /** Bookings preferring or currently assigned to this slot */
     bookings: AdminBooking[];
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
@@ -35,23 +40,30 @@
     loadingBookings: Set<string>;
     /** Maximum bookings allowed for this slot */
     maxBookings: number;
+    /** Whether assignment controls are enabled */
+    canEdit: boolean;
     /** Currently hovered booking ID */
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    /** Open the page-owned read-only booking details */
+    onShowDetails: (bookingId: string) => void;
     /** Callback when hover state changes */
     onHoverChange: (bookingId: string | null) => void;
   }
 
   let {
     timeSlot,
+    timeSlots,
     timeZone,
     bookings,
     assignments,
     loadingBookings,
     maxBookings,
+    canEdit,
     hoveredBookingId = null,
     onAssign,
+    onShowDetails,
     onHoverChange,
   }: Props = $props();
 
@@ -85,11 +97,15 @@
   <BookingCheckboxGroup
     {bookings}
     timeSlotId={timeSlot.documentId}
+    {timeSlots}
+    {timeZone}
     {assignments}
     {loadingBookings}
     {maxBookings}
+    {canEdit}
     {hoveredBookingId}
     {onAssign}
+    {onShowDetails}
     {onHoverChange}
   />
 </div>

@@ -180,7 +180,8 @@ Green/orange badges describe field completeness, not editing availability; separ
 
 Overview work hints distinguish pending planning information from planning gaps needing follow-up after their cutoff.
 Remaining family details are not overdue before the final cutoff; incomplete bookings need follow-up after it.
-Assignment is recommended only when its existing gate is open and slots remain unassigned.
+Assignment is recommended only when its existing gate is open and bookings with preferred slots remain unassigned.
+The overview uses the grid's preference-aware work classification against saved confirmations, with optional no-preference totals and their unassigned subset shown separately.
 Confirmation work is recommended for assigned, unsent bookings, without waiting for full completion or the final deadline.
 Several cards may recommend work at once; hints do not redirect users or change permissions.
 Completion labels prove only complete required data, assigned slots or recorded sent flags—not human review, route completion or email receipt.
@@ -257,8 +258,20 @@ Initial-send approval composes its existing count, warnings and actions into tha
 The grid resolves the browser's IANA time zone on mount, then uses it for day keys, headings, and slot ranges.
 SSR emits a waiting state rather than guessing the browser's zone.
 Desktop days occupy columns with shared index-aligned rows, including uneven cell heights; mobile completes each day before the next.
-Preference filtering, selection, loading, hover, and callbacks use document IDs even when numeric IDs differ.
+Preferred-slot and current-assignment membership, selection, loading, hover, and callbacks use document IDs even when numeric IDs differ.
 Public-booking formatting and reservation credits remain unchanged.
+
+Grid rows reuse the loaded `AdminBooking` collection for full addresses and notes cues; missing address parts stay explicit.
+`bookingPlanning.ts` owns address presentation and village/street/natural-house-number ordering, with stable name/document-ID ties.
+Every row opens the same page-owned read-only details dialog, including preferred slots, contact details, gift location, children and parent notes.
+The deadline warning remains visible before editing opens; individual assignment controls stay disabled while details remain accessible.
+
+The native per-booking slot chooser lists all slots and marks family preferences.
+Choosing outside a nonempty preference set requires approval before staging; already-sent consequences share that approval.
+Families without preferences remain optional, need no preference-exception approval and appear in an initially collapsed supplementary section.
+Assigned bookings also appear in their assigned slot, without duplication inside a slot.
+Unique-booking counts distinguish remaining preferred-slot work, optional totals/unassigned bookings and out-of-preference assignments, with reveal actions.
+These cues are derived from the existing assignment owner, not stored as another booking status.
 
 The page and banner share one context-owned clock sample, so enabled controls, status text, and countdown cross the deadline together.
 The clock is unavailable during SSR, updates once per second after mount, and is disposed by its owning component.

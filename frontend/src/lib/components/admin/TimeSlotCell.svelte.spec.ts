@@ -32,6 +32,9 @@ describe('TimeSlotCell', () => {
     );
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -49,6 +52,9 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -71,6 +77,9 @@ describe('TimeSlotCell', () => {
     const onHoverChange = vi.fn();
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings,
@@ -93,6 +102,9 @@ describe('TimeSlotCell', () => {
     );
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -112,6 +124,9 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -138,6 +153,9 @@ describe('TimeSlotCell', () => {
 
     // Act
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -159,6 +177,9 @@ describe('TimeSlotCell', () => {
     slot.label = '';
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -191,6 +212,9 @@ describe('TimeSlotCell', () => {
     const onHoverChange = vi.fn();
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings,
@@ -212,6 +236,9 @@ describe('TimeSlotCell', () => {
 
     // Act
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -231,6 +258,9 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
@@ -249,6 +279,9 @@ describe('TimeSlotCell', () => {
     const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
 
     render(TimeSlotCell, {
+      timeSlots: [slot],
+      canEdit: true,
+      onShowDetails: vi.fn(),
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings: [],
