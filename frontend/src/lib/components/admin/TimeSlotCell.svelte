@@ -7,7 +7,6 @@
    * ```svelte
    * <TimeSlotCell
    *   timeSlot={slot}
-   *   timeSlots={allTimeSlots}
    *   timeZone={browserTimeZone}
    *   bookings={bookingsForSlot}
    *   {assignments}
@@ -33,8 +32,7 @@
   interface Props {
     /** Time slot data */
     timeSlot: TimeSlot;
-    /** All slots offered by the explicit booking chooser */
-    timeSlots: TimeSlot[];
+    slotDate?: string;
     teams: DailyTeam[] | null;
     teamCounts: Map<string, number>;
     /** Browser IANA time zone, resolved by the grid after mounting */
@@ -61,7 +59,7 @@
       sourceSlotId: string | null,
       complete: boolean,
     ) => void;
-    /** Open the page-owned read-only booking details */
+    /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;
     /** Callback when hover state changes */
     onHoverChange: (bookingId: string | null) => void;
@@ -69,7 +67,7 @@
 
   let {
     timeSlot,
-    timeSlots,
+    slotDate,
     teams,
     teamCounts,
     timeZone,
@@ -117,10 +115,9 @@
   <BookingCheckboxGroup
     {bookings}
     timeSlotId={timeSlot.documentId}
-    {timeSlots}
+    {slotDate}
     {teams}
     {teamCounts}
-    {timeZone}
     {assignments}
     {schedulingInputs}
     {loadingBookings}

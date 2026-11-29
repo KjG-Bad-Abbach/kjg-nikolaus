@@ -100,8 +100,6 @@ describe('AssignmentPage SSR', () => {
       },
     };
     const props = {
-      timeSlots: [],
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: (): void => {},
       bookings: [booking],

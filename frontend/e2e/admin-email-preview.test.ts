@@ -1076,9 +1076,11 @@ test.describe('Canonical protected email preview', () => {
       await expect(
         assignedRow.getByRole('combobox', { name: 'Team: Grace Bravo', exact: true }),
       ).toHaveValue(team.documentId);
-      await expect(assignedRow.getByTestId('effective-appointment')).toHaveText(
-        `Termin: ${candidate.effectiveAppointment} · Team: Current team (${team.date})`,
-      );
+      await expect(assignedRow.getByTestId('effective-appointment')).toHaveCount(0);
+      await assignedRow.getByRole('button', { name: 'Details: Grace Bravo', exact: true }).click();
+      await expect(
+        page.getByTestId('booking-details').getByTestId('effective-appointment'),
+      ).toHaveText(`Termin: ${candidate.effectiveAppointment} · Team: Current team (${team.date})`);
       const reloaded = await adminBackend({ action: 'snapshot' });
       expect(reloaded.bookings[1].confirmation?.assigned_team).toEqual(team);
       expect(emailRequests(reloaded, customizationPath)).toHaveLength(3);

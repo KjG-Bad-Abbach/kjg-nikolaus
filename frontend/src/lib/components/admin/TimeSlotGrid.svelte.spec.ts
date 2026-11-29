@@ -116,7 +116,12 @@ describe('TimeSlotGrid', () => {
       onShowDetails,
       onDeleteTeam,
     });
-    const cards = teams.map((_, index) => page.getByTestId('team-card').nth(index));
+    const cards = teams.map((team) =>
+      page
+        .getByTestId('team-card')
+        .all()
+        .find((card) => card.element().getAttribute('data-team-id') === team.documentId)!,
+    );
     const north = cards[0].getByTestId('team-route');
     const south = cards[1].getByTestId('team-route');
     const empty = cards[2].getByTestId('team-route');
@@ -180,7 +185,10 @@ describe('TimeSlotGrid', () => {
       });
 
       // Assert
-      const retry = cards[0].getByRole('button', { name: 'Erneut versuchen', exact: true });
+      const retry = page
+        .getByTestId('team-card')
+        .nth(0)
+        .getByRole('button', { name: 'Erneut versuchen', exact: true });
       if (operation === 'delete') await expect.element(retry).toBeDisabled();
       else await expect.element(retry).toBeEnabled();
     }
@@ -196,6 +204,9 @@ describe('TimeSlotGrid', () => {
     const teams = [
       { documentId: 'team-later', name: 'Later', date: '2026-12-07' },
       { documentId: 'team-first', name: 'First', date: '2026-12-06' },
+      { documentId: 'team-zebra', name: 'Zebra', date: '2026-12-05' },
+      { documentId: 'team-alpha', name: 'Alpha', date: '2026-12-05' },
+      { documentId: 'team-before-first', name: 'Before First', date: '2026-12-06' },
     ];
     const assigned = createMockBooking('booking-1', 'Alice', 'Family', ['slot-1', 'slot-2']);
     assigned.confirmation = {
@@ -227,6 +238,8 @@ describe('TimeSlotGrid', () => {
       onAssignTeam,
       onShowDetails: vi.fn(),
     });
+    // Act
+    await page.getByRole('button', { name: 'Aufklappen: Alice Family', exact: true }).click();
     const selects = page.getByRole('combobox', { name: 'Team: Alice Family', exact: true });
 
     // Assert
@@ -234,11 +247,32 @@ describe('TimeSlotGrid', () => {
     await expect.element(selects.nth(1)).toHaveValue('');
     const select = selects.nth(1).element() as HTMLSelectElement;
     expect([...select.querySelectorAll('optgroup')].map((group) => group.label)).toEqual([
+      '2026-12-05',
       '2026-12-06',
       '2026-12-07',
     ]);
+    const expectedTeamOrder = [
+      'team-alpha',
+      'team-zebra',
+      'team-before-first',
+      'team-first',
+      'team-later',
+    ];
+    expect(
+      [...select.querySelectorAll('optgroup option')].map((option) => option.getAttribute('value')),
+    ).toEqual(expectedTeamOrder);
+    expect(
+      page
+        .getByTestId('team-card')
+        .all()
+        .map((card) => card.element().getAttribute('data-team-id')),
+    ).toEqual(expectedTeamOrder);
+    expect(select.querySelector('[value="team-alpha"]')?.textContent).not.toContain('Anderer Tag:');
+    expect(select.querySelector('[value="team-first"]')?.textContent).toContain(
+      'Anderer Tag: First',
+    );
     expect(select.querySelector('[value="team-later"]')?.textContent).toContain(
-      'Besuche: 2 · Aktuelles Team',
+      'Anderer Tag: Later · Besuche: 2 · Aktuelles Team',
     );
 
     // Act
@@ -247,6 +281,115 @@ describe('TimeSlotGrid', () => {
     // Assert
     expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('booking-1', 'slot-2', 'team-later');
     expect(select.value).toBe('');
+  });
+
+  it('TimeSlotGrid_SavedExactOccupancy_Expect_OptionalVisitsIncludedSelfAndOtherSlotsExcludedWithoutRestrictingSelection', async () => {
+    // Arrange
+    const slots = [
+      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
+      createMockTimeSlot('slot-2', '2026-12-06T18:15:00Z', '2026-12-06T18:45:00Z'),
+    ];
+    const teams = ['Current', 'Busy', 'Free'].map((name) => ({
+      documentId: `team-${name.toLowerCase()}`,
+      name,
+      date: '2026-12-06',
+    }));
+    const bookings = [
+      {
+        ...createMockBooking('current', 'Current', 'Family', ['slot-1']),
+        confirmation: {
+          id: 'confirmation-current',
+          assigned_time_slot: slots[0],
+          assigned_team: teams[0],
+          confirmation_sent: false,
+        },
+      },
+      {
+        ...createMockBooking('optional', 'Optional', 'Family', []),
+        confirmation: {
+          id: 'confirmation-optional',
+          assigned_time_slot: slots[0],
+          assigned_team: teams[1],
+          confirmation_sent: false,
+        },
+      },
+      {
+        ...createMockBooking('other-slot', 'Other', 'Family', ['slot-1', 'slot-2']),
+        confirmation: {
+          id: 'confirmation-other-slot',
+          assigned_time_slot: slots[1],
+          assigned_team: teams[2],
+          confirmation_sent: false,
+        },
+      },
+    ];
+    const onAssignTeam = vi.fn();
+
+    // Act
+    const view = render(TimeSlotGrid, {
+      ...schedulingProps,
+      timeSlots: slots,
+      teams,
+      bookings,
+      assignments: new Map([
+        ['current', 'slot-1'],
+        ['optional', 'slot-1'],
+        ['other-slot', 'slot-2'],
+      ]),
+      schedulingInputs: new Map<string, AssignmentInput>([
+        [
+          'other-slot',
+          {
+            phase: 'saving',
+            sourceSlotId: 'slot-1',
+            patch: { assigned_time_slot: 'slot-1', assigned_team: teams[2].documentId },
+          },
+        ],
+      ]),
+      loadingBookings: new Set<string>(),
+      maxBookings: 4,
+      canEdit: true,
+      onAssign: vi.fn(),
+      onAssignTeam,
+      onShowDetails: vi.fn(),
+    });
+    const select = page.getByRole('combobox', { name: 'Team: Current Family', exact: true });
+    const current = select.getByRole('option', { name: /Current ·/ });
+    const busy = select.getByRole('option', { name: /Busy ·/ });
+    const free = select.getByRole('option', { name: /Free ·/ });
+
+    // Assert
+    await expect.element(current).toHaveTextContent('Current · Besuche: 1 · Aktuelles Team');
+    await expect.element(current).not.toHaveTextContent(/Belegt|Frei/);
+    await expect.element(busy).toHaveTextContent('Busy · Besuche: 1 · Belegt in diesem Zeitslot');
+    await expect.element(free).toHaveTextContent('Free · Besuche: 1 · Frei in diesem Zeitslot');
+    await expect.element(busy).toBeEnabled();
+    await expect.element(free).toBeEnabled();
+
+    // Act
+    await select.selectOptions(teams[1].documentId);
+
+    // Assert
+    expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('current', 'slot-1', teams[1].documentId);
+    await expect.element(select).toHaveValue(teams[0].documentId);
+
+    // Act
+    await view.rerender({
+      bookings: bookings.map((booking) =>
+        booking.documentId === 'optional'
+          ? { ...booking, confirmation: { ...booking.confirmation, assigned_time_slot: slots[1] } }
+          : booking,
+      ),
+      assignments: new Map([
+        ['current', 'slot-1'],
+        ['optional', 'slot-2'],
+        ['other-slot', 'slot-2'],
+      ]),
+    });
+
+    // Assert
+    await expect.element(busy).toHaveTextContent('Busy · Besuche: 1 · Frei in diesem Zeitslot');
+    await expect.element(current).toHaveTextContent('Current · Besuche: 1 · Aktuelles Team');
   });
 
   it.each([
@@ -320,6 +463,7 @@ describe('TimeSlotGrid', () => {
       },
       createMockBooking('optional', 'Optional', 'Family', []),
     ];
+    const onShowDetails = vi.fn();
     // Act
     const view = render(TimeSlotGrid, {
       ...schedulingProps,
@@ -334,7 +478,7 @@ describe('TimeSlotGrid', () => {
       maxBookings: 3,
       canEdit: true,
       onAssign: vi.fn(),
-      onShowDetails: vi.fn(),
+      onShowDetails,
     });
     // Assert
     const progress = page.getByRole('button', { name: /Bestätigung ausstehend:/ });
@@ -353,20 +497,27 @@ describe('TimeSlotGrid', () => {
       const copies = page.getByRole('group', { name, exact: true }).all();
       expect(copies).toHaveLength(2);
       for (const row of copies) {
-        await expect
-          .element(row.getByTestId('confirmation-status'))
-          .toHaveTextContent('Bestätigung ausstehend');
-        await expect
-          .element(row.getByRole('link', { name: 'Bestätigung vorbereiten' }))
-          .toHaveAttribute('href', `/admin/send-emails?bookingId=${bookingId}`);
+        // Act
+        const disclosure = row.getByRole('button', { name: `Aufklappen: ${name}`, exact: true });
+        if (disclosure.all().length > 0) await disclosure.click();
+        await row.getByRole('button', { name: `Details: ${name}`, exact: true }).click();
+
+        // Assert
+        expect(onShowDetails).toHaveBeenLastCalledWith(bookingId);
+        expect(row.getByTestId('confirmation-status').all()).toHaveLength(0);
+        expect(row.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(0);
       }
     }
-    expect(page.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(4);
     const optional = page.getByRole('group', { name: 'Optional Family', exact: true });
-    await expect
-      .element(optional.getByTestId('confirmation-status'))
-      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+    expect(optional.getByTestId('confirmation-status').all()).toHaveLength(0);
     expect(optional.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(0);
+    // Act
+    await optional.getByRole('button', { name: 'Details: Optional Family', exact: true }).click();
+
+    // Assert
+    expect(onShowDetails).toHaveBeenCalledTimes(5);
+    expect(onShowDetails).toHaveBeenLastCalledWith('optional');
+
     // Act
     await view.rerender({
       bookings: bookings.map((booking) =>
@@ -393,6 +544,7 @@ describe('TimeSlotGrid', () => {
       createMockBooking('optional-open', 'Optional', 'Open', []),
     ];
     const onAssign = vi.fn();
+    const onShowDetails = vi.fn();
     const view = render(TimeSlotGrid, {
       ...schedulingProps,
       timeSlots,
@@ -405,7 +557,7 @@ describe('TimeSlotGrid', () => {
       maxBookings: 3,
       canEdit: true,
       onAssign,
-      onShowDetails: vi.fn(),
+      onShowDetails,
     });
 
     // Assert
@@ -420,15 +572,26 @@ describe('TimeSlotGrid', () => {
     for (const cell of cells) {
       expect(
         cell.getByRole('combobox', { name: 'Zeitslot: Flagged Family', exact: true }).all(),
-      ).toHaveLength(1);
+      ).toHaveLength(0);
+      // Act
+      const disclosure = cell.getByRole('button', {
+        name: 'Aufklappen: Flagged Family',
+        exact: true,
+      });
+      if (disclosure.all().length > 0) await disclosure.click();
+
+      // Assert
+      await expect
+        .element(cell.getByRole('checkbox', { name: 'Flagged Family', exact: true }))
+        .toBeEnabled();
     }
     await expect
       .element(cells[2].getByRole('checkbox', { name: 'Flagged Family', exact: true }))
       .toBeChecked();
-    for (const select of page
-      .getByRole('combobox', { name: 'Zeitslot: Flagged Family', exact: true })
-      .all()) {
-      await expect.element(select).toHaveValue('slot-3');
+    for (const cell of cells.slice(0, 2)) {
+      await expect
+        .element(cell.getByRole('checkbox', { name: 'Flagged Family', exact: true }))
+        .not.toBeChecked();
     }
 
     // Act
@@ -452,8 +615,18 @@ describe('TimeSlotGrid', () => {
     await expect.element(supplementary).toHaveAttribute('open');
     const optionalCopy = supplementary.getByTestId('optional-booking-item').all()[0];
     await expect.element(optionalCopy).toHaveClass('bg-blue-50');
-    await expect.element(optionalCopy.getByRole('combobox')).toHaveValue('slot-2');
+    await expect
+      .element(cells[1].getByRole('checkbox', { name: 'Optional Assigned', exact: true }))
+      .toBeChecked();
     expect(onAssign).not.toHaveBeenCalled();
+
+    // Act
+    await optionalCopy
+      .getByRole('button', { name: 'Details: Optional Assigned', exact: true })
+      .click();
+
+    // Assert
+    expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('optional-assigned');
 
     // Act
     await view.rerender({ assignments: new Map([['flagged', 'slot-2']]) });
@@ -602,6 +775,10 @@ describe('TimeSlotGrid', () => {
     await expect
       .element(cells[1].getByTestId('booking-checkbox-item'))
       .toHaveClass('text-gray-400');
+    // Act
+    await cells[1].getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
+
+    // Assert
     await expect.element(cells[1].getByRole('checkbox')).not.toBeDisabled();
     await cells[1].getByTestId('booking-checkbox-item').hover();
     for (const item of aliceItems) {
@@ -610,6 +787,7 @@ describe('TimeSlotGrid', () => {
     await cells[1].getByRole('checkbox').click();
     expect(onAssign).toHaveBeenLastCalledWith('booking-a', 'slot-b');
     await view.rerender({ assignments: new Map([['booking-a', 'slot-b']]) });
+    await cells[0].getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
     await expect.element(cells[0].getByRole('checkbox', { name: 'Alice Smith' })).not.toBeChecked();
     await expect.element(cells[0].getByRole('checkbox', { name: 'Bob Jones' })).not.toBeDisabled();
     await expect.element(cells[0].getByTestId('capacity-warning')).not.toBeInTheDocument();
@@ -827,7 +1005,7 @@ describe('TimeSlotGrid', () => {
     ).toBeInTheDocument();
   });
 
-  it.each([1280, 1279, 390])(
+  it.each([1280, 1279, 390, 375])(
     'TimeSlotGrid_Viewport%ipx_Expect_DayColumnsOrDayMajorStack',
     async (width_px) => {
       // Arrange
@@ -845,6 +1023,10 @@ describe('TimeSlotGrid', () => {
         canEdit: true,
         onShowDetails: vi.fn(),
         timeSlots,
+        teams: [
+          { documentId: 'team-north', name: 'North', date: '2024-12-05' },
+          { documentId: 'team-tomorrow', name: 'Tomorrow', date: '2024-12-06' },
+        ],
         bookings: Array.from({ length: 6 }, (_, index) =>
           createMockBooking(`booking-${index}`, 'Alice', 'Smith', ['1']),
         ),
@@ -864,6 +1046,16 @@ describe('TimeSlotGrid', () => {
         '5',
       ]);
       const bounds = cells.map((cell) => cell.element().getBoundingClientRect());
+      expect(
+        document.documentElement.scrollWidth,
+        JSON.stringify(
+          bounds.map(({ width, right }, index) => ({
+            slotId: cells[index].element().getAttribute('data-slot-id'),
+            width_px: width,
+            right_px: right,
+          })),
+        ),
+      ).toBeLessThanOrEqual(window.innerWidth);
       const headers = page
         .getByTestId('day-label')
         .all()

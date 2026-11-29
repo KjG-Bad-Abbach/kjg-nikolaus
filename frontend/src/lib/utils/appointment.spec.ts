@@ -422,6 +422,70 @@ describe('browser allocation intent', () => {
     },
   );
 
+  it.each([
+    ['first assignment', false, false, null],
+    ['sent appointment already on team day', true, false, composed],
+    ['same team from another row', false, true, composed],
+  ] as const)(
+    'PlanningDayWarning_CrossDay%s_Expect_SourceSlotApprovalEvenWithoutAppointmentDayChange',
+    (_, sent, sameTeam, override) => {
+      // Arrange
+      const booking = assignedBooking(sent, override);
+      if (sameTeam) booking.confirmation!.assigned_team = team;
+      if (!sent && !sameTeam) booking.confirmation = undefined;
+      const patch = planningAssignmentPatch(booking, nextSlot, team);
+      const candidate = planningCandidate(booking, patch, [slot, nextSlot], [team]);
+      const before = structuredClone(booking);
+
+      // Act
+      const warning = planningDayWarning(booking, candidate, nextSlot);
+
+      // Assert
+      expect(warning).toContain(`Team ${team.name} gehört zum Teamtag ${team.date}`);
+      expect(warning).toContain('nicht zum Tag des gewählten Zeitslots');
+      expect(teamDayWarning(candidate)).toBeNull();
+      expect(booking).toEqual(before);
+    },
+  );
+
+  it.each([
+    'clock-only',
+    'source-null chooser',
+    'team removal',
+    'non-team selection',
+    'same-day team selection',
+  ] as const)(
+    'PlanningDayWarning_%s_Expect_NoSourceSlotTeamApprovalForUnchangedAppointmentDay',
+    (operation) => {
+      // Arrange
+      const booking = assignedBooking(true, composed);
+      booking.confirmation!.assigned_team = team;
+      const targetSlot =
+        operation === 'same-day team selection' ? { ...nextSlot, start: composed } : nextSlot;
+      const patch: AssignmentPatch =
+        operation === 'clock-only'
+          ? { assigned_time_slot_overwrite: new Date(2026, 11, 7, 20).toISOString() }
+          : operation === 'team removal'
+            ? { assigned_team: null }
+            : { assigned_time_slot: targetSlot.documentId };
+      if (operation === 'non-team selection') booking.confirmation!.assigned_team = null;
+      const candidate = planningCandidate(booking, patch, [slot, targetSlot], [team]);
+      const sourceSlot =
+        operation === 'clock-only' || operation === 'source-null chooser' ? undefined : targetSlot;
+
+      // Act
+      const warning = planningDayWarning(booking, candidate, sourceSlot);
+
+      // Assert
+      expect(warning).toBeNull();
+      expect(candidate.confirmation?.assigned_time_slot?.documentId).toBe(
+        operation === 'clock-only' || operation === 'team removal'
+          ? slot.documentId
+          : nextSlot.documentId,
+      );
+    },
+  );
+
   it.each([false, true])(
     'PlanningAssignmentPatch_UnchangedRelationsSent%s_Expect_NoCustomTimeReset',
     (sent) => {

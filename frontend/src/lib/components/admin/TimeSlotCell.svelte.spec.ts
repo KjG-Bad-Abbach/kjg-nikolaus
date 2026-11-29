@@ -41,7 +41,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -62,7 +61,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -88,7 +86,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -114,7 +111,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -137,7 +133,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -167,7 +162,6 @@ describe('TimeSlotCell', () => {
     // Act
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -192,7 +186,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -228,7 +221,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -253,7 +245,6 @@ describe('TimeSlotCell', () => {
     // Act
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -276,7 +267,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
@@ -298,7 +288,6 @@ describe('TimeSlotCell', () => {
 
     render(TimeSlotCell, {
       ...schedulingProps,
-      timeSlots: [slot],
       canEdit: true,
       onShowDetails: vi.fn(),
       timeSlot: slot,
