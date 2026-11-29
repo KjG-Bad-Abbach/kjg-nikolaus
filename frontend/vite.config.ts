@@ -2,6 +2,19 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { playwright } from '@vitest/browser-playwright';
+import { fileURLToPath } from 'node:url';
+
+export const logicCoverageInclude = [
+  'src/**/*.{js,ts}',
+  fileURLToPath(new URL('../shared/booking-completion/*.js', import.meta.url)),
+];
+
+const changedFileThresholds = {
+  lines: 90,
+  statements: 90,
+  functions: 85,
+  branches: 88,
+};
 
 export default defineConfig({
   plugins: [tailwindcss(), sveltekit()],
@@ -12,7 +25,8 @@ export default defineConfig({
       enabled: true,
       reporter: ['text', 'text-summary', 'html', 'lcov', 'json'],
       reportsDirectory: './coverage',
-      include: ['src/**/*.{js,ts,svelte}'],
+      include: ['src/**/*.svelte', ...logicCoverageInclude],
+      allowExternal: true,
       exclude: [
         '**/*.spec.{js,ts}',
         '**/*.test.{js,ts}',
@@ -24,7 +38,8 @@ export default defineConfig({
         '**/node_modules/**',
         'src/lib/index.ts', // Empty placeholder file
         'src/lib/stores/index.ts', // Re-export file
-        'src/routes/**', // Route files tested via E2E
+        'src/routes/*.{js,ts,svelte}', // Public route files tested via E2E
+        'src/routes/!(admin)/**',
       ],
       thresholds: {
         lines: 90,
@@ -32,6 +47,14 @@ export default defineConfig({
         branches: 88,
         statements: 90,
         perFile: true,
+        '../shared/booking-completion/*.js': changedFileThresholds,
+        'src/routes/admin/**': changedFileThresholds,
+        'src/lib/{components/admin,server}/**': changedFileThresholds,
+        'src/lib/{config/index,api/client}.ts': changedFileThresholds,
+        'src/lib/stores/{derivedBookingStores,derivedStores,emailSelectionStore}.svelte.ts':
+          changedFileThresholds,
+        'src/lib/utils/{adminDeadlineClock.svelte,autoSave.svelte,beforeUnloadWarning.svelte,bookingApi,bookingInventory,bookingName,confirmationWarning.svelte,isolateEmailHtml,pagination,richText,stepNavigation,string}.ts':
+          changedFileThresholds,
       },
     },
     projects: [

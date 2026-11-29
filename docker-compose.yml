@@ -1,22 +1,30 @@
-version: "3"
 services:
   backend:
     container_name: kjg-nikolaus-backend
-    build: backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     image: kjg-nikolaus-backend:dev
     restart: unless-stopped
-    env_file: .env
     environment:
+      HOST: ${HOST}
+      PORT: ${BACKEND_PORT}
       DATABASE_CLIENT: ${DATABASE_CLIENT}
-      DATABASE_HOST: db
+      DATABASE_HOST: ${DATABASE_HOST}
       DATABASE_PORT: ${DATABASE_PORT}
       DATABASE_NAME: ${DATABASE_NAME}
       DATABASE_USERNAME: ${DATABASE_USERNAME}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      DATABASE_SSL: ${DATABASE_SSL}
+      DATABASE_FILENAME: ${DATABASE_FILENAME}
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET}
       APP_KEYS: ${APP_KEYS}
+      API_TOKEN_SALT: ${API_TOKEN_SALT}
+      TRANSFER_TOKEN_SALT: ${TRANSFER_TOKEN_SALT}
       NODE_ENV: ${NODE_ENV}
+      EXTERNAL_FRONTEND_URL: ${EXTERNAL_FRONTEND_URL:?Set EXTERNAL_FRONTEND_URL to the browser frontend origin}
+      PUBLIC_EXTERNAL_API_BASE_URL: ${PUBLIC_EXTERNAL_API_BASE_URL:?Set PUBLIC_EXTERNAL_API_BASE_URL to the browser API origin}
       SMTP_DEFAULT_FROM: Nikolaus KjG Bad Abbach <no-reply@kjg-bad-abbach.de>
       SMTP_DEFAULT_REPLY_TO: info@kjg-bad-abbach.de
       SMTP_HOST: mailhog
@@ -31,15 +39,15 @@ services:
       - ./backend/public/uploads:/opt/app/public/uploads
       - ./backend/types:/opt/app/types
     ports:
-      - 1337:1337
+      - ${BACKEND_PORT}:${BACKEND_PORT}
     depends_on:
       - db
+      - mailhog
 
   db:
     container_name: kjg-nikolaus-db
     platform: linux/amd64 #for platform error on Apple M1 chips
     restart: unless-stopped
-    env_file: .env
     image: postgres:14.25-alpine
     environment:
       POSTGRES_USER: ${DATABASE_USERNAME}
@@ -67,18 +75,26 @@ services:
 
   frontend:
     container_name: kjg-nikolaus-frontend
-    build: frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     image: kjg-nikolaus-frontend:dev
     restart: unless-stopped
     environment:
-      VITE_API_TOKEN: ${API_TOKEN:-}
-      VITE_API_BASE_URL: ${API_BASE_URL:-http://localhost:1337}
+      NODE_ENV: ${NODE_ENV:-production}
+      HOST: ${HOST:-0.0.0.0}
+      PORT: ${FRONTEND_PORT:-3000}
+      EXTERNAL_FRONTEND_URL: ${EXTERNAL_FRONTEND_URL:?Set EXTERNAL_FRONTEND_URL to the browser frontend origin}
+      ORIGIN: ${EXTERNAL_FRONTEND_URL:?Set EXTERNAL_FRONTEND_URL to the browser frontend origin}
+      PUBLIC_EXTERNAL_API_TOKEN: ${PUBLIC_EXTERNAL_API_TOKEN:-}
+      PUBLIC_EXTERNAL_API_BASE_URL: ${PUBLIC_EXTERNAL_API_BASE_URL:?Set PUBLIC_EXTERNAL_API_BASE_URL to the browser API origin}
+      INTERNAL_API_BASE_URL: ${INTERNAL_API_BASE_URL:-http://backend:${BACKEND_PORT:-1337}}
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/package.json:/app/package.json
       - ./frontend/pnpm-lock.yaml:/app/pnpm-lock.yaml
     ports:
-      - 3000:3000
+      - ${FRONTEND_PORT:-3000}:${FRONTEND_PORT:-3000}
 
   mailhog:
     container_name: kjg-nikolaus-mailhog

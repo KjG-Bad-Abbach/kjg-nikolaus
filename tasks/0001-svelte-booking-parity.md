@@ -109,10 +109,10 @@ New UI sections are justified only by existing Alpine functionality.
 - Forms and summaries: Alpine corresponding contact/address/slots/children/control views; Svelte existing step and summary components.
 - Footer: Alpine footer configuration visibility and links; Svelte options store and booking page.
 - Regression suite: `frontend-alpine.js/tests/e2e/`; port equivalent assertions to `frontend/e2e/` without production-code dependencies on the old folder.
-- Delivery: original frontend Docker/build usage and root compose service; Svelte static adapter build and Vite commands.
+- Delivery: Node-adapter production build, root Compose service and Vite development commands.
 
-No product behavior differences are approved.
-Svelte component structure may differ internally while preserving observable behavior.
+Booking workflow and presentation retain parity.
+Runtime API configuration follows the [explicit configuration contract](0008-runtime-network-configuration.md); Svelte component structure may differ internally while preserving booking behavior.
 
 ### Baseline contracts confirmed by source audit
 
@@ -121,7 +121,7 @@ Svelte component structure may differ internally while preserving observable beh
 - All navigation controls share confirmation/discard behavior, clear validation, and refresh slots when appropriate; reloading/discarding restores selected IDs as well as form fields.
 - On concurrency-specific slot conflicts, show the original recovery instructions and reload saved state after dismissal because the backend may already have cleaned selections.
 - Deadline restrictions update while the page remains open, not only after another reactive change.
-- Original config-response API token/base URL fallback is supported when browser/build values are empty; nonempty browser values take precedence over nonempty build values and the response.
+- Browser requests use an explicit external API origin; the optional public token override takes precedence, otherwise Config supplies the provisioned token.
 - The footer, summary visibility, document language/title, and responsive layout remain part of the baseline presentation.
 - Verification handoff uses the existing booking link with its ID query parameter; no new verification-token route is introduced.
 
@@ -146,8 +146,8 @@ Svelte component structure may differ internally while preserving observable beh
   That browser run built the production frontend and compared all 107 original-renderer reference PNGs.
 - Browser tests default to one worker after an observed native-validation popover focus race under parallel workers; assertions, tolerances, masks, and skip conditions were not relaxed.
 - The user approved merging four exact duplicate unit-table rows introduced during restoration; distinct empty, partial, and complete save cases and their assertions remain covered.
-- Final whole-feature review confirmed no open introduced findings after restoring falsy browser-configuration fallback, removing the unused handler-context dependency, and merging the approved duplicate test rows.
-  The direct API client's explicit-empty behavior before initialization remains unchanged; bootstrap now follows the Alpine fallback contract.
+- Final whole-feature review confirmed no open introduced findings after the handler-context and duplicate-test cleanup.
+  Current configuration ownership and verification are tracked in the [runtime configuration plan](0008-runtime-network-configuration.md).
 - Generated review outputs and unit-failure screenshots were archived under ignored `frontend/test-results/`; `frontend/core` was identified as a pnpm-preview crash dump and left untouched.
   Standard Playwright execution subsequently cleared its temporary output directory; the committed screenshot provenance and PNGs retain the baseline record.
 

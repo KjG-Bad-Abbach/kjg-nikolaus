@@ -1,5 +1,6 @@
 # Use Node.js LTS version
-FROM node:22.23.5-slim
+# Build stage
+FROM node:22.23.5-slim AS builder
 
 # Set working directory
 WORKDIR /app
@@ -10,16 +11,47 @@ ARG PNPM_VERSION=12.23.0
 RUN npm install -g pnpm@"${PNPM_VERSION}"
 
 # Copy package files
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+COPY shared/booking-completion /shared/booking-completion
 
 # Install dependencies
 RUN pnpm install --frozen-lockfile
 
 # Copy the rest of the application
-COPY . .
+COPY frontend/ .
 
-# Expose the Vite development server
+# Build the application
+RUN pnpm build
+
+# Runtime stage
+FROM node:22.22.2-slim
+
+WORKDIR /app
+
+# => currently we don't have production dependencies, so skipping this step <=
+# # Install pnpm in runtime image
+# # renovate: datasource=npm depName=pnpm
+# ARG PNPM_VERSION=x.y.z
+# RUN npm install -g pnpm@"${PNPM_VERSION}"
+
+# Copy built files from builder
+COPY --from=builder /app/build ./build
+COPY --from=builder /app/package.json ./
+# => currently we don't have production dependencies, so skipping these steps <=
+# COPY --from=builder /app/pnpm-lock.yaml ./
+
+# => currently we don't have production dependencies, so skipping this step <=
+# # Install production dependencies only
+# RUN pnpm install --prod --frozen-lockfile
+
+COPY frontend/docker-startup.sh .
+RUN chmod +x docker-startup.sh
+
+# Set environment variables
+ENV PORT=3000
+ENV NODE_ENV=production
+
 EXPOSE 3000
 
-# Command to run the development server
-CMD ["pnpm", "run", "dev", "--host", "0.0.0.0", "--port", "3000", "--strictPort"]
+# Start the application
+CMD ["./docker-startup.sh"]

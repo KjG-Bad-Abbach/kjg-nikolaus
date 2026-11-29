@@ -3,9 +3,17 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { isFilled, trim } from './string';
+import { createRequire } from 'node:module';
+import * as frontendString from './string';
 
-describe('string utilities', () => {
+const canonicalString = createRequire(import.meta.url)(
+  '../../../../shared/booking-completion/string.js',
+) as typeof frontendString;
+
+describe.each([
+  ['installed package through frontend helpers', frontendString],
+  ['canonical shared source', canonicalString],
+])('string utilities (%s)', (_, { isFilled, trim }) => {
   describe('trim', () => {
     it('should trim whitespace from both ends', () => {
       expect(trim('  hello  ')).toBe('hello');

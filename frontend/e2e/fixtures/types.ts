@@ -37,12 +37,13 @@ export interface ConfigBlockNode {
 
 export interface ConfigData {
   id: number;
+  time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
   route_planning_deadline: string;
   final_deadline: string;
-  base_url: string;
-  api_base_url: string;
+  external_frontend_url: string;
+  external_api_base_url: string;
   introduction_text: ConfigBlockNode[];
   privacy_policy_link?: string | null;
   legal_notice_link?: string | null;

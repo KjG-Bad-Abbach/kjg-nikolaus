@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { PageData } from './$types';
   import { SvelteDate } from 'svelte/reactivity';
   import DeadlineBanner from '$lib/components/DeadlineBanner.svelte';
+  import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import IntroSection from '$lib/components/IntroSection.svelte';
   import StepContainer from '$lib/components/StepContainer.svelte';
   import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
@@ -48,6 +50,8 @@
    * Business logic extracted to utility and handler modules for better testability
    */
 
+  let { data }: { data: PageData } = $props();
+
   // Create store context for handlers
   const storeContext = {
     uiStore,
@@ -64,7 +68,7 @@
       () => derivedStores.setCurrentTime(Date.now()),
       clockInterval_ms,
     );
-    void initializeBooking(storeContext);
+    void initializeBooking(storeContext, data.publicConfig);
     return () => clearInterval(clockInterval);
   });
 
@@ -123,6 +127,8 @@
   <p class="mx-2 text-lg text-calypso">
     Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
   </p>
+
+  <TimeZoneNotice mailTimeZone={optionsStore.time_zone} />
 
   <!-- Introduction View -->
   {#if uiStore.view === 'intro'}
@@ -308,6 +314,6 @@
     error={uiStore.error}
     askToReload={uiStore.askToReload}
     onClose={() => uiStore.closeError()}
-    onRetry={() => initializeBooking(storeContext)}
+    onRetry={() => initializeBooking(storeContext, data.publicConfig)}
   />
 </div>

@@ -8,7 +8,18 @@ export default {
    *
    * This gives you an opportunity to extend code.
    */
-  register(/* { strapi }: { strapi: Core.Strapi } */) {},
+  register({ strapi }: { strapi: Core.Strapi }): void {
+    strapi
+      .plugin("graphql")
+      ?.service("extension")
+      .shadowCRUD("api::booking-confirmation.booking-confirmation")
+      .disableMutations();
+    strapi
+      .plugin("graphql")
+      ?.service("extension")
+      .shadowCRUD("api::team.team")
+      .disable();
+  },
 
   /**
    * An asynchronous bootstrap function that runs before

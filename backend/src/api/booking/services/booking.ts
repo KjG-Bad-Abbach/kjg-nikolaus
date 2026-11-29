@@ -3,14 +3,10 @@
  */
 
 import { factories } from "@strapi/strapi";
-import { RichTextBlocksToHtmlRenderer } from "../../../utils/RichTextBlocksToHtmlRenderer";
-import { RichTextBlocksToMarkdownRenderer } from "../../../utils/RichTextBlocksToMarkdownRenderer";
-import { ParameterReplacer } from "../../../utils/ParameterReplacer";
-
-function trim(value) {
-  // also clean soft hyphen: \u00AD
-  return (value || "").replace(/^[\s\u00AD]+|\u00AD+|[\s\u00AD]+$/g, "");
-}
+import { renderRichTextEmail } from "../../../utils/RichTextEmail";
+import { selectConfigTextDefaults } from "../../../utils/ConfigTextDefaults";
+// also clean soft hyphen: \u00AD
+import { trim } from "@kjg/booking-completion/string";
 
 export default factories.createCoreService(
   "api::booking.booking",
@@ -118,57 +114,17 @@ export default factories.createCoreService(
           throw new Error("Booking not found");
         }
 
-        let subject =
-          config.verification_email_subject_template ||
-          "E-Mail verifiziert - Vervollständige deine Buchung";
         const bookingUrl = strapi
           .service("api::config.config")
           .getBookingUrl(bookingId);
-
-        let parameters = {
-          booking_url: bookingUrl,
+        const parameters = {
           // contact person
           first_name: booking.contact_person.first_name,
           last_name: booking.contact_person.last_name,
           phone_number: booking.contact_person.phone_number,
           email: booking.contact_person.email,
-        } as { [key: string]: string | Function };
+        };
 
-        // replace subject string
-        subject = ParameterReplacer(subject, parameters as any);
-        parameters.subject = subject;
-
-        // render html
-        function htmlButtonReplacer(match: string, param: string): string {
-          return `
-            <div class="mt-6">
-              <a
-                class="w-full rounded-sm bg-atlantis px-4 py-2 font-bold text-white hover:bg-surfie-green focus:outline-hidden focus:ring-2 focus:ring-java/50"
-                href="${bookingUrl}"
-              >
-                ${param || "Buchung vervollständigen/bearbeiten"}
-              </a>
-            </div>
-            `;
-        }
-        parameters.button = htmlButtonReplacer;
-        const htmlBlocks = ParameterReplacer(
-          config.verification_email_body_template,
-          parameters as any
-        );
-        const htmlRenderer = new RichTextBlocksToHtmlRenderer(htmlBlocks, {
-          extend: {
-            heading1: "text-calypso",
-            heading2: "text-calypso",
-            heading3: "text-calypso",
-            heading4: "text-calypso",
-            heading5: "text-calypso",
-            heading6: "text-calypso",
-            list: "marker:text-calypso",
-            link: "text-atlantis hover:text-surfie-green",
-          },
-        });
-        const innerHtml = htmlRenderer.render();
         // currently this css is a copy of /frontend/dist/css/app.css
         const fs = require("fs");
         const path = require("path");
@@ -179,71 +135,22 @@ export default factories.createCoreService(
           ? mailCssPathLocal
           : mailCssPathFallback;
         const css = fs.readFileSync(mailCssPath, "utf8");
-        const html = `
-          <!doctype html>
-          <html lang="de">
-            <head>
-              <meta charset="UTF-8" />
-
-              <!-- disable dark mode: https://stackoverflow.com/a/70579292 -->
-              <meta name="color-scheme" content="light" />
-              <meta name="supported-color-schemes" content="light" />
-
-              <title>${subject}</title>
-
-              <style>
-                ${css}
-              </style>
-            </head>
-            <body
-              class="bg-java my-4 flex min-h-screen flex-col items-center justify-center"
-            >
-              <div class="mx-auto w-full max-w-3xl text-center">
-                <h1 class="text-calypso mx-2 mb-4 text-4xl font-bold">
-                  KjG Nikolaus Buchung
-                </h1>
-
-                <div
-                  class="mx-2 my-8 space-y-6 rounded-lg bg-white p-6 text-left shadow-md"
-                >
-                  ${innerHtml}
-                </div>
-              </div>
-            </body>
-          </html>
-          `;
-
-        // render markdown
-        function markdownButtonReplacer(match: string, param: string): string {
-          return `\r\n\r\n[${param || "Buchung vervollständigen/bearbeiten"}](${bookingUrl})\r\n\r\n`;
-        }
-        parameters.button = markdownButtonReplacer;
-        const markdownBlocks = ParameterReplacer(
-          config.verification_email_body_template,
-          parameters as any
-        );
-        const markdownRenderer = new RichTextBlocksToMarkdownRenderer(
-          markdownBlocks,
-          { escape: "lacy" }
-        );
-        const markdown = markdownRenderer.render();
+        const templates = selectConfigTextDefaults(config);
+        const { subject, html, text } = renderRichTextEmail({
+          subjectTemplate: templates.verification_email_subject_template,
+          bodyTemplate: templates.verification_email_body_template,
+          parameters,
+          bookingUrl,
+          buttonLabel: "Buchung vervollständigen/bearbeiten",
+          css,
+        });
 
         // Send email using Strapi's email provider
         await strapi.plugins["email"].services.email.send({
           to: booking.contact_person.email,
           subject: subject,
-          text:
-            markdown ||
-            "Du hast deine E-Mail erfolgreich verifiziert. Du kannst jetzt deine Buchung vervollständigen, indem du alle erforderlichen Informationen eingibst...",
-          html:
-            html ||
-            `
-            <h1>E-Mail erfolgreich verifiziert!</h1>
-            <p>Vielen Dank für die Verifizierung deiner E-Mail-Adresse. Du kannst jetzt deine Buchung vervollständigen, indem du alle erforderlichen Informationen eingibst.</p>
-            <p>Nutze den untenstehenden Link, um deine Buchung jederzeit aufzurufen und zu bearbeiten:</p>
-            <a href="${bookingUrl}">Buchung vervollständigen/bearbeiten</a>
-            <p>Bitte stelle sicher, dass du alle erforderlichen Felder für eine erfolgreiche Buchung ausfüllst.</p>
-            `,
+          text,
+          html,
         });
 
         return { success: true };

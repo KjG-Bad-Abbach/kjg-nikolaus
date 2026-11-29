@@ -97,12 +97,14 @@ const verificationEmailBodyTemplate: ConfigBlockNode[] = [
 
 const defaultConfig = (): ConfigData => ({
   id: 1,
+  // Match the default Playwright browser zone to preserve existing screenshot baselines.
+  time_zone: 'UTC',
   show_search_for_time_slots: true,
   max_time_slots: 3,
   route_planning_deadline: BASE_ROUTE_DEADLINE,
   final_deadline: BASE_FINAL_DEADLINE,
-  base_url: 'http://localhost:4173',
-  api_base_url: 'http://localhost:1337',
+  external_frontend_url: 'http://localhost:4173',
+  external_api_base_url: 'http://localhost:1337',
   introduction_text: introductionText,
   privacy_policy_link: 'https://kjg-bad-abbach.de/datenschutz/',
   legal_notice_link: 'https://kjg-bad-abbach.de/impressum/',

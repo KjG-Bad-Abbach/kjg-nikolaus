@@ -1,6 +1,48 @@
-import { ParameterReplacer } from "@/utils/ParameterReplacer";
+import {
+  ParameterReplacer,
+  replaceStringParts,
+} from "@/utils/ParameterReplacer";
 
 describe("ParameterReplacer", () => {
+  it("replaceStringParts_StructuredValue_Expect_IdentityAndLiteralSegments", () => {
+    // Arrange
+    const structured = { nodes: [{ text: "safe AST" }] };
+    const callback = (_match: string, label: string) => ({ label });
+    // Act
+    const parts = replaceStringParts(
+      "Before {{value}} between {{button('Open')}} after",
+      { value: structured, button: callback }
+    );
+    // Assert
+    expect(parts).toEqual([
+      "Before ",
+      structured,
+      " between ",
+      { label: "Open" },
+      " after",
+    ]);
+    expect(parts[1]).toBe(structured);
+  });
+
+  it("ParameterReplacer_FalsyAndCallbackValues_Expect_ExistingStringCoercion", () => {
+    // Arrange
+    const parameters = {
+      empty: undefined,
+      nil: null,
+      zero: 0,
+      false: false,
+      callback: () => undefined,
+    };
+    // Act
+    const result = ParameterReplacer(
+      "{{empty}}|{{nil}}|{{zero}}|{{false}}|{{callback}}|{{toString}}",
+      parameters as any
+    );
+    // Assert
+    expect(result).toBe("||||undefined|");
+    expect(replaceStringParts(undefined, {})).toEqual([""]);
+  });
+
   it("replaces placeholders in strings and leaves unknown keys empty", () => {
     const template =
       "Hello {{user}}, welcome to {{city}}! Missing -> {{missing}}";
@@ -13,15 +55,18 @@ describe("ParameterReplacer", () => {
   });
 
   it("supports callback parameters with range and arithmetic precedence", () => {
-    const template =
-      "Range {{range('0','42')}} and calc {{calc('2','3','4')}}";
+    const template = "Range {{range('0','42')}} and calc {{calc('2','3','4')}}";
     const parameters = {
       range: (_placeholder: string, start: string, end: string) =>
         `${start}-${end}`,
-      calc: (_placeholder: string, addend: string, multiplier: string, factor: string) => {
+      calc: (
+        _placeholder: string,
+        addend: string,
+        multiplier: string,
+        factor: string
+      ) => {
         // Validate that multiplication happens before addition when we evaluate.
-        const result =
-          Number(addend) + Number(multiplier) * Number(factor);
+        const result = Number(addend) + Number(multiplier) * Number(factor);
         return String(result);
       },
     };

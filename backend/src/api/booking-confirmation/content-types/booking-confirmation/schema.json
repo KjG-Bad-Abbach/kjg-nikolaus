@@ -19,20 +19,22 @@
     },
     "assigned_time_slot": {
       "type": "relation",
-      "relation": "oneToOne",
+      "relation": "manyToOne",
       "target": "api::time-slot.time-slot"
     },
+    "assigned_team": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::team.team"
+    },
     "assigned_time_slot_overwrite": {
-      "type": "string"
+      "type": "datetime"
     },
     "additional_hint_type": {
       "type": "enumeration",
       "required": true,
       "default": "text",
-      "enum": [
-        "text",
-        "rich"
-      ]
+      "enum": ["text", "rich"]
     },
     "additional_hint_text": {
       "type": "text",

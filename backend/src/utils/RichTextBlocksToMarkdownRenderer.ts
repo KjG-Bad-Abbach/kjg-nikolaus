@@ -1,3 +1,8 @@
+import {
+  getHeadingLevel,
+  getSafeRichTextUrl,
+} from "./RichTextBlocksToHtmlRenderer";
+
 type Options = { escape?: "lacy" | "strict" };
 
 export class RichTextBlocksToMarkdownRenderer {
@@ -10,11 +15,11 @@ export class RichTextBlocksToMarkdownRenderer {
     this.options = options;
   }
 
-  render() {
+  render(): string {
     return this.renderNodes(this.content);
   }
 
-  renderNodes(nodes: any[], indentLevel?: number, listFormat?: string) {
+  renderNodes(nodes: any[], indentLevel?: number, listFormat?: string): string {
     if (!Array.isArray(nodes)) return "";
     return nodes
       .map((node, index) =>
@@ -28,7 +33,7 @@ export class RichTextBlocksToMarkdownRenderer {
     indentLevel?: number,
     listFormat?: string,
     index?: number
-  ) {
+  ): string {
     if (!node) return "";
 
     // Handle text nodes with formatting
@@ -41,7 +46,7 @@ export class RichTextBlocksToMarkdownRenderer {
       case "heading":
         return (
           "\r\n" +
-          "#".repeat(node.level) +
+          "#".repeat(getHeadingLevel(node.level)) +
           " " +
           this.renderNodes(node.children) +
           "\r\n"
@@ -63,7 +68,11 @@ export class RichTextBlocksToMarkdownRenderer {
         return `${"    ".repeat(indentLevel || 0)}${itemPrefix}${this.renderNodes(node.children)}\r\n`;
 
       case "link":
-        return `[${this.renderNodes(node.children)}](${node.url})`;
+      case "button":
+        const href = getSafeRichTextUrl(node.url);
+        const label = this.renderNodes(node.children);
+        const link = href ? `[${label}](${href})` : label;
+        return node.type === "button" ? `\r\n\r\n${link}\r\n\r\n` : link;
 
       default:
         // For any nested content that might exist
@@ -71,13 +80,13 @@ export class RichTextBlocksToMarkdownRenderer {
     }
   }
 
-  renderList(node: any) {
+  renderList(node: any): string {
     const indentLevel = node.indentLevel || 0;
     const listFormat = node.format;
     return this.renderNodes(node.children, indentLevel, listFormat);
   }
 
-  renderFormattedText(node: any) {
+  renderFormattedText(node: any): string {
     let content = this.escapeText(node.text);
 
     // Apply markdown formatting
@@ -90,13 +99,10 @@ export class RichTextBlocksToMarkdownRenderer {
     if (node.italic) {
       content = `*${content}*`;
     }
-    if (node.underline) {
-      // Markdown does not support underline directly, so we'll use HTML
-      content = `<u>${content}</u>`;
-    }
+    // Markdown does not support underline directly; keep its text without HTML.
     if (node.strikethrough) {
-      // Markdown does not support strikethrough directly, so we'll use HTML
-      content = `<s>${content}</s>`;
+      // Markdown supports strikethrough without embedding HTML.
+      content = `~~${content}~~`;
     }
 
     return content;

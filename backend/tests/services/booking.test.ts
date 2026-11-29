@@ -13,7 +13,6 @@ const BOOKING_ID = "s6jtaxshtk43sievz5wxigbl";
 
 function createHarness() {
   const config = {
-    base_url: "https://ignored-database.example.org",
     verification_email_subject_template: "Booking {{booking_url}}",
     verification_email_body_template: [
       {
@@ -67,7 +66,7 @@ describe("sendVerificationEmail", () => {
     async (baseUrl, expectedBaseUrl) => {
       // Arrange
       const expectedUrl = `${expectedBaseUrl}?id=${BOOKING_ID}`;
-      vi.stubEnv("BASE_URL", baseUrl);
+      vi.stubEnv("EXTERNAL_FRONTEND_URL", baseUrl);
       const { service, send, booking } = createHarness();
 
       // Act
@@ -85,11 +84,11 @@ describe("sendVerificationEmail", () => {
   );
 
   it.each(["", "not-a-url"])(
-    "sendVerificationEmail_UnusableBaseUrl%s_Expect_RejectionWithoutDatabaseFallback",
+    "sendVerificationEmail_UnusableBaseUrl%s_Expect_RejectionWithoutDelivery",
     async (baseUrl) => {
       // Arrange
       const { service, send } = createHarness();
-      vi.stubEnv("BASE_URL", baseUrl);
+      vi.stubEnv("EXTERNAL_FRONTEND_URL", baseUrl);
       vi.spyOn(console, "error").mockImplementation(() => {});
 
       // Act
@@ -97,7 +96,7 @@ describe("sendVerificationEmail", () => {
 
       // Assert
       await expect(result).rejects.toThrow(
-        "Set BASE_URL to a valid public HTTP(S) URL in the backend environment, then restart"
+        "Set EXTERNAL_FRONTEND_URL to a valid public HTTP(S) URL in the backend environment, then restart"
       );
       expect(send).not.toHaveBeenCalled();
     }

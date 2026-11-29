@@ -1,0 +1,145 @@
+# Database development
+
+## Preserve relation and history invariants
+
+`booking-confirmation.assigned_time_slot`, `booking-confirmation.assigned_team` and `booking-history.booking` are `manyToOne` relations.
+Both assignment relations are unidirectional and nullable.
+Booking and confirmation remain linked one-to-one.
+
+Use the [assignment service](../src/api/booking-confirmation/services/assignment.ts) for confirmation edits; see the [API contract](../API-DOCUMENTATION.md).
+Native one-to-one relation replacement can detach an existing confirmation, so the schema alone does not prevent duplicate creation.
+Preserve record/document identifiers, component data, preference ordering, assignments, sent flags and history links when changing schemas.
+Keep history serialization in the [booking service](../src/api/booking/services/booking.ts), preserving its stored JSON representation.
+
+## Appointment overrides are nullable datetimes
+
+`booking-confirmation.assigned_time_slot_overwrite` stores an optional appointment instant.
+Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it.
+Explicit slot unassignment clears its team and override in the existing config-locked assignment transaction.
+Slot or team relation changes without an explicit appointment preserve the effective instant when the current persisted sent flag is true, materializing an override when a changed slot requires it.
+When that flag is false, relation changes clear the old override and follow the resulting slot start.
+Team-only removal retains the slot and uses that same current flag for override cleanup.
+Unchanged relations do not reset appointments, and loading or restarting does not repair valid slotless overrides.
+Changed slot/override/hint values reset sent status; internal team-only changes are audited without resetting it.
+See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax, explicit-intent rejection, team/slot requirements and timezone ownership.
+
+The [startup migration](migrations/2026.11.27T00.00.00.appointment-timestamps.js) runs before Strapi's automatic schema synchronization, not during application bootstrap.
+It validates existing rows before updating any override, maps missing/empty values to `NULL`, and normalizes valid instants to UTC before the column conversion.
+Unexpected nonempty text aborts startup with the table, numeric ID and document ID.
+Repair that record with an explicit timestamp or `NULL`, then restart; the migration does not guess an appointment from prose.
+All unrelated booking, relation, sent-status and raw history data must remain unchanged.
+
+<a id="existing-users-remain-but-human-sessions-change"></a>
+
+## Startup provisioning owns managed grants
+
+[Provisioning](../src/provisioning.ts) runs from the application bootstrap and keeps Config, token and grant writes in one transaction.
+Its Admin-role and `Booking frontend` token allowlists are authoritative; the Public Config grant remains additive.
+Daily-team provisioning extends only the portal Admin role with `api::team.team.find`, `create`, `update` and `delete`; the managed public token scope remains unchanged.
+Test grant additions and removals, restart idempotency and rollback without changing users, role assignments or existing token keys.
+Authentication changes can invalidate sessions; preserve user records, password hashes and signing secrets rather than recreating accounts.
+Keep account and deployment setup instructions in the [project setup guide](../../README.md#set-up-the-svelte-admin-portal).
+
+## Config owns the email timezone
+
+`Config.time_zone` is a required native enumeration, with its permitted identifiers and default defined in the [Config schema](../src/api/config/content-types/config/schema.json).
+Schema synchronization adds the field; existing provisioning fills only missing (`null`/absent) values with the schema default.
+It does not replace valid configured values or reinterpret UTC appointment, slot or deadline instants.
+Config backfill can update Config's own modification/publication timestamps, as other default backfills do; unrelated booking and history data must remain unchanged.
+No separate timezone migration or dependency is needed.
+
+Use Content Manager > Config to select the email timezone.
+Confirmation operations reject missing, unlisted or runtime-unsupported values with repair guidance rather than falling back to another zone.
+Clients must refresh configuration and preview after a timezone change; browser-local page dates and inputs keep their existing behavior.
+The [persistence tests](../tests/integration/persistence.test.ts) exercise native document/Content Manager validation, public Config exposure, missing-value backfill and valid-value/timestamp preservation across restart.
+
+## Daily teams use nullable confirmation membership
+
+The [team schema](../src/api/team/content-types/team/schema.json) adds a native `teams` collection with document identity, required string `name`, required calendar `date` and `draftAndPublish: false`.
+The nullable unidirectional `assigned_team` relation targets this collection from confirmations, matching the slot relation's native shape.
+Schema synchronization adds the relation without a custom migration; existing confirmations start with no team.
+Preserve all prior domain data, identifiers and raw history.
+Dates are fixed calendar labels, not timestamp instants.
+The [team API contract](../API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) owns REST validation, authorization, pagination and GraphQL restrictions.
+
+Restart Strapi after adding the schema so native schema synchronization registers the collection.
+Regenerate schema typings with the command below before checking consumers; do not edit generated types manually.
+Verify startup and a second restart preserve team document IDs, names and dates alongside existing domain data, Config, users and sessions.
+Review the four intentional portal Admin grant additions separately; public/ordinary-role grants and managed token permissions must not expand.
+
+Team writes share the [Config-row lock owner](../src/utils/planningConfig.ts) with confirmation assignment and commit inside a transaction.
+Deletion checks linked-booking membership under that same lock and permits only empty teams; detached confirmations are not active membership.
+Confirmation writes validate resulting slot/team existence and commit relation, appointment, sent status and history changes atomically.
+They fail closed unless the current time is strictly after a valid planning deadline; reads do not require an open planning gate.
+Disposable SQLite coverage cannot establish PostgreSQL row-lock serialization or deployed upgrade safety.
+PostgreSQL schema preservation and concurrent team/assignment locking remain unverified rollout checks.
+
+## Verify changes with the disposable tests
+
+Run from `backend/`:
+
+```sh
+pnpm exec vitest run tests/integration/relationTransition.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/appointmentTransition.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/persistence.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/teams.test.ts tests/integration/confirmationGraphql.test.ts --pool=forks --maxWorkers=1
+pnpm test
+pnpm exec tsc --noEmit --incremental false
+```
+
+Regenerate schema typings after schema changes; do not edit generated types manually:
+
+```sh
+pnpm strapi ts:generate-types --silent
+```
+
+The [test harness](../tests/integration/disposableStrapi.ts) uses disposable SQLite databases, synthetic configuration and email doubles.
+Its external-effect guards are application-level checks, not an OS sandbox.
+Set `TMPDIR` to a writable scratch directory if your environment requires one.
+Follow the [testing standards](../../docs/TESTING_STANDARDS.md) when extending coverage.
+
+[Team integration coverage](../tests/integration/teams.test.ts) exercises routed CRUD and native authentication/permissions, fixed-date and trimmed-name validation, paginated reads before the deadline, strict write boundaries, empty-team deletion, concurrent assignment/deletion, transaction rollback, bounded failures and nullable-relation startup/restart preservation.
+[GraphQL coverage](../tests/integration/confirmationGraphql.test.ts) exercises the disabled team read/write surface and existing confirmation mutation restrictions despite native grants.
+These describe test behavior, not completed verification or release approval.
+
+## Rehearse upgrades with a compatible baseline
+
+The [upgrade rehearsal](../tests/rehearsal/mainUpgrade.check.ts) models a specific schema and provisioning transition, not arbitrary previous releases.
+Check its baseline fixtures and expected changes before selecting source; the fixtures require initial Config provisioning, legacy Users & Permissions JWT mode and the original one-to-one slot/history relations.
+When extending the transition, predict intentional changes explicitly instead of excluding tables or normalizing unrelated differences.
+Validate newly generated identifiers and require the complete expected snapshot to remain unchanged after restart.
+
+Export the trusted baseline's `backend/src/`, `backend/config/` and `backend/package.json` into a separate directory.
+Include `backend/database/migrations/` when present; older exports without that optional directory remain valid.
+Do not copy `.env`, production databases, uploads or `node_modules`, and do not install baseline dependencies.
+The harness executes both source versions using the installed runtime; missing inputs or incompatible versions fail the check.
+
+Run from the current `backend/`:
+
+```sh
+BASELINE_BACKEND_DIRECTORY=/absolute/path/to/baseline/backend \
+TMPDIR=/absolute/path/to/scratch \
+pnpm exec vitest run --config vitest.upgrade.config.ts --pool=forks --maxWorkers=1
+```
+
+This separate command compares populated records, raw tables and SQLite schema objects across startup and restart, then checks assignment/history writes and native sessions.
+Ordinary `pnpm test` does not run the baseline-dependent rehearsal.
+SQLite tests do not establish PostgreSQL migration safety, deployed HTTP authorization, upload preservation or real email delivery.
+
+## Validate schema changes before deployment
+
+Strapi can synchronize schemas during startup; a successful build is not evidence that a database upgrade preserves data.
+Before rollout:
+
+1. Back up the complete database, uploads and matching application artifacts/configuration; keep backups and credentials outside version control.
+   Preserve PostgreSQL cluster roles separately when needed; see the [PostgreSQL backup guide](https://www.postgresql.org/docs/current/backup-dump.html).
+2. Restore into an isolated instance matching the deployed PostgreSQL version.
+   Preserve `APP_KEYS`, JWT secrets and token salts, and disable real email delivery.
+3. Compare identifiers, populated relations, raw history and authentication records before and after startup and restart, not just row counts.
+   Include incomplete bookings, missing assignments and detached records; verify shared-slot assignment, repeated history, rollback and concurrency.
+   Review intentional managed-grant changes separately from data-preservation checks.
+4. Coordinate a write pause and verify database preservation, authentication and deployed runtime configuration before reopening writes.
+
+If data or links are lost, stop writes and restore the complete database, affected uploads and matching application/configuration artifacts.
+Restoration discards later writes; plan their recovery separately.
+Reverting a relation declaration cannot reconstruct lost records or links, and there is no automatic down-migration or code-only rollback guarantee.

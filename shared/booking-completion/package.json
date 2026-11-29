@@ -1,0 +1,36 @@
+{
+  "name": "@kjg/booking-completion",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./string": {
+      "types": "./string.d.ts",
+      "default": "./string.js"
+    },
+    "./email": {
+      "types": "./email.d.ts",
+      "default": "./email.js"
+    },
+    "./appointment": {
+      "types": "./appointment.d.ts",
+      "default": "./appointment.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "string.js",
+    "string.d.ts",
+    "email.js",
+    "email.d.ts",
+    "appointment.js",
+    "appointment.d.ts"
+  ]
+}

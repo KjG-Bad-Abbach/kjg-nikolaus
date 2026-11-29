@@ -65,6 +65,7 @@ export interface RichTextNode {
 export interface Config {
   id: string;
   documentId?: string;
+  time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
   route_planning_deadline: SvelteDate | null;
@@ -73,8 +74,8 @@ export interface Config {
   privacy_policy_link: string | null;
   legal_notice_link: string | null;
   api_token?: string;
-  base_url?: string | null;
-  api_base_url?: string | null;
+  external_frontend_url?: string | null;
+  external_api_base_url?: string | null;
 }
 
 export interface Step {

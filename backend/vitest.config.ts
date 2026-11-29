@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createRequire } from "node:module";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -10,7 +11,16 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "html", "lcov"],
       reportsDirectory: "coverage",
-      include: ["src/utils/**/*.ts"], // ToDo: include other files like services, controllers, etc.
+      include: [
+        "src/index.ts",
+        "src/utils/**/*.ts",
+        "src/api/booking-confirmation/controllers/booking-confirmation.ts",
+        "src/api/booking-confirmation/services/assignment.ts",
+        "src/api/booking-confirmation/services/booking-confirmation.ts",
+        "src/api/booking-confirmation/routes/01-custom-routes.ts",
+        "src/api/team/controllers/team.ts",
+        "src/api/team/services/team.ts",
+      ], // ToDo: include other files like services, controllers, etc.
       thresholds: {
         statements: 95,
         branches: 90,
@@ -22,6 +32,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      // Match the backend's CommonJS runtime instead of Strapi's incompatible ESM lodash imports.
+      "@strapi/strapi": createRequire(__filename).resolve("@strapi/strapi"),
       "@": path.resolve(__dirname, "src"),
     },
   },
