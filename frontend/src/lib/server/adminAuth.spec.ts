@@ -213,7 +213,7 @@ describe('admin authentication routes', () => {
       },
       currentSessionListing,
       {
-        path: '/api/bookings?populate%5Bcontact_person%5D=true&populate%5Blocation%5D=true&populate%5Bchildren%5D=true&populate%5Btime_slots%5D=true&populate%5Bconfirmation%5D%5Bpopulate%5D%5Bassigned_time_slot%5D=true&sort=documentId%3Aasc&pagination%5Bpage%5D=1&pagination%5BpageSize%5D=100',
+        path: '/api/bookings?populate%5Bcontact_person%5D=true&populate%5Blocation%5D=true&populate%5Bchildren%5D=true&populate%5Btime_slots%5D=true&populate%5Bconfirmation%5D%5Bpopulate%5D%5Bassigned_time_slot%5D=true&populate%5Bconfirmation%5D%5Bpopulate%5D%5Bassigned_team%5D=true&sort=documentId%3Aasc&pagination%5Bpage%5D=1&pagination%5BpageSize%5D=100',
         bearer: accessToken,
         result: {
           data: [],

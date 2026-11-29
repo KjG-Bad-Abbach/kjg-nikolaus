@@ -14,7 +14,7 @@ export type TeamOperation = "create" | "update" | "delete";
 
 export class TeamError extends Error {
   constructor(
-    readonly response: "badRequest" | "forbidden" | "notFound",
+    readonly response: "badRequest" | "forbidden" | "notFound" | "conflict",
     message: string,
   ) {
     super(message);
@@ -88,6 +88,17 @@ export default factories.createCoreService(uid, ({ strapi }) => ({
         throw new TeamError("notFound", "Team not found. Reload the teams.");
       }
       if (operation === "delete") {
+        const membership = await strapi
+          .documents("api::booking.booking")
+          .count({
+            filters: { confirmation: { assigned_team: { documentId } } },
+          });
+        if (membership > 0) {
+          throw new TeamError(
+            "conflict",
+            "Only empty teams can be deleted. Remove their assignments first.",
+          );
+        }
         await teams.delete({ ...query, documentId });
         return null;
       }

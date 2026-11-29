@@ -21,6 +21,19 @@ pnpm --dir frontend install --frozen-lockfile --offline --ignore-scripts --ignor
 Stop on cache misses or unexpected dependency changes; do not retry online or enable hooks to bypass failure.
 An unchanged lockfile alone does not approve new software downloaded by hooks, changed toolchains or expanded integration access; review only that new scope.
 
+## Prevent implicit dependency installation
+
+Before `pnpm run` or `pnpm exec`, set both environment spellings in the command's shell:
+
+```sh
+export PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error pnpm_config_verify_deps_before_run=error
+```
+
+The installed pnpm otherwise may install dependencies and run allowed hooks before the requested command.
+Keep dependency checks enabled and fail on stale inputs instead.
+Use only the approved restore commands above when a refresh is needed; stop if they leave stale dependencies or require missing artifacts.
+See the [locked-restoration review](security-reviews/locked-restoration-2026-11-27.md) for the pinned-version evidence and unverified effects of the observed implicit installation.
+
 ## Run frontend verification serially
 
 Frontend generators and tests share `.svelte-kit` artifacts and coverage/blob output in one checkout.

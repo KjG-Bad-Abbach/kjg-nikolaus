@@ -7,6 +7,9 @@ import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
 const schedulingProps = {
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  onAssignTeam: vi.fn(),
+  teams: [],
+  teamCounts: new Map<string, number>(),
 };
 
 const createMockTimeSlot = (id: string, start: string, end: string, label?: string): TimeSlot => ({

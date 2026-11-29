@@ -8,6 +8,9 @@ import type { AdminBooking, AssignmentInput } from '$lib/types/admin';
 const schedulingProps = {
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  onAssignTeam: vi.fn(),
+  teams: [],
+  teamCounts: new Map<string, number>(),
 };
 
 const createMockBooking = (id: string, firstName: string, lastName: string): AdminBooking => ({
@@ -28,9 +31,89 @@ const timeSlots = ['slot-1', 'slot-2'].map((documentId) => ({
 
 describe('BookingCheckboxGroup', () => {
   it.each([
+    [null, true, true],
+    ['slot-2', true, true],
+    [null, false, true],
+    ['slot-2', false, true],
+    [null, true, false],
+    ['slot-2', true, false],
+  ] as const)(
+    'BookingCheckboxGroup_RemoveFrom%sEditable%sCatalogAvailable%s_Expect_RemovalOnlySupplementaryOrCapacitySafeChoice',
+    async (sourceSlotId, canEdit, catalogAvailable) => {
+      // Arrange
+      const team = { documentId: 'team-a', name: 'North', date: '2026-12-07' };
+      const booking = createMockBooking('1', 'Alice', 'Smith');
+      booking.confirmation = {
+        id: 'confirmation-1',
+        assigned_time_slot: timeSlots[0],
+        assigned_team: team,
+        assigned_time_slot_overwrite: '2026-12-07T18:45:00.000Z',
+        confirmation_sent: true,
+      };
+      const onAssignTeam = vi.fn();
+      render(BookingCheckboxGroup, {
+        ...schedulingProps,
+        bookings: [booking],
+        timeSlotId: sourceSlotId,
+        timeSlots,
+        timeZone: 'UTC',
+        teams: catalogAvailable ? [team] : null,
+        teamCounts: new Map([['team-a', 1]]),
+        assignments: new Map([
+          ['1', 'slot-1'],
+          ['2', 'slot-2'],
+        ]),
+        loadingBookings: new Set<string>(),
+        maxBookings: 1,
+        canEdit,
+        onAssign: vi.fn(),
+        onAssignTeam,
+        onShowDetails: vi.fn(),
+        onHoverChange: vi.fn(),
+      });
+      const select = page.getByRole('combobox', { name: 'Team: Alice Smith', exact: true });
+      const element = select.element() as HTMLSelectElement;
+      const remove = element.querySelector<HTMLOptionElement>('option[data-remove-team]')!;
+
+      // Assert
+      expect(remove.textContent).toContain('Termin und Zeitslot bleiben erhalten');
+      if (canEdit) await expect.element(select).toBeEnabled();
+      else await expect.element(select).toBeDisabled();
+      await expect
+        .element(page.getByTestId('effective-appointment'))
+        .toHaveTextContent('07.12.2026 um 18:45');
+      if (sourceSlotId === null) {
+        expect(element.options).toHaveLength(2);
+        await expect.element(select).toHaveValue(team.documentId);
+      } else {
+        await expect.element(page.getByRole('checkbox')).toBeDisabled();
+      }
+      if (sourceSlotId === null || !catalogAvailable) {
+        expect(element.querySelectorAll('optgroup')).toHaveLength(0);
+      }
+      expect(
+        element.querySelector<HTMLOptionElement>(`option[value="${team.documentId}"]`)!.disabled,
+      ).toBe(true);
+      await expect
+        .element(page.getByTestId('effective-appointment'))
+        .toHaveTextContent('Team: North');
+
+      // Act
+      element.selectedIndex = remove.index;
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Assert
+      if (canEdit) expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('1', sourceSlotId, null);
+      else expect(onAssignTeam).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     ['approval', 'slot-1', true, false],
     ['saving', 'slot-1', true, false],
     ['failed', 'slot-1', true, false],
+    ['refreshing', 'slot-1', true, false],
+    ['retry-approval', 'slot-1', true, false],
     ['input', 'slot-1', true, true],
     ['input', 'slot-2', true, false],
     ['saving', 'slot-1', false, false],
@@ -55,12 +138,14 @@ describe('BookingCheckboxGroup', () => {
           id: `confirmation-${booking.documentId}`,
           confirmation_sent: false,
           assigned_time_slot: slots[0],
+          assigned_team: { documentId: 'team-a', name: 'North', date: '2026-12-06' },
           assigned_time_slot_overwrite:
             savedOverride && booking.documentId === '1' ? '2026-12-07T18:45:00Z' : null,
         },
       }));
       const onAssign = vi.fn();
       const onTimeEdit = vi.fn();
+      const onAssignTeam = vi.fn();
 
       // Act
       render(BookingCheckboxGroup, {
@@ -88,6 +173,9 @@ describe('BookingCheckboxGroup', () => {
         canEdit: true,
         onAssign,
         onTimeEdit,
+        onAssignTeam,
+        teams: [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }],
+        teamCounts: new Map<string, number>(),
         onShowDetails: vi.fn(),
         onHoverChange: vi.fn(),
       });
@@ -95,10 +183,13 @@ describe('BookingCheckboxGroup', () => {
       // Assert
       const alice = page.getByRole('group', { name: 'Alice Smith', exact: true });
       const checkbox = alice.getByRole('checkbox');
-      const chooser = alice.getByRole('combobox');
+      const chooser = alice.getByRole('combobox', { name: 'Zeitslot: Alice Smith', exact: true });
       const time = alice.getByLabelText('Geplante Uhrzeit: Alice Smith', { exact: true });
       await expect.element(checkbox).toBeDisabled();
       await expect.element(chooser).toBeDisabled();
+      await expect
+        .element(alice.getByRole('combobox', { name: 'Team: Alice Smith', exact: true }))
+        .toBeDisabled();
       await expect.element(time).toHaveValue('19:15');
       if (timeEditable) {
         await expect.element(time).not.toBeDisabled();
@@ -124,7 +215,9 @@ describe('BookingCheckboxGroup', () => {
       );
       const bob = page.getByRole('group', { name: 'Bob Jones', exact: true });
       await expect.element(bob.getByRole('checkbox')).not.toBeDisabled();
-      await expect.element(bob.getByRole('combobox')).not.toBeDisabled();
+      await expect
+        .element(bob.getByRole('combobox', { name: 'Zeitslot: Bob Jones', exact: true }))
+        .not.toBeDisabled();
       await expect
         .element(bob.getByLabelText('Geplante Uhrzeit: Bob Jones', { exact: true }))
         .not.toBeDisabled();
@@ -136,9 +229,19 @@ describe('BookingCheckboxGroup', () => {
       const chooserElement = chooser.element() as HTMLSelectElement;
       chooserElement.value = 'slot-1';
       chooserElement.dispatchEvent(new Event('change', { bubbles: true }));
+      const teamSelect = alice
+        .getByRole('combobox', { name: 'Team: Alice Smith', exact: true })
+        .element() as HTMLSelectElement;
+      teamSelect.value = 'team-a';
+      teamSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      teamSelect.selectedIndex = teamSelect.querySelector<HTMLOptionElement>(
+        'option[data-remove-team]',
+      )!.index;
+      teamSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
       // Assert
       expect(onAssign).not.toHaveBeenCalled();
+      expect(onAssignTeam).not.toHaveBeenCalled();
       await expect.element(checkbox).not.toBeChecked();
       await expect.element(chooser).toHaveValue('slot-2');
 

@@ -10,7 +10,7 @@
           "-i",
           "PATH={env:PATH}",
           "HOME={env:HOME}",
-          "TMPDIR=/tmp/nix-shell.5hAyUh/opencode",
+          "TMPDIR={env:TMPDIR}",
           "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
           "node",
           "-e",

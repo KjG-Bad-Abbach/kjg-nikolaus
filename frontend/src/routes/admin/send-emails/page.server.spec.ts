@@ -56,6 +56,7 @@ const loadedBooking = {
   confirmation: {
     documentId: 'confirmation-a',
     assigned_time_slot: slot,
+    assigned_team: null,
     confirmation_sent: false,
   },
 };
@@ -1059,6 +1060,7 @@ const customizationFields = {
 const savedConfirmation = {
   documentId: 'confirmation-a',
   assigned_time_slot: slot,
+  assigned_team: { documentId: 'team-current', name: 'Current team', date: '2026-12-07' },
   confirmation_sent: false,
   ...customizationPatch,
 };
@@ -1175,6 +1177,7 @@ describe('save customization action', () => {
           documentId: saved.documentId,
           confirmationSent: saved.confirmation_sent,
           assigned_time_slot: saved.assigned_time_slot,
+          assigned_team: saved.assigned_team,
           assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
           additional_hint_text: saved.additional_hint_text,
         },
@@ -1398,6 +1401,7 @@ describe('save customization action', () => {
           documentId: savedConfirmation.documentId,
           confirmationSent: savedConfirmation.confirmation_sent,
           assigned_time_slot: slot,
+          assigned_team: savedConfirmation.assigned_team,
           ...customizationPatch,
         },
       });

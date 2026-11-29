@@ -62,6 +62,7 @@ export interface BookingConfirmation {
   id: string;
   documentId?: string;
   assigned_time_slot?: TimeSlot | null;
+  assigned_team?: DailyTeam | null;
   assigned_time_slot_overwrite?: string | null;
   additional_hint_type?: 'text' | 'rich';
   additional_hint_text?: string | null;
@@ -71,12 +72,13 @@ export interface BookingConfirmation {
 
 export interface AssignmentPatch {
   assigned_time_slot?: string | null;
+  assigned_team?: string | null;
   assigned_time_slot_overwrite?: string | null;
 }
 
 export interface AssignmentInput {
   patch: AssignmentPatch;
-  phase: 'input' | 'approval' | 'saving' | 'failed';
+  phase: 'input' | 'approval' | 'retry-approval' | 'refreshing' | 'saving' | 'failed';
   sourceSlotId: string | null;
   timeValue?: string;
   error?: string;

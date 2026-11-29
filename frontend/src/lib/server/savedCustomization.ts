@@ -1,7 +1,9 @@
 import {
   isAppointmentTimestamp,
   normalizeAppointmentTimestamp,
+  resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
+import { normalizeTeam } from './adminBookingReads';
 import type { BookingCustomization, SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
 import type { AssignmentPatch } from '$lib/types/admin';
 
@@ -31,12 +33,14 @@ export function savedCustomization(
   const saved = isRecord(response) ? response.data : undefined;
   if (!isRecord(saved)) throw new Error('Invalid customization response');
   const assignedTimeSlot = savedTimeSlot(saved.assigned_time_slot);
+  const assignedTeam = saved.assigned_team === null ? null : normalizeTeam(saved.assigned_team);
   const assignedTimeSlotOverwrite = normalizeAppointmentTimestamp(
     saved.assigned_time_slot_overwrite,
   );
   const resolved: Record<string, unknown> = {
     ...saved,
     assigned_time_slot: assignedTimeSlot?.documentId ?? null,
+    assigned_team: assignedTeam?.documentId ?? null,
     assigned_time_slot_overwrite: assignedTimeSlotOverwrite,
   };
   if (
@@ -44,7 +48,9 @@ export function savedCustomization(
     !saved.documentId.trim() ||
     typeof saved.confirmation_sent !== 'boolean' ||
     (saved.additional_hint_text !== null && typeof saved.additional_hint_text !== 'string') ||
-    Object.entries(patch).some(([field, content]) => resolved[field] !== content)
+    Object.entries(resolveAppointmentPatch(patch)).some(
+      ([field, content]) => resolved[field] !== content,
+    )
   ) {
     throw new Error('Invalid customization response');
   }
@@ -53,6 +59,7 @@ export function savedCustomization(
     documentId: saved.documentId,
     confirmationSent: saved.confirmation_sent,
     assigned_time_slot: assignedTimeSlot,
+    assigned_team: assignedTeam,
     assigned_time_slot_overwrite: assignedTimeSlotOverwrite,
     additional_hint_text: saved.additional_hint_text,
   };

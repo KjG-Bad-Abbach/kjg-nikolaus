@@ -38,7 +38,17 @@ function normalizeAppointmentTimestamp(value) {
 }
 
 function resolveAppointmentPatch(patch) {
-  if (patch.assigned_time_slot !== null) return patch;
+  if (patch.assigned_time_slot !== null) {
+    if (patch.assigned_team === null && patch.assigned_time_slot_overwrite !== undefined) {
+      throw new TypeError(
+        'Cannot remove the assigned team and edit the appointment override together. Submit these as separate edits.',
+      );
+    }
+    return patch;
+  }
+  if (patch.assigned_team !== undefined && patch.assigned_team !== null) {
+    throw new TypeError('Cannot clear the assigned slot and assign a team together.');
+  }
   if (
     patch.assigned_time_slot_overwrite !== undefined &&
     patch.assigned_time_slot_overwrite !== null
@@ -47,7 +57,7 @@ function resolveAppointmentPatch(patch) {
       'Cannot clear the assigned slot and set an appointment override together. Omit the override or set it to null when clearing the slot.',
     );
   }
-  return { ...patch, assigned_time_slot_overwrite: null };
+  return { ...patch, assigned_team: null, assigned_time_slot_overwrite: null };
 }
 
 function formatAppointmentTimestamp(value, timeZone) {

@@ -22,6 +22,11 @@
       "relation": "manyToOne",
       "target": "api::time-slot.time-slot"
     },
+    "assigned_team": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::team.team"
+    },
     "assigned_time_slot_overwrite": {
       "type": "datetime"
     },

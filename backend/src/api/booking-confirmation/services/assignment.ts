@@ -32,6 +32,7 @@ interface AssignmentRequest {
 
 interface ConfirmationPatch extends ConfirmationCustomization {
   assigned_time_slot?: string | null;
+  assigned_team?: string | null;
 }
 
 function documentId(value: unknown): string {
@@ -55,6 +56,7 @@ function assignmentInput(
   const allowedFields = [
     ...(creating ? ['booking'] : []),
     'assigned_time_slot',
+    'assigned_team',
     ...customizationFields,
   ];
   if (Object.keys(data).some((key) => !allowedFields.includes(key))) {
@@ -65,9 +67,10 @@ function assignmentInput(
   }
   const input = data as Record<string, unknown>;
   const patch: ConfirmationPatch = {};
-  if ('assigned_time_slot' in input) {
-    patch.assigned_time_slot =
-      input.assigned_time_slot === null ? null : documentId(input.assigned_time_slot);
+  for (const field of ['assigned_time_slot', 'assigned_team'] as const) {
+    if (field in input) {
+      patch[field] = input[field] === null ? null : documentId(input[field]);
+    }
   }
   const customization = Object.fromEntries(
     customizationFields.filter((field) => field in input).map((field) => [field, input[field]])
@@ -127,7 +130,7 @@ async function assignmentBooking(
   }
   const booking = await strapi.documents(bookingUid).findOne({
     documentId: bookingId ?? existing.booking.documentId,
-    populate: { confirmation: { populate: ['assigned_time_slot'] } },
+    populate: { confirmation: { populate: ['assigned_time_slot', 'assigned_team'] } },
   });
   if (!booking) throw new AssignmentError('notFound', 'Booking not found. Reload the bookings.');
   return booking;
@@ -138,8 +141,8 @@ async function requireAvailableSlot(
   slotId: string | null,
   changed: boolean,
   capacity: number
-): Promise<void> {
-  if (slotId === null) return;
+): Promise<Data.ContentType<'api::time-slot.time-slot'> | null> {
+  if (slotId === null) return null;
   const slot = await strapi.documents('api::time-slot.time-slot').findOne({ documentId: slotId });
   if (!slot) {
     throw new AssignmentError('notFound', 'Time slot not found. Reload the available slots.');
@@ -151,6 +154,45 @@ async function requireAvailableSlot(
   if (changed && occupancy >= capacity) {
     throw new AssignmentError('conflict', 'This time slot is full. Choose another slot.');
   }
+  return slot;
+}
+
+async function requireAvailableTeam(
+  strapi: Core.Strapi,
+  teamId: string | null,
+  slotId: string | null
+): Promise<void> {
+  if (teamId === null) return;
+  if (slotId === null) {
+    throw new AssignmentError('badRequest', 'Assign a time slot before assigning a team.');
+  }
+  if (!(await strapi.documents('api::team.team').findOne({ documentId: teamId }))) {
+    throw new AssignmentError('notFound', 'Team not found. Reload the available teams.');
+  }
+}
+
+function relationAppointmentPatch(
+  current: Data.ContentType<typeof confirmationUid> | null,
+  patch: ConfirmationPatch,
+  slot: Data.ContentType<'api::time-slot.time-slot'> | null
+): ConfirmationPatch {
+  const slotChanged =
+    (current?.assigned_time_slot?.documentId ?? null) !== (slot?.documentId ?? null);
+  const teamChanged =
+    patch.assigned_team !== undefined &&
+    patch.assigned_team !== (current?.assigned_team?.documentId ?? null);
+  if ((!slotChanged && !teamChanged) || patch.assigned_time_slot_overwrite !== undefined)
+    return patch;
+  if (!current?.confirmation_sent) return { ...patch, assigned_time_slot_overwrite: null };
+  const override = normalizeAppointmentTimestamp(current.assigned_time_slot_overwrite ?? null);
+  const appointment =
+    override ?? normalizeAppointmentTimestamp(current.assigned_time_slot?.start ?? null);
+  return {
+    ...patch,
+    assigned_time_slot_overwrite:
+      override ??
+      (appointment === normalizeAppointmentTimestamp(slot?.start ?? null) ? null : appointment),
+  };
 }
 
 export default ({ strapi }: { strapi: Core.Strapi }) => ({
@@ -167,6 +209,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const current = booking.confirmation;
       const before = {
         assigned_time_slot: current?.assigned_time_slot?.documentId ?? null,
+        assigned_team: current?.assigned_team?.documentId ?? null,
         confirmation_sent: current?.confirmation_sent ?? false,
         assigned_time_slot_overwrite: normalizeAppointmentTimestamp(
           current?.assigned_time_slot_overwrite ?? null
@@ -180,19 +223,30 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         if (error instanceof TypeError) throw new AssignmentError('badRequest', error.message);
         throw error;
       }
-      const after = { ...before, ...patch, confirmation_sent: false };
-      const changed = Object.entries(patch).some(([field, value]) => before[field] !== value);
-      await requireAvailableSlot(
+      const allocation = { ...before, ...patch };
+      const slot = await requireAvailableSlot(
         strapi,
-        after.assigned_time_slot,
-        before.assigned_time_slot !== after.assigned_time_slot,
+        allocation.assigned_time_slot,
+        before.assigned_time_slot !== allocation.assigned_time_slot,
         capacity
       );
+      await requireAvailableTeam(strapi, allocation.assigned_team, allocation.assigned_time_slot);
+      patch = relationAppointmentPatch(current, patch, slot);
+      const after = { ...before, ...patch };
+      const changed = Object.entries(patch).some(([field, value]) => before[field] !== value);
+      // Slot identity and override representation also feed customized email placeholders.
+      const visibleChange = (
+        ['assigned_time_slot', 'assigned_time_slot_overwrite', 'additional_hint_text'] as const
+      ).some((field) => before[field] !== after[field]);
+      if (visibleChange) after.confirmation_sent = false;
 
       const confirmations = strapi.documents(confirmationUid);
       const output = {
         fields: ['confirmation_sent', 'assigned_time_slot_overwrite', 'additional_hint_text'],
-        populate: { assigned_time_slot: { fields: ['documentId', 'start', 'end'] } },
+        populate: {
+          assigned_time_slot: { fields: ['documentId', 'start', 'end'] },
+          assigned_team: { fields: ['documentId', 'name', 'date'] },
+        },
       } satisfies Pick<Parameters<typeof confirmations.findOne>[0], 'fields' | 'populate'>;
       let saved: Data.ContentType<typeof confirmationUid>;
       if (!current) {
@@ -202,6 +256,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
             booking: booking.documentId,
             ...patch,
             assigned_time_slot: after.assigned_time_slot,
+            assigned_team: after.assigned_team,
             confirmation_sent: false,
             additional_hint_type:
               strapi.contentType(confirmationUid).attributes.additional_hint_type.default,
@@ -211,7 +266,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         saved = await confirmations.update({
           ...output,
           documentId: current.documentId,
-          data: { ...patch, confirmation_sent: false },
+          data: { ...patch, confirmation_sent: after.confirmation_sent },
         });
       } else {
         return confirmations.findOne({

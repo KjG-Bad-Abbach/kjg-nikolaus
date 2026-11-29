@@ -2,7 +2,7 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { rename } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import type { Core } from "@strapi/strapi";
 import {
   afterAll,
@@ -80,6 +80,29 @@ describe("Protected daily teams", () => {
     );
     expect(result.status, JSON.stringify(result.body)).toBe(201);
     return result.body.data;
+  }
+
+  async function allocationBooking(): Promise<{
+    booking: string;
+    slot: string;
+  }> {
+    vi.spyOn(app.plugin("email").provider, "send").mockResolvedValue(undefined);
+    const booking = await app.documents("api::booking.booking").create({
+      data: {
+        contact_person: {
+          first_name: "Alex",
+          last_name: "Example",
+          email: "alex@example.invalid",
+        },
+      },
+    });
+    const slot = await app.documents("api::time-slot.time-slot").create({
+      data: {
+        start: "2026-12-06T18:00:00.000Z",
+        end: "2026-12-06T18:30:00.000Z",
+      },
+    });
+    return { booking: booking.documentId, slot: slot.documentId };
   }
 
   beforeAll(async () => {
@@ -565,6 +588,106 @@ describe("Protected daily teams", () => {
     },
   );
 
+  it.each([false, true])(
+    "Delete_MembershipDetached(%s)_Expect_OnlyEmptyTeamsDeleted",
+    async (detached) => {
+      // Arrange
+      const team = await createTeam();
+      const { booking, slot } = await allocationBooking();
+      await app
+        .documents("api::booking-confirmation.booking-confirmation")
+        .create({
+          data: {
+            booking,
+            assigned_time_slot: slot,
+            assigned_team: team.documentId,
+          },
+        });
+      if (detached) {
+        await app
+          .documents("api::booking-confirmation.booking-confirmation")
+          .create({
+            data: { booking },
+          });
+      }
+      const original = await preservedState(app);
+      // Act
+      const result = await request(
+        "DELETE",
+        `/${team.documentId}`,
+        undefined,
+        adminToken,
+      );
+      // Assert
+      expect(result.status).toBe(detached ? 204 : 409);
+      expect(await app.documents(uid).count()).toBe(detached ? 0 : 1);
+      if (!detached) {
+        expect(result.body.error.message).toMatch(/empty|assigned/i);
+        expect(await preservedState(app)).toEqual(original);
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "Delete_ConcurrentAssignment_DeleteFirst(%s)_Expect_NoDeletedTeamMembership",
+    async (deleteFirst) => {
+      // Arrange
+      const team = await createTeam();
+      const { booking, slot } = await allocationBooking();
+      const remove = (): Promise<any> =>
+        request("DELETE", `/${team.documentId}`, undefined, adminToken);
+      const assign = (): Promise<any> =>
+        app.service("api::booking-confirmation.assignment").mutate({
+          confirmationId: null,
+          data: {
+            booking,
+            assigned_time_slot: slot,
+            assigned_team: team.documentId,
+          },
+          actor: { id: 42 },
+          now: new Date(),
+        });
+      // Act
+      const results = await Promise.allSettled(
+        deleteFirst ? [remove(), assign()] : [assign(), remove()],
+      );
+      const savedTeam = await app
+        .documents(uid)
+        .findOne({ documentId: team.documentId });
+      const savedBooking = await app.documents("api::booking.booking").findOne({
+        documentId: booking,
+        populate: { confirmation: { populate: ["assigned_team"] } },
+      });
+      // Assert
+      const removal = results[deleteFirst ? 0 : 1];
+      const assignment = results[deleteFirst ? 1 : 0];
+      if (!savedTeam) {
+        expect(removal).toMatchObject({
+          status: "fulfilled",
+          value: { status: 204 },
+        });
+        expect(assignment).toMatchObject({
+          status: "rejected",
+          reason: { response: "notFound" },
+        });
+        expect(savedBooking.confirmation).toBeNull();
+      } else {
+        expect(assignment).toMatchObject({
+          status: "fulfilled",
+          value: { assigned_team: { documentId: team.documentId } },
+        });
+        expect(removal).toMatchObject({
+          status: "fulfilled",
+          value: { status: 409 },
+        });
+        expect(savedTeam.documentId).toBe(team.documentId);
+        expect(savedBooking.confirmation.assigned_team.documentId).toBe(
+          team.documentId,
+        );
+      }
+    },
+  );
+
   it(
     "Restart_SavedTeams_Expect_DomainConfigurationIdentityAndSessionPreservation",
     async () => {
@@ -594,18 +717,34 @@ describe("Protected daily teams", () => {
   );
 });
 
-it(
-  "TeamSchema_AddToPopulatedDatabase_Expect_PriorDomainConfigAndNativeSessionPreserved",
-  async () => {
+it.each([false, true])(
+  "TeamSchema_AddToPopulatedDatabase_ExistingTeams(%s)_Expect_PriorDomainConfigAndNativeSessionPreserved",
+  async (existingTeams) => {
     // Arrange
     const fixture = await createDisposableStrapi();
     try {
       const teamDirectory = path.join(fixture.directory, "src/api/team");
       const heldDirectory = path.join(fixture.directory, "held-team-api");
-      await rename(teamDirectory, heldDirectory);
+      const confirmationSchemaPath = path.join(
+        fixture.directory,
+        "src/api/booking-confirmation/content-types/booking-confirmation/schema.json",
+      );
+      const currentSchema = await readFile(confirmationSchemaPath, "utf8");
+      const previousSchema = JSON.parse(currentSchema);
+      delete previousSchema.attributes.assigned_team;
+      await writeFile(confirmationSchemaPath, JSON.stringify(previousSchema));
+      if (!existingTeams) await rename(teamDirectory, heldDirectory);
       let app = await fixture.load();
       await seedRecords(app);
       await provision(app);
+      if (existingTeams) {
+        await app.documents(uid).create({
+          data: { name: "Preserved Phase 4 team", date: "2026-12-07" },
+        });
+      }
+      const originalTeams = existingTeams
+        ? await app.documents(uid).findMany()
+        : [];
       const role = await app.db
         .query("plugin::users-permissions.role")
         .findOne({ where: { type: "admin" } });
@@ -623,13 +762,25 @@ it(
         .service("jwt")
         .issue({ id: user.id });
       const original = await preservedState(app);
+      const originalRecords = await readRecords(app);
+      const expected = {
+        ...(original as Record<string, unknown>),
+        records: {
+          ...originalRecords,
+          confirmations: originalRecords.confirmations.map((confirmation) => ({
+            ...confirmation,
+            assigned_team: null,
+          })),
+        },
+      };
       await fixture.stop();
-      await rename(heldDirectory, teamDirectory);
+      if (!existingTeams) await rename(heldDirectory, teamDirectory);
+      await writeFile(confirmationSchemaPath, currentSchema);
       // Act
       app = await fixture.load();
       // Assert
-      expect(await preservedState(app)).toEqual(original);
-      expect(await app.documents(uid).findMany()).toEqual([]);
+      expect(await preservedState(app)).toEqual(expected);
+      expect(await app.documents(uid).findMany()).toEqual(originalTeams);
       expect(
         await app.plugin("users-permissions").service("jwt").verify(token),
       ).toMatchObject({ id: user.id });
@@ -641,13 +792,21 @@ it(
           date: { type: "date", required: true },
         },
       });
+      expect(
+        app.getModel("api::booking-confirmation.booking-confirmation")
+          .attributes.assigned_team,
+      ).toEqual({ type: "relation", relation: "manyToOne", target: uid });
       // Act
       const team = await app.documents(uid).create({
         data: { name: "Saved through restart", date: "2026-12-06" },
       });
       app = await fixture.load();
       // Assert
-      expect(await preservedState(app)).toEqual(original);
+      expect(await preservedState(app)).toEqual(expected);
+      expect(await app.documents(uid).findMany()).toEqual([
+        ...originalTeams,
+        team,
+      ]);
       expect(
         await app.documents(uid).findOne({ documentId: team.documentId }),
       ).toEqual(team);

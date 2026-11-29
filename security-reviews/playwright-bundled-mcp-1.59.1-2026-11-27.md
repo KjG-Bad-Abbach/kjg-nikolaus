@@ -22,7 +22,7 @@ After approval only: transient root config, [ordered permissions](https://openco
   "$schema":"https://opencode.ai/config.json",
   "mcp":{"servers":{"playwright":{
     "type":"local","cwd":"frontend",
-    "command":["env","-i","PATH={env:PATH}","HOME={env:HOME}","TMPDIR=/tmp/nix-shell.5hAyUh/opencode","PLAYWRIGHT_BROWSERS_PATH=/ms-playwright","node","-e","const r=require('node:module').createRequire(require.resolve('playwright/package.json'));const {program}=r('playwright-core/lib/cli/program');r('playwright-core/lib/tools/mcp/program').decorateMCPCommand(program);program.parseAsync(['node','mcp','--headless','--isolated','--executable-path',r('playwright-core').chromium.executablePath()]);"]
+    "command":["env","-i","PATH={env:PATH}","HOME={env:HOME}","TMPDIR={env:TMPDIR}","PLAYWRIGHT_BROWSERS_PATH=/ms-playwright","node","-e","const r=require('node:module').createRequire(require.resolve('playwright/package.json'));const {program}=r('playwright-core/lib/cli/program');r('playwright-core/lib/tools/mcp/program').decorateMCPCommand(program);program.parseAsync(['node','mcp','--headless','--isolated','--executable-path',r('playwright-core').chromium.executablePath()]);"]
   }}},
   "permissions":[
     {"action":"playwright_*","resource":"*","effect":"deny"},
@@ -33,7 +33,7 @@ After approval only: transient root config, [ordered permissions](https://openco
 }
 ```
 
-[env -i](https://www.gnu.org/software/coreutils/manual/html_node/env-invocation.html) retains only PATH/HOME; fixes scratch and [image browser lookup](../.github/workflows/docker-image.yml#L31-L32), dropping secrets/NODE_OPTIONS/PLAYWRIGHT_MCP_*.
+[env -i](https://www.gnu.org/software/coreutils/manual/html_node/env-invocation.html) passes only PATH/HOME, the caller's TMPDIR and fixed [image browser lookup](../.github/workflows/docker-image.yml#L31-L32), dropping secrets/NODE_OPTIONS/PLAYWRIGHT_MCP_*.
 [Absolute browser lookup](https://github.com/microsoft/playwright/blob/v1.59.1/packages/playwright-core/src/server/registry/index.ts) needs no XDG_CACHE_HOME/INIT_CWD.
 Discover tools; approve once only synthetic `http://127.0.0.1:<fixture-port>/`, no redirects/external subresources; snapshot `{}`, close `{}`, disconnect/terminate, verify subprocess exit, remove transient entry.
 Verify effective tool denials; permissions cannot enforce URL/filename arguments; inspect requests.

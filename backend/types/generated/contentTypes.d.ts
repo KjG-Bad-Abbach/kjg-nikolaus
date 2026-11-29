@@ -460,6 +460,7 @@ export interface ApiBookingConfirmationBookingConfirmation
     additional_hint_type: Schema.Attribute.Enumeration<['text', 'rich']> &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<'text'>;
+    assigned_team: Schema.Attribute.Relation<'manyToOne', 'api::team.team'>;
     assigned_time_slot: Schema.Attribute.Relation<
       'manyToOne',
       'api::time-slot.time-slot'

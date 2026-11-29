@@ -112,6 +112,9 @@ describe('AssignmentPage SSR', () => {
       maxBookings: 1,
       onAssign: (): void => {},
       onTimeEdit: (): void => {},
+      onAssignTeam: (): void => {},
+      teams: [],
+      teamCounts: new Map<string, number>(),
       onHoverChange: (): void => {},
     };
 

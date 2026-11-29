@@ -41,7 +41,7 @@ export const load: LayoutServerLoad = async (event): Promise<AdminLayoutData> =>
   // All other /admin/* routes require authentication
   const { user } = await requireAdmin(event);
   const context = await createAdminReadContext(event);
-  const bookingData = await readAdminBookings(context)
+  const bookingData = await readAdminBookings(context, null)
     .then((bookings) => ({ bookings, bookingsError: null }))
     .catch(() => ({
       // Upstream errors can include credentials; only return a fixed, actionable message.

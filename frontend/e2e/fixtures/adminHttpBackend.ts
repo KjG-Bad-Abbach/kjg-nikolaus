@@ -4,6 +4,7 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'nod
 import {
   isAppointmentTimestamp,
   isCalendarDate,
+  normalizeAppointmentTimestamp,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
@@ -83,6 +84,7 @@ export interface AdminScenario {
         id: number;
         documentId: string;
         assigned_time_slot: AdminTimeSlot | null;
+        assigned_team: Pick<AdminScenario['teams'][number], 'documentId' | 'name' | 'date'> | null;
         confirmation_sent: boolean;
         assigned_time_slot_overwrite: string | null;
         additional_hint_text: string | null;
@@ -109,6 +111,7 @@ type AdminTimeSlot = Pick<
 interface AdminConfirmationPatch {
   booking: string;
   assigned_time_slot?: string | null;
+  assigned_team?: string | null;
   assigned_time_slot_overwrite?: string | null;
   additional_hint_text?: string;
 }
@@ -153,6 +156,7 @@ export function createAdminScenario(): AdminScenario {
             id: 901,
             documentId: 'admin-confirmation-ada',
             assigned_time_slot: timeSlots[2],
+            assigned_team: null,
             confirmation_sent: true,
             assigned_time_slot_overwrite: null,
             additional_hint_text: null,
@@ -487,9 +491,10 @@ export async function startAdminHttpBackend(
           'populate[children]',
           'populate[time_slots]',
           'populate[confirmation][populate][assigned_time_slot]',
+          'populate[confirmation][populate][assigned_team]',
         ];
         const allowed = new Set([
-          ...(stage === 'bookings' ? population : []),
+          ...(stage === 'bookings' ? [...population, 'filters[documentId][$eq]'] : []),
           'pagination[page]',
           'pagination[pageSize]',
           'sort',
@@ -500,6 +505,7 @@ export async function startAdminHttpBackend(
           for (const field of ['contact_person', 'location', 'children', 'time_slots'])
             assert.equal(query[`populate[${field}]`], 'true');
           assert.equal(query['populate[confirmation][populate][assigned_time_slot]'], 'true');
+          assert.equal(query['populate[confirmation][populate][assigned_team]'], 'true');
         }
         assert.equal(query.sort, 'documentId:asc');
         for (const key of ['pagination[page]', 'pagination[pageSize]'])
@@ -553,15 +559,22 @@ export async function startAdminHttpBackend(
           assert.deepEqual(Object.keys(body), ['data']);
           const data = body.data as Record<string, unknown>;
           assert.ok(data && typeof data === 'object' && !Array.isArray(data));
-          const allowedFields = ['booking', 'assigned_time_slot', ...customizationFields];
+          const allowedFields = [
+            'booking',
+            'assigned_time_slot',
+            'assigned_team',
+            ...customizationFields,
+          ];
           for (const field of Object.keys(data))
             assert.ok(allowedFields.includes(field), `Unexpected confirmation field: ${field}`);
           assert.equal(typeof data.booking, 'string');
           assert.ok(data.booking);
-          if ('assigned_time_slot' in data)
-            assert.ok(
-              data.assigned_time_slot === null || typeof data.assigned_time_slot === 'string',
-            );
+          for (const field of ['assigned_time_slot', 'assigned_team'])
+            if (field in data)
+              assert.ok(
+                data[field] === null ||
+                  (typeof data[field] === 'string' && data[field].trim().length > 0),
+              );
           for (const field of customizationFields)
             if (field in data) assertCustomizationField(field, data[field]);
         } else if (stage === 'preview' || stage === 'send-emails') {
@@ -776,6 +789,7 @@ export async function startAdminHttpBackend(
               id: 1000 + booking.id,
               documentId: `confirmation-${id}`,
               assigned_time_slot: null,
+              assigned_team: null,
               assigned_time_slot_overwrite: null,
               additional_hint_text: null,
               confirmation_sent: false,
@@ -819,6 +833,13 @@ export async function startAdminHttpBackend(
         if (!(Date.now() > deadline_ms)) entry.status = 403;
         else if (method !== 'DELETE' && !validData) entry.status = 400;
         else if (method !== 'POST' && teamIndex === -1) entry.status = 404;
+        else if (
+          method === 'DELETE' &&
+          scenario.bookings.some(
+            ({ confirmation }) => confirmation?.assigned_team?.documentId === teamDocumentId,
+          )
+        )
+          entry.status = 409;
         else {
           if (method === 'DELETE') {
             scenario.teams.splice(teamIndex, 1);
@@ -856,7 +877,14 @@ export async function startAdminHttpBackend(
           };
         }
       } else if (stage === 'assignment') {
-        const data = resolveAppointmentPatch(body.data as AdminConfirmationPatch);
+        let data = body.data as AdminConfirmationPatch;
+        let invalidIntent = false;
+        try {
+          data = resolveAppointmentPatch(data);
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          invalidIntent = true;
+        }
         const booking = scenario.bookings.find((entry) => entry.documentId === data.booking);
         const deadline_ms = Date.parse(scenario.config.route_planning_deadline);
         const previous = booking?.confirmation;
@@ -866,28 +894,58 @@ export async function startAdminHttpBackend(
             : data.assigned_time_slot;
         const slot = scenario.timeSlots.find((entry) => entry.documentId === slotId);
         const slotChanged = (previous?.assigned_time_slot?.documentId ?? null) !== slotId;
-        const overwrite =
+        const teamId =
+          data.assigned_team === undefined
+            ? (previous?.assigned_team?.documentId ?? null)
+            : data.assigned_team;
+        const team = scenario.teams.find((entry) => entry.documentId === teamId);
+        const teamChanged = (previous?.assigned_team?.documentId ?? null) !== teamId;
+        const previousOverwrite = normalizeAppointmentTimestamp(
+          previous?.assigned_time_slot_overwrite ?? null,
+        );
+        let overwrite =
           data.assigned_time_slot_overwrite === undefined
-            ? (previous?.assigned_time_slot_overwrite ?? null)
-            : data.assigned_time_slot_overwrite;
+            ? previousOverwrite
+            : normalizeAppointmentTimestamp(data.assigned_time_slot_overwrite);
+        if ((slotChanged || teamChanged) && data.assigned_time_slot_overwrite === undefined) {
+          const appointment =
+            previousOverwrite ??
+            normalizeAppointmentTimestamp(previous?.assigned_time_slot?.start ?? null);
+          overwrite = previous?.confirmation_sent
+            ? (previousOverwrite ??
+              (appointment === normalizeAppointmentTimestamp(slot?.start ?? null)
+                ? null
+                : appointment))
+            : null;
+        }
         const hint = data.additional_hint_text ?? previous?.additional_hint_text ?? null;
         const changed =
           slotChanged ||
-          overwrite !== (previous?.assigned_time_slot_overwrite ?? null) ||
+          overwrite !== previousOverwrite ||
           hint !== (previous?.additional_hint_text ?? null);
         const occupancy = scenario.bookings.filter(
           (entry) => entry.confirmation?.assigned_time_slot?.documentId === slotId,
         ).length;
         if (current!.role !== 'admin') entry.status = 403;
+        else if (
+          !Number.isInteger(scenario.config.max_time_slots) ||
+          scenario.config.max_time_slots < 1
+        )
+          entry.status = 400;
         else if (!(Date.now() > deadline_ms)) entry.status = 403;
-        else if (!booking || (slotId !== null && !slot)) entry.status = 404;
+        else if (!booking) entry.status = 404;
+        else if (invalidIntent) entry.status = 400;
+        else if (slotId !== null && !slot) entry.status = 404;
         else if (slot && slotChanged && occupancy >= scenario.config.max_time_slots)
           entry.status = 409;
+        else if (teamId !== null && slotId === null) entry.status = 400;
+        else if (teamId !== null && !team) entry.status = 404;
         else {
           booking.confirmation = {
             id: previous?.id ?? 1000 + booking.id,
             documentId: previous?.documentId ?? `confirmation-${booking.documentId}`,
             assigned_time_slot: slot ?? null,
+            assigned_team: team ?? null,
             confirmation_sent: changed ? false : (previous?.confirmation_sent ?? false),
             assigned_time_slot_overwrite: overwrite,
             additional_hint_text: hint,
@@ -899,6 +957,9 @@ export async function startAdminHttpBackend(
               documentId: booking.confirmation.documentId,
               assigned_time_slot: slot
                 ? { documentId: slot.documentId, start: slot.start, end: slot.end }
+                : null,
+              assigned_team: team
+                ? { documentId: team.documentId, name: team.name, date: team.date }
                 : null,
               confirmation_sent: booking.confirmation.confirmation_sent,
               assigned_time_slot_overwrite: overwrite,
@@ -924,13 +985,28 @@ export async function startAdminHttpBackend(
         const pageSize = Math.min(Number(query['pagination[pageSize]'] ?? 2), 2);
         const records =
           stage === 'bookings'
-            ? scenario.bookings
+            ? scenario.bookings.filter(
+                ({ documentId }) =>
+                  query['filters[documentId][$eq]'] === undefined ||
+                  documentId === query['filters[documentId][$eq]'],
+              )
             : stage === 'teams'
               ? [...scenario.teams].sort((left, right) =>
                   left.documentId.localeCompare(right.documentId),
                 )
               : scenario.timeSlots;
         const data = structuredClone(records.slice((page - 1) * pageSize, page * pageSize));
+        if (stage === 'bookings') {
+          for (const booking of data as AdminScenario['bookings']) {
+            const confirmation = booking.confirmation;
+            if (confirmation?.assigned_team) {
+              const teamId = confirmation.assigned_team.documentId;
+              confirmation.assigned_team = structuredClone(
+                scenario.teams.find((team) => team.documentId === teamId) ?? null,
+              );
+            }
+          }
+        }
         result = {
           data,
           meta: {

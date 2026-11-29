@@ -25,6 +25,7 @@ function deliveryScenario(): ReturnType<typeof createAdminScenario> {
       id: 902 + index,
       documentId: `confirmation-${booking.documentId}`,
       assigned_time_slot: scenario.timeSlots[index - 1],
+      assigned_team: null,
       confirmation_sent: false,
       assigned_time_slot_overwrite: null,
       additional_hint_text: null,

@@ -25,6 +25,11 @@
     needsConfirmationWarning,
   } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import {
+    hasFamilyVisiblePlanningChange,
+    planningCandidate,
+    teamDayWarning,
+  } from '$lib/utils/bookingPlanning';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
   import { useAdminPendingWork } from '$lib/utils/adminPendingWork';
@@ -100,7 +105,10 @@
   // Field identities describe unsynced patches; only the scheduler owns pending/drain state.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Edit identities are metadata, not reactive UI state.
   const fieldEdits = new Map<string, FieldEdits>();
-  const deferredRecoveryFields = new SvelteMap<string, FieldEdits>();
+  const deferredRecoveryFields = new SvelteMap<
+    string,
+    { fields: FieldEdits; appointmentRequiresReview: boolean }
+  >();
   const invalidRecoveryIds = new SvelteSet<string>();
   // Successful network acknowledgments awaiting local cleanup are not scheduler work.
   const cleanupDebt = new SvelteMap<string, FieldEdits>();
@@ -148,6 +156,7 @@
                 assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
                 additional_hint_text: saved.additional_hint_text,
                 assigned_time_slot: saved.assigned_time_slot,
+                assigned_team: saved.assigned_team,
               },
             }
           : booking,
@@ -402,29 +411,75 @@
     return true;
   }
 
+  function savedCustomizationValue(
+    booking: AdminBooking,
+    field: keyof BookingCustomization,
+  ): string | null {
+    return booking.confirmation?.[field] ?? (field === 'additional_hint_text' ? '' : null);
+  }
+
+  function customizationWarning(booking: AdminBooking, edits: FieldEdits): string | null {
+    const patch = customizationValues(edits);
+    const warnings: string[] = [];
+    const dayWarning =
+      edits.assigned_time_slot_overwrite &&
+      teamDayWarning(planningCandidate(booking, patch, [], []));
+    if (dayWarning) warnings.push(dayWarning);
+    if (
+      needsConfirmationWarning(booking) &&
+      (hasFamilyVisiblePlanningChange(booking, patch) ||
+        (patch.additional_hint_text !== undefined &&
+          patch.additional_hint_text !== savedCustomizationValue(booking, 'additional_hint_text')))
+    )
+      warnings.push(confirmationChangeWarning);
+    return warnings.join('\n\n') || null;
+  }
+
   function recoverDrafts(): void {
     try {
       const drafts = readCustomizationDrafts(window.localStorage, draftOwnerId);
       recoveryError = null;
-      deferredRecoveryFields.clear();
+      for (const bookingId of deferredRecoveryFields.keys()) {
+        if (!drafts.some((draft) => draft.bookingId === bookingId))
+          deferredRecoveryFields.delete(bookingId);
+      }
       invalidRecoveryIds.clear();
       for (const draft of drafts) {
         const booking = bookings.find((booking) => booking.documentId === draft.bookingId);
         const ready: FieldEdits = {};
         const deferred: FieldEdits = {};
+        // Only appointment approvals survive metadata refresh; deadline-only drafts resume automatically.
+        let appointmentRequiresReview =
+          !!draft.fields.assigned_time_slot_overwrite &&
+          (deferredRecoveryFields.get(draft.bookingId)?.appointmentRequiresReview ?? false);
         for (const field of Object.keys(draft.fields) as (keyof BookingCustomization)[]) {
           if (fieldEdits.get(draft.bookingId)?.[field]) continue;
           const edit = { [field]: draft.fields[field] };
+          const valid = validRecoveredAppointment(draft.bookingId, edit);
           if (
-            !validRecoveredAppointment(draft.bookingId, edit) ||
+            field === 'assigned_time_slot_overwrite' &&
+            valid &&
+            booking &&
+            customizationWarning(booking, edit)
+          )
+            appointmentRequiresReview = true;
+          if (
+            !valid ||
             !canEdit ||
             !booking ||
-            needsConfirmationWarning(booking)
+            needsConfirmationWarning(booking) ||
+            (field === 'assigned_time_slot_overwrite' && appointmentRequiresReview)
           )
             Object.assign(deferred, edit);
           else Object.assign(ready, edit);
         }
-        if (Object.keys(deferred).length) deferredRecoveryFields.set(draft.bookingId, deferred);
+        if (Object.keys(deferred).length)
+          deferredRecoveryFields.set(draft.bookingId, {
+            fields: deferred,
+            appointmentRequiresReview:
+              !!deferred.assigned_time_slot_overwrite && appointmentRequiresReview,
+          });
+        else deferredRecoveryFields.delete(draft.bookingId);
         if (Object.keys(ready).length) {
           stageEdits(draft.bookingId, ready);
           recoveryNotice = true;
@@ -449,21 +504,21 @@
       const booking = bookings.find((booking) => booking.documentId === bookingId);
       if (!booking) return;
       const removed = Object.fromEntries(
-        Object.entries(deferredRecoveryFields.get(bookingId) ?? {}).filter(
+        Object.entries(deferredRecoveryFields.get(bookingId)?.fields ?? {}).filter(
           ([field]) => !draft.fields[field as keyof BookingCustomization],
         ),
       );
       clearRecoveredFields(bookingId, removed);
       const edits: FieldEdits = {};
       for (const field of Object.keys(
-        deferredRecoveryFields.get(bookingId) ?? {},
+        deferredRecoveryFields.get(bookingId)?.fields ?? {},
       ) as (keyof BookingCustomization)[]) {
         const edit = draft.fields[field];
         if (edit && validRecoveredAppointment(bookingId, { [field]: edit }))
           Object.assign(edits, { [field]: edit });
       }
       if (!Object.keys(edits).length) return;
-      if (needsConfirmationWarning(booking)) {
+      if (customizationWarning(booking, edits)) {
         approval = { bookingId, edits };
         return;
       }
@@ -473,13 +528,6 @@
     } catch {
       recoveryError = draftStorageError;
     }
-  }
-
-  function savedCustomizationValue(
-    booking: AdminBooking,
-    field: keyof BookingCustomization,
-  ): string | null {
-    return booking.confirmation?.[field] ?? (field === 'additional_hint_text' ? '' : null);
   }
 
   function changeCustomization(
@@ -493,7 +541,7 @@
     const edits = { [field]: { value, version: crypto.randomUUID() } };
     if (!validCustomizationCandidate(bookingId, edits)) return;
     if (value === savedCustomizationValue(booking, field)) return;
-    if (needsConfirmationWarning(booking)) {
+    if (customizationWarning(booking, edits)) {
       approval = { bookingId, edits };
       return;
     }
@@ -507,7 +555,7 @@
         !!bookings.find((booking) => booking.documentId === bookingId)?.confirmation
           ?.assigned_time_slot) &&
       selectionState.customizations.get(bookingId)?.[field] === undefined &&
-      !deferredRecoveryFields.get(bookingId)?.[field] &&
+      !deferredRecoveryFields.get(bookingId)?.fields[field] &&
       !(approval?.bookingId === bookingId && approval.edits[field])
     );
   }
@@ -542,7 +590,7 @@
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
     if (edit.value === savedCustomizationValue(booking, field)) {
       restoreCustomization(bookingId, field);
-    } else if (needsConfirmationWarning(booking)) {
+    } else if (customizationWarning(booking, edits)) {
       approval = { bookingId, edits };
     } else stageEdits(bookingId, edits);
   }
@@ -579,10 +627,16 @@
   }
 
   function clearRecoveredFields(bookingId: string, edits: FieldEdits): void {
-    const deferred = { ...deferredRecoveryFields.get(bookingId) };
+    const recovery = deferredRecoveryFields.get(bookingId);
+    const deferred = { ...recovery?.fields };
     for (const field of Object.keys(edits) as (keyof BookingCustomization)[])
       delete deferred[field];
-    if (Object.keys(deferred).length) deferredRecoveryFields.set(bookingId, deferred);
+    if (Object.keys(deferred).length)
+      deferredRecoveryFields.set(bookingId, {
+        fields: deferred,
+        appointmentRequiresReview:
+          !!deferred.assigned_time_slot_overwrite && (recovery?.appointmentRequiresReview ?? false),
+      });
     else {
       deferredRecoveryFields.delete(bookingId);
       invalidRecoveryIds.delete(bookingId);
@@ -606,8 +660,8 @@
 
   function approvalMessage(): string {
     const booking = bookings.find((booking) => booking.documentId === approval?.bookingId);
-    if (!booking) return '';
-    return `Name: ${getBookingName(booking)}\nE-Mail: ${booking.contact_person.email || 'Keine E-Mail'}\n\n${confirmationChangeWarning}\n\nMöchtest du fortfahren?`;
+    if (!booking || !approval) return '';
+    return `Name: ${getBookingName(booking)}\nE-Mail: ${booking.contact_person.email || 'Keine E-Mail'}\n\n${customizationWarning(booking, approval.edits) ?? ''}\n\nMöchtest du fortfahren?`;
   }
 
   function hasUnresolvedCustomization(bookingId: string): boolean {
@@ -920,9 +974,9 @@
     <div class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
       <p>
         Gespeicherte Entwürfe warten auf die Bearbeitungsfrist, aktuelle Buchungsdaten oder deine
-        Freigabe für Buchungen mit bereits versendeter Bestätigungs-E-Mail. Stelle die Entwürfe
-        betroffener ausgewählter Buchungen vor der Vorschau oder dem Versand wieder her; andere
-        Buchungen können weiterbearbeitet werden.
+        Freigabe für Teamtag-Abweichungen oder Änderungen an bereits versendeten Bestätigungen.
+        Stelle die Entwürfe betroffener ausgewählter Buchungen vor der Vorschau oder dem Versand
+        wieder her; andere Buchungen können weiterbearbeitet werden.
       </p>
       {#if invalidRecoveryIds.size > 0}
         <p role="alert">

@@ -99,6 +99,8 @@ function normalizeBooking(value: unknown): AdminBooking {
       ...populated,
       assigned_time_slot:
         populated.assigned_time_slot === null ? null : normalizeSlot(populated.assigned_time_slot),
+      assigned_team:
+        populated.assigned_team === null ? null : normalizeTeam(populated.assigned_team),
     };
   }
   return {
@@ -206,21 +208,22 @@ export async function createAdminReadContext(
   };
 }
 
-export async function readAdminBookings(context: AdminReadContext): Promise<AdminBooking[]> {
-  // Fetch all bookings with full population of relations
-  return readCollection(
-    context,
-    'bookings',
-    new URLSearchParams({
-      'populate[contact_person]': 'true',
-      'populate[location]': 'true',
-      'populate[children]': 'true',
-      'populate[time_slots]': 'true',
-      'populate[confirmation][populate][assigned_time_slot]': 'true',
-      sort: 'documentId:asc',
-    }),
-    normalizeBooking,
-  );
+export async function readAdminBookings(
+  context: AdminReadContext,
+  bookingId: string | null,
+): Promise<AdminBooking[]> {
+  // Fetch bookings with full population of relations
+  const query = new URLSearchParams({
+    'populate[contact_person]': 'true',
+    'populate[location]': 'true',
+    'populate[children]': 'true',
+    'populate[time_slots]': 'true',
+    'populate[confirmation][populate][assigned_time_slot]': 'true',
+    'populate[confirmation][populate][assigned_team]': 'true',
+    sort: 'documentId:asc',
+  });
+  if (bookingId !== null) query.set('filters[documentId][$eq]', bookingId);
+  return readCollection(context, 'bookings', query, normalizeBooking);
 }
 
 export async function readAdminConfig(context: AdminReadContext): Promise<AdminBusinessConfig> {

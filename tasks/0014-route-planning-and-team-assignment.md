@@ -7,6 +7,8 @@ Keep addresses, appointment adjustments and each team's resulting route visible 
 
 The agreed approach extends the grid instead of introducing a visit-list/timetable replacement or a separate team-allocation step.
 Public preference booking keeps its existing capacity rules; administrators may exceed capacity and approve scheduling exceptions.
+The current release ends after Phase 5; Phase 6 is deferred to a later implementation round.
+Retain existing admin capacity limits and safeguards for this release; overlap review and Phase 6's additional conflict/progress cues are not release gates.
 [Team Markdown handoff](0015-team-markdown-handoff.md) is a separate, deferred feature, not required for the planning release.
 This plan supersedes the mail-zone, final-assignment capacity and free-text override-editor requirements in [the existing specification](05-SPEC-admin-booking-management.md), not its unrelated contracts.
 
@@ -329,37 +331,40 @@ Final frontend build/lint/check passed; full E2E passed with 568 tests and five 
 
 Goal: Administrators can assign visits to daily teams and inspect their persisted chronological schedules.
 
+Status: Complete; functional gates and independent review passed.
+Deployment remains the user's responsibility; Phase 6 and the Markdown handoff stay deferred.
+
 #### Acceptance criteria (AC)
 
-- [ ] Existing slot checkboxes remain available; selecting a team directly in any booking's slot row atomically assigns that row's slot and the team, without requiring the checkbox first.
-- [ ] Each booking row has a labelled native team `<select>` beside the planned-time input; choosing a team assigns this row's slot, and the effective-appointment summary shows the current team.
-- [ ] Team options include visit counts and use `<optgroup>` calendar-day labels in chronological order; the current team is identified, and choosing that same team from another slot row still assigns the chosen row's slot.
-- [ ] Choosing a team saves the assignment immediately after required approval; cancellation leaves the slot/team/time unchanged, and keyboard, touch and focus behavior remain usable on desktop and stacked mobile rows.
-- [ ] The backend requires a resulting assigned slot for team membership; POST/PUT reject slotless team requests and contradictory explicit clear-slot/assign-team patches without writes or history.
-- [ ] Slot or team changes preserve the full effective appointment while the current persisted `confirmation_sent` flag is true, materializing an override when needed; a selected team's different day requires mismatch approval rather than moving that appointment.
-- [ ] When the current sent flag is false, slot or team changes discard the previous custom time and use the resulting slot's start clock on the selected team's day, or the slot's own date without a team; a different-day result requires warning approval.
-- [ ] Assignment time edits remain time-only and retain the current effective date; email customization can edit the date independently.
-- [ ] An email date/time edit outside the selected team's day requires approval and retains the team; the mismatch remains visible in its original team card with the visit's actual date.
-- [ ] One booking has at most one assigned team; clearing its slot clears its team and override.
-- [ ] Clearing only the team retains slot and override when the current persisted `confirmation_sent` flag is true; otherwise it retains the slot and clears the override.
-- [ ] Conditional team removal is available only when that booking has no pending, running or failed confirmation edits; its preserve/reset explanation uses acknowledged state.
-- [ ] Team removal locks both scheduling and hint edits for that booking through approval and its write because either can affect the sent flag; cancellation changes nothing, and failure offers explicit retry or restore without a page-wide lock.
-- [ ] The native team select offers removal with the applicable preserve/reset explanation; the full effective appointment remains visible.
-- [ ] Returning the assignment clock time to the slot's start clears the override only when its browser-local effective date/minute matches the slot; a different-day team still needs its date override.
-- [ ] Clearing a team/slot uses atomic patches and confirmation-visible-change safeguards; explicit override clearing in email customization retains the team and warns if the restored original appointment is on another day.
-- [ ] Re-selecting the same slot/team without a relation change does not reset a custom time; explicit appointment edits remain possible through the existing approval flow.
-- [ ] Team cards show counts and expandable chronological visits with effective date/time, family and full address; assigned no-preference bookings are included, and visits open the existing details panel.
-- [ ] Schedules start collapsed and allow several open together; successful saves re-sort the schedule, and reload reproduces saved date/minute order with stable name/document-ID ties.
-- [ ] Team-day mismatch compares the effective UTC appointment's browser-local date with the team's stored calendar label; a differing mail zone remains a notice, not an editing constraint.
-- [ ] Team-only changes with unchanged slot, appointment and family message are audited without an already-sent warning or sent-flag reset; family-visible changes retain the existing approval/reset behavior.
-- [ ] Internal team-only changes do not create a new confirmation-pending indication; any operation that actually resets sent status uses Phase 3's visible follow-up behavior.
-- [ ] Each grid copy includes its current team in the effective-appointment summary; responsive cards preserve desktop slot alignment and mobile editing.
-- [ ] Slot, team, override and related history changes commit atomically through the existing confirmation mutation owner; save failures retain explicit unsaved edits without acknowledging queued independent work.
-- [ ] Only empty teams can be deleted; deletion membership checks and assignment writes share the existing config-row transaction lock.
-- [ ] Assignment writes enforce admin identity and the route-planning gate; public booking writes and generated GraphQL operations cannot attach teams or bypass mutation rules.
-- [ ] Existing bookings retain all data and start without a team; generated typings, provisioning grants and representative schema/startup/restart checks cover the new nullable relation.
-- [ ] Fresh and recovered override edits use the same current team/day candidate evaluation; recovered exceptions remain deferred for approval rather than automatically replayed.
-- [ ] Behavioral tests cover grouped native selection, same-team selection from another slot row, sent appointment preservation with/without overrides, unsent slot/team resets, structural rejection, both team-removal sent states, removal blocked by pending/failed edits, cancellation/retry, rollback, concurrent writes/deletion, recovered day exceptions, cross-day composition and persisted route order.
+- [x] Existing slot checkboxes remain available; selecting a team directly in any booking's slot row atomically assigns that row's slot and the team, without requiring the checkbox first.
+- [x] Each booking row has a labelled native team `<select>` beside the planned-time input; choosing a team assigns this row's slot, and the effective-appointment summary shows the current team.
+- [x] Team options include visit counts and use `<optgroup>` calendar-day labels in chronological order; the current team is identified, and choosing that same team from another slot row still assigns the chosen row's slot.
+- [x] Choosing a team saves the assignment immediately after required approval; cancellation leaves the slot/team/time unchanged, and keyboard, touch and focus behavior remain usable on desktop and stacked mobile rows.
+- [x] The backend requires a resulting assigned slot for team membership; POST/PUT reject slotless team requests and contradictory explicit clear-slot/assign-team patches without writes or history.
+- [x] Slot or team changes preserve the full effective appointment while the current persisted `confirmation_sent` flag is true, materializing an override when needed; a selected team's different day requires mismatch approval rather than moving that appointment.
+- [x] When the current sent flag is false, slot or team changes discard the previous custom time and use the resulting slot's start clock on the selected team's day, or the slot's own date without a team; a different-day result requires warning approval.
+- [x] Assignment time edits remain time-only and retain the current effective date; email customization can edit the date independently.
+- [x] An email date/time edit outside the selected team's day requires approval and retains the team; the mismatch remains visible in its original team card with the visit's actual date.
+- [x] One booking has at most one assigned team; clearing its slot clears its team and override.
+- [x] Clearing only the team retains slot and override when the current persisted `confirmation_sent` flag is true; otherwise it retains the slot and clears the override.
+- [x] Conditional team removal is available only when that booking has no pending, running or failed confirmation edits; its preserve/reset explanation uses acknowledged state.
+- [x] Team removal locks both scheduling and hint edits for that booking through approval and its write because either can affect the sent flag; cancellation changes nothing, and failure offers explicit retry or restore without a page-wide lock.
+- [x] The native team select offers removal with the applicable preserve/reset explanation; the full effective appointment remains visible.
+- [x] Returning the assignment clock time to the slot's start clears the override only when its browser-local effective date/minute matches the slot; a different-day team still needs its date override.
+- [x] Clearing a team/slot uses atomic patches and confirmation-visible-change safeguards; explicit override clearing in email customization retains the team and warns if the restored original appointment is on another day.
+- [x] Re-selecting the same slot/team without a relation change does not reset a custom time; explicit appointment edits remain possible through the existing approval flow.
+- [x] Team cards show counts and expandable chronological visits with effective date/time, family and full address; assigned no-preference bookings are included, and visits open the existing details panel.
+- [x] Schedules start collapsed and allow several open together; successful saves re-sort the schedule, and reload reproduces saved date/minute order with stable name/document-ID ties.
+- [x] Team-day mismatch compares the effective UTC appointment's browser-local date with the team's stored calendar label; a differing mail zone remains a notice, not an editing constraint.
+- [x] Team-only changes with unchanged slot, appointment and family message are audited without an already-sent warning or sent-flag reset; family-visible changes retain the existing approval/reset behavior.
+- [x] Internal team-only changes do not create a new confirmation-pending indication; any operation that actually resets sent status uses Phase 3's visible follow-up behavior.
+- [x] Each grid copy includes its current team in the effective-appointment summary; responsive cards preserve desktop slot alignment and mobile editing.
+- [x] Slot, team, override and related history changes commit atomically through the existing confirmation mutation owner; save failures retain explicit unsaved edits without acknowledging queued independent work.
+- [x] Only empty teams can be deleted; deletion membership checks and assignment writes share the existing config-row transaction lock.
+- [x] Assignment writes enforce admin identity and the route-planning gate; public booking writes and generated GraphQL operations cannot attach teams or bypass mutation rules.
+- [x] Existing bookings retain all data and start without a team; generated typings, provisioning grants and representative schema/startup/restart checks cover the new nullable relation.
+- [x] Fresh and recovered override edits use the same current team/day candidate evaluation; recovered exceptions remain deferred for approval rather than automatically replayed.
+- [x] Behavioral tests cover grouped native selection, same-team selection from another slot row, sent appointment preservation with/without overrides, unsent slot/team resets, structural rejection, both team-removal sent states, removal blocked by pending/failed edits, cancellation/retry, rollback, concurrent writes/deletion, recovered day exceptions, cross-day composition and persisted route order.
 
 #### Technical details
 
@@ -370,13 +375,16 @@ Extend confirmation POST/PUT and `saveAssignment` with optional `assigned_team`;
 Keep the control per booking row rather than add a global team selector or a separate apply step.
 Show the selected team as the select's value on the currently assigned slot row; other slot copies use an assignment prompt so selecting the existing team still produces an action.
 Provide an explicit team-removal choice wherever membership exists, distinct from the assignment prompt.
+Supplementary rows without a slot target offer removal only; they do not gain a second grouped assignment flow.
 Omitting the slot when assigning a team is valid only if the booking already has an assigned slot; explicit slot unassignment with an omitted/null team performs the defined cleanup, while an explicit nonnull team in that same patch is rejected.
-Team removal and a separate explicit override edit are separate user intents: reject a combined remove-team/override patch rather than silently choose cleanup precedence.
+Team-only removal and a separate explicit override edit are separate user intents: reject a combined remove-team/override patch unless the slot is also explicitly cleared.
+An explicit full cleanup with slot, team and override all `null` is valid.
 The scheduling conflict group keeps the UI from combining those intents; other bookings remain editable.
 
 Keep the removal rule as a conditional inside the existing transaction: preserve the override if the persisted sent flag is true, otherwise clear it to `null`.
 The ordinary pending/error checks prevent starting removal while another edit can still change that flag; removal does not flush or retry previous work.
 After failure, retain the unsaved operation for explicit retry or restore; retry reloads current confirmation state and reevaluates the explanation and any required approval.
+If that retry read finds membership already removed, accept the refreshed state and clear the failed removal without another write.
 Do not merge later override edits into a failed conditional removal.
 The backend remains authoritative under the config-row transaction lock; unrelated administrators retain the existing last-write-wins boundary.
 Team removal uses the current persisted sent flag only; a historical send followed by a reset flag does not qualify for preserving the override.
@@ -390,6 +398,7 @@ Thus an unsent 18:00 booking moved through the 19:00 row to tomorrow's team beco
 For sent slot/team changes, retain the current effective instant and materialize it as an override if the resulting slot would otherwise move it.
 Daily teams store calendar labels, not timestamps; never convert the team's date as though it were a UTC instant.
 The browser includes any composed appointment value in the same slot/team edit intent, including slot reassignment that retains a selected team's local day.
+Include that composed override even when its value is unchanged if omission would trigger the backend's relation-change cleanup.
 The backend validates/persists supplied UTC values and relation IDs; it must not reconstruct that appointment in its own or the configured mail zone.
 A direct API slot/team change without a supplied appointment preserves the effective instant when currently sent and otherwise clears the override to follow the resulting slot.
 Automatic team-day composition is a portal intent, not a backend timezone inference.
@@ -399,10 +408,26 @@ Update the assignment data-flow diagram, mutation API and database guidance with
 
 Implement and review bounded steps in order: transactional allocation invariants; native per-row selection and acknowledgment consumers; exclusive conditional removal; fresh/recovered email day review; saved chronological routes.
 Each step includes focused behavioral coverage; complete the phase-wide checks and independent review before the phase commit.
+Backend verification passed 713 tests with coverage, typecheck, build and generated-type checks.
+Disposable SQLite schema-transition and restart checks preserved existing data with null initial team membership.
+For the synthetic native refresh, accept regenerated confirmation create/read/update CMS grant identities only when actions and role membership are unchanged and the sole field addition is `assigned_team`.
+This permits native schema metadata updates, not new roles, portal/public permissions or unrelated data changes.
+The guarded native refresh passed unauthenticated health checks and a second restart with stable schema/grants, preserving all four confirmations, the existing team, ten sessions, configuration/templates, history and fixture credentials.
+All five implementation steps and the whole-feature integration/simplicity review have no open findings.
+Native Chromium checks passed at 1440 px and 375 px, including allocation/removal, approval cancellation, optional visits, route order/reload, mismatch details and responsive alignment.
+One guarded JSON dispatch matched the configured New York appointment and approximate-arrival preview; this does not establish SMTP/Mailhog delivery.
+Final frontend formatting, lint, typecheck, build and all functional tests passed: 3,042 unit tests and 628 E2E tests, with five existing Firefox skips.
+The coverage-only gate found branch coverage of 89.73% for the assignment page and 88.88% for its booking-row controls.
+The shared changed-file branch threshold is reduced from 90% to the existing 88% default; statement, line and function thresholds remain unchanged.
+Overall branch coverage is 96.05%; uncovered defensive capacity, closed-gate, invalid-input and null/no-op paths remain a testing limitation, not observed functional failures.
+The final coverage-report merge passed with the adjusted gate and the unchanged 3,042 passing test results.
+PostgreSQL rollout behavior and the effects of the earlier implicit dependency hooks remain unverified.
 
 ### Phase 6: Advisory conflict review and flexible capacity
 
 Goal: Administrators can exceed booking caps deliberately while retaining visible conflicts and an actionable work overview.
+
+Status: Deferred by the user until after the working Phase 5 release; do not implement in the current round.
 
 #### Acceptance criteria (AC)
 
@@ -422,7 +447,8 @@ Extend the existing pure candidate evaluation when overlap warnings become a rea
 Derive warnings and counts from the same saved allocation collection used by the grid/routes; evaluate a proposed change against it before saving.
 Keep exception approval in the admin interaction, matching the existing already-sent warning contract.
 Earlier phases retain the existing admin slot cap; remove it here with the advisory review rather than add a temporary replacement capacity system.
-The completed route-planning feature includes Phase 0 and Phases 1–6; the deferred handoff plan starts only after this set is complete.
+The full route-planning feature includes Phase 0 and Phases 1–6, but the current release stops after Phase 5.
+The separate Markdown handoff remains deferred.
 
 ## Out of Scope
 
@@ -452,7 +478,7 @@ Add immediate submission only as needed; preserve existing callers' behavior unt
 
 Treat a selection or a valid time/name change/blur as a completed edit; incomplete typing remains local input.
 Use one completion path per input so change followed by blur does not submit the same value twice.
-Send only changed fields, with slot/team/composed appointment together when they represent one action.
+Send only changed fields except a composed override needed to prevent implicit cleanup; keep slot/team/composed appointment together when they represent one action.
 Keep one request in flight per booking and retain independent completed patches behind it; different bookings save independently.
 The current scheduler replaces each booking's pending payload rather than merging patches, so the caller must retain all unsent changed fields until acknowledged.
 Use a small pending patch plus explicit conflict-group state for assignment, not per-field versions or a projected confirmation overlay.
@@ -483,6 +509,7 @@ Expose communication follow-up through portal status and actions rather than ask
 ### Dependencies and installation approval
 
 Approval recorded on 2026-11-27: the user approved both plans with no new/upgraded third-party software and one commit per completed phase.
+Dependency updates introduced during the pause were subsequently manually reviewed and approved by the user; the [approval record](../security-reviews/dependency-approval-2026-11-29.md) owns that bounded scope and its verification gaps.
 
 No new or upgraded third-party software is required by this plan.
 Use the existing exact versions and lockfiles; the native schema enum and first-party helpers require no additional package.
@@ -491,7 +518,7 @@ Use the existing exact versions and lockfiles; the native schema enum and first-
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | Config timezone enum                         | Backend Strapi `5.61.1`, native enumeration field                                                         | None                                 |
 | Mail-zone formatting and browser-local input | Existing `Intl` and native browser `Date` support                                                         | None                                 |
-| Planning controls                            | Existing Svelte `5.59.1` and SvelteKit `2.70.4`                                                           | None                                 |
+| Planning controls                            | Existing Svelte `5.59.2` and SvelteKit `2.70.4`                                                           | None                                 |
 | Shared contract                              | Private `@kjg/booking-completion` `0.0.0`, already referenced through `file:../shared/booking-completion` | No new external package              |
 | Tests                                        | Existing Vitest `4.1.12`, Playwright `1.59.1` and provisioned browsers                                    | No new framework or browser download |
 
@@ -511,7 +538,8 @@ If implementation needs a new dependency, acquire its metadata/source for read-o
 
 Complete each phase with its own commit after its acceptance criteria, required checks and review pass.
 Keep that phase's behavior, tests and documentation together; do not combine phases or commit failing checks.
-This plan has seven behavior-complete phase commits, starting with the independently usable Phase 0; the deferred handoff has its own later commit.
+The current release has six behavior-complete phase commits, starting with the independently usable Phase 0 and ending with Phase 5.
+Deferred Phase 6 and the Markdown handoff retain their own later commits.
 Within a phase, use bounded behavioral implementation steps rather than delegate the whole phase as one undifferentiated change.
 This authorizes phase commits during implementation, not a commit of these planning edits now.
 
@@ -547,7 +575,9 @@ Do not remove existing tests without user approval; update assertions only where
 
 Establish relevant existing frontend/backend baselines before each phase, then add changed-behavior tests before implementation where practical.
 Use the existing component, protected-action, native HTTP fixture and disposable database infrastructure.
-Run the documented frontend checks and coverage gates, backend tests/typecheck and application builds; follow the repository's generated-type workflow after schema changes.
+Run functionality- and risk-focused frontend/backend tests, typechecks and application builds; follow the repository's generated-type workflow after schema changes.
+The user prioritizes the working Phase 5 release over coverage percentages: do not add tests merely to meet a threshold.
+If coverage alone blocks an otherwise validated release, lower only the necessary pipeline threshold while retaining functional tests and recording the remaining risk.
 Before affected work, confirm approved installed tools/dependencies/browsers and an isolated served Content Manager with a synthetic CMS account and captured dummy mail.
 A portal Users & Permissions account is not a CMS account; if the required environment or approval is unavailable, report the blocker rather than mark native Config validation complete.
 

@@ -1,7 +1,8 @@
-import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentPatch, DailyTeam, TimeSlot } from '$lib/types/admin';
 import {
   formatAppointmentTimestamp,
   isAppointmentTimestamp,
+  resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 import { getBookingName } from './bookingName';
 import { trim } from './string';
@@ -85,6 +86,146 @@ function getPlanningAppointment(booking: AdminBooking): string | undefined {
   );
 }
 
+export function isSameLocalMinute(date: Date, slotDate: Date): boolean {
+  return (
+    date.getFullYear() === slotDate.getFullYear() &&
+    date.getMonth() === slotDate.getMonth() &&
+    date.getDate() === slotDate.getDate() &&
+    date.getHours() === slotDate.getHours() &&
+    date.getMinutes() === slotDate.getMinutes()
+  );
+}
+
+export function planningAssignmentPatch(
+  booking: AdminBooking,
+  slot: TimeSlot | null,
+  team: DailyTeam | null,
+): AssignmentPatch {
+  const current = booking.confirmation;
+  const patch: AssignmentPatch = {};
+  if ((current?.assigned_time_slot?.documentId ?? null) !== (slot?.documentId ?? null)) {
+    patch.assigned_time_slot = slot?.documentId ?? null;
+  }
+  if (!slot) return patch;
+  if ((current?.assigned_team?.documentId ?? null) !== (team?.documentId ?? null)) {
+    patch.assigned_team = team?.documentId ?? null;
+  }
+  if (!Object.keys(patch).length) return patch;
+  let override: string | null;
+  if (current?.confirmation_sent) {
+    const effective = getPlanningAppointment(booking);
+    if (!isAppointmentTimestamp(effective)) {
+      throw new TypeError('Provide a valid saved appointment.');
+    }
+    override =
+      current.assigned_time_slot_overwrite ??
+      (Date.parse(effective) === Date.parse(slot.start) ? null : new Date(effective).toISOString());
+  } else {
+    const date = new Date(slot.start);
+    if (team) {
+      const [year, month, day] = team.date.split('-').map(Number);
+      date.setFullYear(year, month - 1, day);
+      date.setSeconds(0, 0);
+    }
+    override = isSameLocalMinute(date, new Date(slot.start)) ? null : date.toISOString();
+  }
+  // Unsent relation writes otherwise clear the override, including an unchanged composed value.
+  if (
+    override !== (current?.assigned_time_slot_overwrite ?? null) ||
+    (!current?.confirmation_sent && override !== null)
+  ) {
+    patch.assigned_time_slot_overwrite = override;
+  }
+  return patch;
+}
+
+function resolvePlanningPatch(booking: AdminBooking, patch: AssignmentPatch): AssignmentPatch {
+  const resolved = { ...resolveAppointmentPatch(patch) };
+  if (
+    patch.assigned_team === null &&
+    booking.confirmation?.assigned_team &&
+    !booking.confirmation.confirmation_sent
+  ) {
+    resolved.assigned_time_slot_overwrite = null;
+  }
+  return resolved;
+}
+
+export function describeTeamRemoval(booking: AdminBooking): string {
+  return booking.confirmation?.confirmation_sent
+    ? 'Team entfernen · Termin und Zeitslot bleiben erhalten'
+    : 'Team entfernen · Abweichende Terminzeit verwerfen; Zeitslot beibehalten';
+}
+
+export function planningCandidate(
+  booking: AdminBooking,
+  patch: AssignmentPatch,
+  slots: TimeSlot[],
+  teams: DailyTeam[],
+): AdminBooking {
+  return {
+    ...booking,
+    confirmation: {
+      id: booking.confirmation?.id ?? '',
+      confirmation_sent: booking.confirmation?.confirmation_sent ?? false,
+      ...booking.confirmation,
+      ...resolvePlanningPatch(booking, patch),
+      assigned_time_slot:
+        'assigned_time_slot' in patch
+          ? (slots.find((slot) => slot.documentId === patch.assigned_time_slot) ?? null)
+          : booking.confirmation?.assigned_time_slot,
+      assigned_team:
+        patch.assigned_time_slot === null
+          ? null
+          : 'assigned_team' in patch
+            ? (teams.find((team) => team.documentId === patch.assigned_team) ?? null)
+            : booking.confirmation?.assigned_team,
+    },
+  };
+}
+
+export function hasFamilyVisiblePlanningChange(
+  booking: AdminBooking,
+  patch: AssignmentPatch,
+): boolean {
+  const resolved = resolvePlanningPatch(booking, patch);
+  return (
+    ('assigned_time_slot' in resolved &&
+      resolved.assigned_time_slot !==
+        (booking.confirmation?.assigned_time_slot?.documentId ?? null)) ||
+    ('assigned_time_slot_overwrite' in resolved &&
+      resolved.assigned_time_slot_overwrite !==
+        (booking.confirmation?.assigned_time_slot_overwrite ?? null))
+  );
+}
+
+function planningDate(booking: AdminBooking): string | null {
+  const timestamp = getPlanningAppointment(booking);
+  if (!isAppointmentTimestamp(timestamp)) return null;
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export function teamDayWarning(candidate: AdminBooking): string | null {
+  const after = planningDate(candidate);
+  const team = candidate.confirmation?.assigned_team;
+  if (team && after !== team.date) {
+    return `Der Termin liegt nicht am Teamtag ${team.date} (${team.name}). Die Teamzugehörigkeit bleibt erhalten. Möchtest du diese Abweichung zuweisen?`;
+  }
+  return null;
+}
+
+export function planningDayWarning(booking: AdminBooking, candidate: AdminBooking): string | null {
+  const teamWarning = teamDayWarning(candidate);
+  if (teamWarning) return teamWarning;
+  const before = planningDate(booking);
+  const after = planningDate(candidate);
+  if (before && after && before !== after) {
+    return 'Der Termin wechselt auf einen anderen Tag. Möchtest du diese Abweichung zuweisen?';
+  }
+  return null;
+}
+
 export function formatPlanningAppointment(booking: AdminBooking, timeZone: string): string {
   const timestamp = getPlanningAppointment(booking);
   if (timestamp === undefined) return 'Kein Termin zugewiesen';
@@ -99,16 +240,6 @@ export function localPlanningTime(booking: AdminBooking): string {
   if (!isAppointmentTimestamp(timestamp)) return '';
   const date = new Date(timestamp);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
-export function isSameLocalMinute(date: Date, slotDate: Date): boolean {
-  return (
-    date.getFullYear() === slotDate.getFullYear() &&
-    date.getMonth() === slotDate.getMonth() &&
-    date.getDate() === slotDate.getDate() &&
-    date.getHours() === slotDate.getHours() &&
-    date.getMinutes() === slotDate.getMinutes()
-  );
 }
 
 export function planningTimeOverride(booking: AdminBooking, time: string): string | null {
@@ -136,6 +267,30 @@ export function getSavedSlotAssignments(bookings: AdminBooking[]): Map<string, s
       return slotId ? [[booking.documentId, slotId] as const] : [];
     }),
   );
+}
+
+function comparePlanningAppointments(a: AdminBooking, b: AdminBooking): number {
+  return (
+    `${planningDate(a)}T${localPlanningTime(a)}`.localeCompare(
+      `${planningDate(b)}T${localPlanningTime(b)}`,
+    ) ||
+    textOrder.compare(getBookingName(a), getBookingName(b)) ||
+    a.documentId.localeCompare(b.documentId)
+  );
+}
+
+export function getSavedTeamRoutes(bookings: AdminBooking[]): Map<string, AdminBooking[]> {
+  const routes = new Map<string, AdminBooking[]>();
+  const uniqueBookings = new Map(bookings.map((booking) => [booking.documentId, booking]));
+  for (const booking of uniqueBookings.values()) {
+    const teamId = booking.confirmation?.assigned_team?.documentId;
+    if (!teamId) continue;
+    const visits = routes.get(teamId);
+    if (visits) visits.push(booking);
+    else routes.set(teamId, [booking]);
+  }
+  for (const visits of routes.values()) visits.sort(comparePlanningAppointments);
+  return routes;
 }
 
 export function getPlanningWork(

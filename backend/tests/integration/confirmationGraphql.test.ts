@@ -52,6 +52,9 @@ describe("Confirmation GraphQL ownership boundary", () => {
       // Arrange
       const app = await fixture.load();
       await seedRecords(app);
+      const team = await app.documents("api::team.team").create({
+        data: { name: "Portal team", date: "2026-12-07" },
+      });
       const config = await app.documents("api::config.config").findFirst();
       const savedConfig = await app.documents("api::config.config").update({
         documentId: config.documentId,
@@ -107,7 +110,7 @@ describe("Confirmation GraphQL ownership boundary", () => {
       for (const url of [
         "/api/users/me?populate=role",
         "/api/auth/sessions",
-        "/api/bookings?populate[contact_person]=true&populate[location]=true&populate[children]=true&populate[time_slots]=true&populate[confirmation][populate][assigned_time_slot]=true",
+        "/api/bookings?populate[contact_person]=true&populate[location]=true&populate[children]=true&populate[time_slots]=true&populate[confirmation][populate][assigned_time_slot]=true&populate[confirmation][populate][assigned_team]=true",
         "/api/time-slots",
         "/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline",
       ]) {
@@ -144,6 +147,7 @@ describe("Confirmation GraphQL ownership boundary", () => {
           confirmation: {
             documentId: booking.confirmation.documentId,
             assigned_time_slot: { documentId: original.slots[0].documentId },
+            assigned_team: null,
           },
         })),
       });
@@ -169,6 +173,7 @@ describe("Confirmation GraphQL ownership boundary", () => {
             data: {
               booking: booking.documentId,
               assigned_time_slot: original.slots[1].documentId,
+              assigned_team: team.documentId,
             },
           },
         ],
@@ -204,6 +209,11 @@ describe("Confirmation GraphQL ownership boundary", () => {
         data: {
           documentId: booking.confirmation.documentId,
           assigned_time_slot: { documentId: original.slots[1].documentId },
+          assigned_team: {
+            documentId: team.documentId,
+            name: team.name,
+            date: team.date,
+          },
         },
       });
       expect(
@@ -214,6 +224,11 @@ describe("Confirmation GraphQL ownership boundary", () => {
         data: {
           documentId: booking.confirmation.documentId,
           additional_hint_text: "Saved through PUT",
+          assigned_team: {
+            documentId: team.documentId,
+            name: team.name,
+            date: team.date,
+          },
         },
       });
       expect(
@@ -252,6 +267,78 @@ describe("Confirmation GraphQL ownership boundary", () => {
       expect(after.history.at(-1).change).toMatchObject({
         actor: { id: user.id },
       });
+
+      // Arrange
+      const writeActions = ["create", "update"].map(
+        (action) => `${confirmationUid}.${action}`,
+      );
+      const ordinaryRole = await app.db
+        .query("plugin::users-permissions.role")
+        .findOne({
+          where: { type: "authenticated" },
+        });
+      const publicRole = await app.db
+        .query("plugin::users-permissions.role")
+        .findOne({
+          where: { type: "public" },
+        });
+      for (const grantedRole of [ordinaryRole, publicRole]) {
+        for (const action of writeActions) {
+          await app.db.query("plugin::users-permissions.permission").create({
+            data: { role: grantedRole.id, action },
+          });
+        }
+      }
+      const ordinaryUser = await app
+        .plugin("users-permissions")
+        .service("user")
+        .add({
+          username: "allocation-ordinary",
+          email: "allocation-ordinary@example.invalid",
+          password,
+          provider: "local",
+          confirmed: true,
+          blocked: false,
+          role: ordinaryRole.id,
+        });
+      const ordinaryToken = await app
+        .plugin("users-permissions")
+        .service("jwt")
+        .issue({
+          id: ordinaryUser.id,
+        });
+      const serviceToken = await app
+        .service("admin::api-token-content-api")
+        .create({
+          name: "Adversarial allocation token",
+          type: "custom",
+          lifespan: null,
+          permissions: writeActions,
+        });
+      const beforeRejected = await readRecords(app);
+      // Act
+      for (const [token, status] of [
+        ["", 401],
+        [ordinaryToken, 403],
+        [serviceToken.accessKey, 401],
+      ] as const) {
+        for (const method of ["POST", "PUT"]) {
+          const rejected = await authenticatedContext(app, token);
+          rejected.method = method;
+          rejected.url = `/api/booking-confirmations${method === "PUT" ? `/${booking.confirmation.documentId}` : ""}`;
+          rejected.request.body = {
+            data: {
+              ...(method === "POST" ? { booking: booking.documentId } : {}),
+              assigned_time_slot: original.slots[1].documentId,
+              assigned_team: team.documentId,
+            },
+          };
+          await route(rejected, async () => {});
+          // Assert
+          expect(rejected.status).toBe(status);
+          expect(await readRecords(app)).toEqual(beforeRejected);
+        }
+      }
 
       // Act
       const refresh = await authenticatedContext(app, "");
@@ -440,6 +527,15 @@ describe("Confirmation GraphQL ownership boundary", () => {
       });
       expect(introspection.errors).toBeUndefined();
       expect(introspection.data.__type).toBeNull();
+      const confirmationFields = await graphql({
+        schema,
+        source: '{ __type(name: "BookingConfirmation") { fields { name } } }',
+        contextValue,
+      });
+      expect(confirmationFields.errors).toBeUndefined();
+      expect(
+        confirmationFields.data.__type.fields.map(({ name }) => name),
+      ).not.toContain("assigned_team");
 
       // Act
       const reads = await graphql({
