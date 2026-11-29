@@ -163,37 +163,50 @@ afterAll(async () => {
 });
 
 describe('admin authentication routes', () => {
-  it('Login_VerifiedAdmin_Expect_IndependentRoleLookupAndBoundedPrivateCookies', async () => {
-    // Arrange
-    const request = event({}, '/admin/login');
-    exchanges.push(
-      {
-        path: '/api/auth/local',
-        method: 'POST',
-        result: { jwt: accessToken, refreshToken, user: { ...user, role: undefined } },
-      },
-      { path: '/api/users/me?populate=role', bearer: accessToken, result: user },
-      currentSessionListing,
-    );
-    // Act
-    await expect(
-      login.default(request as Parameters<typeof login.default>[0]),
-    ).rejects.toMatchObject({ status: 303, location: '/admin' });
-    // Assert
-    expect(request.cookies.set).toHaveBeenCalledWith(
-      'auth_token',
-      accessToken,
-      expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict', maxAge: 600 }),
-    );
-    expect(request.cookies.set).toHaveBeenCalledWith(
-      'auth_refresh',
-      refreshToken,
-      expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict', maxAge: 86400 }),
-    );
-    for (const [, , options] of vi.mocked(request.cookies.set).mock.calls) {
-      expect(options).not.toHaveProperty('domain');
-    }
-  });
+  it.each([
+    { accessLifetime_s: 600, accessMaxAge_s: 600 },
+    { accessLifetime_s: 86400, accessMaxAge_s: 86400 },
+    { accessLifetime_s: 172800, accessMaxAge_s: 86400 },
+  ])(
+    'Login_VerifiedAdmin%j_Expect_IndependentRoleLookupAndBoundedPrivateCookies',
+    async ({ accessLifetime_s, accessMaxAge_s }) => {
+      // Arrange
+      const request = event({}, '/admin/login');
+      const nativeAccessToken = token(accessLifetime_s);
+      exchanges.push(
+        {
+          path: '/api/auth/local',
+          method: 'POST',
+          result: { jwt: nativeAccessToken, refreshToken, user: { ...user, role: undefined } },
+        },
+        { path: '/api/users/me?populate=role', bearer: nativeAccessToken, result: user },
+        { ...currentSessionListing, bearer: nativeAccessToken },
+      );
+      // Act
+      await expect(
+        login.default(request as Parameters<typeof login.default>[0]),
+      ).rejects.toMatchObject({ status: 303, location: '/admin' });
+      // Assert
+      expect(request.cookies.set).toHaveBeenCalledWith(
+        'auth_token',
+        nativeAccessToken,
+        expect.objectContaining({
+          path: '/',
+          httpOnly: true,
+          sameSite: 'strict',
+          maxAge: accessMaxAge_s,
+        }),
+      );
+      expect(request.cookies.set).toHaveBeenCalledWith(
+        'auth_refresh',
+        refreshToken,
+        expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict', maxAge: 86400 }),
+      );
+      for (const [, , options] of vi.mocked(request.cookies.set).mock.calls) {
+        expect(options).not.toHaveProperty('domain');
+      }
+    },
+  );
 
   it('Layout_ExpiredAccess_Expect_TransparentRefreshAndSanitizedUser', async () => {
     // Arrange

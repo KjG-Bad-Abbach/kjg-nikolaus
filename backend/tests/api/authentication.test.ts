@@ -106,7 +106,7 @@ interface AuthFixture {
   user: { id: number; email: string };
 }
 
-function createFixture(): AuthFixture {
+function createFixture(configured: typeof candidateConfig): AuthFixture {
   const records = new Map<string, SessionRecord>();
   const sessionQuery = {
     create: vi.fn(async ({ data }) => {
@@ -172,9 +172,6 @@ function createFixture(): AuthFixture {
       return matches ? structuredClone(user) : null;
     }),
   };
-  const configured = createPlugins({
-    env: (_key: string, fallback: unknown): unknown => fallback,
-  })["users-permissions"].config;
   const config = {
     ...nativeDefaults,
     ...configured,
@@ -295,45 +292,65 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
     vi.useRealTimers();
   });
 
-  it("callback_ValidCredentials_Expect_NativeTokensAndVerifiedSessionIdentity", async () => {
-    // Arrange
-    const fixture = createFixture();
+  it.each([
+    { name: "ShortTokenFixture", config: candidateConfig, accessLifespan_s },
+    {
+      name: "ApprovedPluginConfig",
+      config: createPlugins({
+        env: (_key: string, fallback: unknown): unknown => fallback,
+      })["users-permissions"].config,
+      accessLifespan_s: 86400,
+    },
+  ])(
+    "callback_ValidCredentials_Expect_NativeTokensAndVerifiedSessionIdentity_$name",
+    async ({ config, accessLifespan_s }) => {
+      // Arrange
+      const fixture = createFixture(config);
 
-    // Act
-    const tokens = await login(fixture, "login-one");
-    const { ctx, result } = await authenticate(tokens.jwt);
-    await fixture.auth.getSessions(ctx);
+      // Act
+      const tokens = await login(fixture, "login-one");
+      const { ctx, result } = await authenticate(tokens.jwt);
+      await fixture.auth.getSessions(ctx);
 
-    // Assert
-    expect(require("@strapi/strapi/package.json").version).toBe("5.61.1");
-    expect(
-      pluginRequire("@strapi/plugin-users-permissions/package.json").version,
-    ).toBe("5.61.1");
-    expect(tokens.user.id).toBe(fixture.user.id);
-    expect(tokens.user).not.toHaveProperty("password");
-    expect(result.authenticated).toBe(true);
-    expect(jwt.decode(tokens.jwt).exp - jwt.decode(tokens.jwt).iat).toBe(
-      accessLifespan_s,
-    );
-    expect(ctx.send).toHaveBeenCalledWith({
-      data: [
-        {
-          id: ctx.state.session.id,
-          deviceId: "login-one",
-          current: true,
-          loginAt: loginAt.toISOString(),
-          lastActiveAt: loginAt.toISOString(),
-          deviceName: undefined,
-        },
-      ],
-    });
-    expect(await fixture.sessions.validateRefreshToken(tokens.jwt)).toEqual({
-      isValid: false,
-    });
-    expect((await authenticate(tokens.refreshToken)).result.authenticated).toBe(
-      false,
-    );
-  });
+      // Assert
+      expect(require("@strapi/strapi/package.json").version).toBe("5.61.1");
+      expect(
+        pluginRequire("@strapi/plugin-users-permissions/package.json").version,
+      ).toBe("5.61.1");
+      expect(tokens.user.id).toBe(fixture.user.id);
+      expect(tokens.user).not.toHaveProperty("password");
+      expect(result.authenticated).toBe(true);
+      expect(jwt.decode(tokens.jwt).exp - jwt.decode(tokens.jwt).iat).toBe(
+        accessLifespan_s,
+      );
+      expect(ctx.send).toHaveBeenCalledWith({
+        data: [
+          {
+            id: ctx.state.session.id,
+            deviceId: "login-one",
+            current: true,
+            loginAt: loginAt.toISOString(),
+            lastActiveAt: loginAt.toISOString(),
+            deviceName: undefined,
+          },
+        ],
+      });
+      expect(await fixture.sessions.validateRefreshToken(tokens.jwt)).toEqual({
+        isValid: false,
+      });
+      expect(
+        (await authenticate(tokens.refreshToken)).result.authenticated,
+      ).toBe(false);
+      vi.setSystemTime(
+        loginAt.getTime() + (accessLifespan_s - 1) * millisecondsPerSecond,
+      );
+      expect((await authenticate(tokens.jwt)).result.authenticated).toBe(true);
+      vi.setSystemTime(
+        loginAt.getTime() + accessLifespan_s * millisecondsPerSecond,
+      );
+      expect((await authenticate(tokens.jwt)).result.authenticated).toBe(false);
+    },
+  );
 
   it.each([
     {
@@ -353,7 +370,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
       },
     },
   ])(
-    "plugins_AuthenticationConfig_$name_Expect_ApprovedNativeRefreshLifetimes",
+    "plugins_AuthenticationConfig_Expect_ApprovedNativeRefreshLifetimes_$name",
     ({ smtpEnv, expectedAuth }) => {
       // Arrange
       const env = (key: string, fallback: unknown): unknown =>
@@ -363,7 +380,13 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
       const plugins = createPlugins({ env });
 
       // Assert
-      expect(plugins["users-permissions"].config).toEqual(candidateConfig);
+      expect(plugins["users-permissions"].config).toEqual({
+        ...candidateConfig,
+        sessions: {
+          ...candidateConfig.sessions,
+          accessTokenLifespan: 86400,
+        },
+      });
       expect(plugins.email.config.providerOptions.auth).toEqual(expectedAuth);
     },
   );
@@ -372,7 +395,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
     "callback_%s_Expect_NoSessionCreated",
     async (failure) => {
       // Arrange
-      const fixture = createFixture();
+      const fixture = createFixture(candidateConfig);
       const ctx = createContext(
         {
           identifier:
@@ -397,7 +420,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
 
   it("refresh_Rotation_Expect_AbsoluteDeadlineRetainedAndSequentialReplayRejected", async () => {
     // Arrange
-    const fixture = createFixture();
+    const fixture = createFixture(candidateConfig);
     const tokens = await login(fixture, "login-one");
     const initial = await authenticate(tokens.jwt);
     await fixture.auth.getSessions(initial.ctx);
@@ -464,7 +487,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
     "%s_ForgedSignature_Expect_RejectedWithoutNewSessionOrCredentials",
     async (type) => {
       // Arrange
-      const fixture = createFixture();
+      const fixture = createFixture(candidateConfig);
       const tokens = await login(fixture, "real-login");
       const nativeToken = type === "access" ? tokens.jwt : tokens.refreshToken;
       const forged = jwt.sign(jwt.decode(nativeToken), "different-test-secret");
@@ -489,7 +512,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
     "refresh_%sDeadline_Expect_RefreshRejectedButRecentAccessRemainsValid",
     async (deadline) => {
       // Arrange
-      const fixture = createFixture();
+      const fixture = createFixture(candidateConfig);
       let tokens = await login(fixture, "expiring-login");
       const beforeDeadline_s = 1;
       const refreshInterval_s = idleLifespan_s / 2;
@@ -585,7 +608,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
 
   it("refresh_OverlappingDatabaseSnapshots_Expect_TwoIndependentlyUsableChildren", async () => {
     // Arrange
-    const fixture = createFixture();
+    const fixture = createFixture(candidateConfig);
     const tokens = await login(fixture, "forked-login");
 
     // Act
@@ -624,7 +647,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
 
   it("logout_ExplicitVerifiedDevice_Expect_OnlyThatLoginRemovedAndAccessStillValid", async () => {
     // Arrange
-    const fixture = createFixture();
+    const fixture = createFixture(candidateConfig);
     const first = await login(fixture, "login-one");
     const other = await login(fixture, "login-two");
     const rotated = await refresh(fixture, first.refreshToken);
@@ -662,7 +685,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
 
   it("logout_DatabaseFailure_Expect_OkResponseDespiteSessionRemaining", async () => {
     // Arrange
-    const fixture = createFixture();
+    const fixture = createFixture(candidateConfig);
     const tokens = await login(fixture, "failed-cleanup");
     const { ctx } = await authenticate(tokens.jwt);
     ctx.request.body = { deviceId: "failed-cleanup" };
@@ -694,7 +717,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
     "%s_MissingAuthentication_Expect_UnauthorizedWithoutDatabaseAccess",
     async (action) => {
       // Arrange
-      const fixture = createFixture();
+      const fixture = createFixture(candidateConfig);
       const ctx = createContext({ deviceId: "untrusted" }, "");
 
       // Act
@@ -714,7 +737,7 @@ describe("Strapi 5.61.1 native authentication compatibility", () => {
       const app = new Koa();
       const socketIp = connection === "direct" ? "192.0.2.10" : "192.0.2.20";
       const store = new Stores.Memory();
-      const fixture = createFixture();
+      const fixture = createFixture(candidateConfig);
       const middleware = createRateLimit({ store }, { strapi: fixture.strapi });
       const next = vi.fn(async () => undefined);
       const maximumAttempts = 10;

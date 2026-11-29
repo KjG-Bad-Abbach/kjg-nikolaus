@@ -207,3 +207,31 @@ As an administrator I want to configure email timezones beyond the initial 20 so
 - **Given:** Existing configured zones, saved UTC appointments and team calendar labels.
   - **When:** Expanded support is introduced and the application restarts.
   - **Then:** Existing values and defaults remain unchanged; invalid or runtime-unsupported zones still produce actionable errors rather than silent substitution.
+
+<a id="fu-011"></a>
+
+# Bug Description
+
+- **FU-011 — Diagnose early admin logout and restore short-lived access tokens**
+- **Status:** Diagnosis pending; temporary 24-hour access-token workaround implemented in source.
+- **Source:** [Backend authentication configuration](../backend/config/plugins.ts) and [portal authentication handling](../frontend/src/lib/server/adminAuth.ts).
+
+## Steps to reproduce
+
+- Use the original ten-minute access-token lifetime in an isolated fixture, sign in with a synthetic portal administrator and continue editing across that lifetime.
+- Trigger a protected save or navigation and inspect secret-free refresh, verification and cookie outcomes.
+
+## Faulty behaviour
+
+- The user reports a new login being required after approximately ten minutes despite the configured 24-hour refresh inactivity window.
+- The exact cause remains unconfirmed; failed refresh or verification currently clears both authentication cookies.
+- The temporary workaround increases access-token and frontend cookie limits to 24 hours, increasing the validity window of a stolen bearer token without repairing refresh.
+- Restart the backend and reload the frontend's server code, then sign in again to receive the new limits; existing tokens retain their original expiry.
+
+## Expected behaviour
+
+- Identify and reproduce the actual refresh/session/cookie failure using existing authentication infrastructure.
+- Restore transparent renewal during normal editing while preserving authorization, explicit logout, revocation and fail-closed behavior.
+- Add focused regression coverage for the reproduced failure, including concurrent requests only if relevant to its cause.
+- Restore the ten-minute access-token lifetime and matching frontend cookie limit after verifying the fix.
+- Retain the existing 24-hour refresh inactivity and seven-day absolute session limits unless separately approved.

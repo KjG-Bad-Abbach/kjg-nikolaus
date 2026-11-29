@@ -215,6 +215,10 @@ Artifact-only tests copy `build/`, `package.json`, and the entrypoint without de
 ## Native sessions have bounded guarantees
 
 Use the approved [authentication contract](../tasks/0005-admin-booking-management.md#authentication-and-time-zone-contracts) for lifetimes, cookie policy, cleanup scope, and failure handling; [route planning](../tasks/0014-route-planning-and-team-assignment.md#phase-1-email-timezone-and-browser-mismatch-notice) owns the current mail-zone contract.
+The temporary [FU-011](../tasks/follow-ups.md#fu-011) exception sets backend access-token issuance and the frontend access-cookie cap to 24 hours (86,400 seconds); the cookie never outlives its token.
+This workaround increases bearer-token exposure, does not fix refresh, and leaves the 24-hour refresh inactivity and seven-day absolute session bounds unchanged.
+Activation requires updated backend/frontend services and a fresh login; existing tokens retain their original expiry.
+FU-011 remains open to diagnose refresh and restore short-lived access tokens.
 Native idle activity means successful refresh-token rotation, not continuous user presence.
 Already-issued access tokens remain independently valid until their expiry after logout or refresh-session expiry.
 Concurrent native refreshes can reject a request or create additional records; there is no custom cross-request rotation coordinator.
