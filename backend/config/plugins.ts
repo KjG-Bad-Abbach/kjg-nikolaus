@@ -1,4 +1,5 @@
-const accessTokenLifespan_s = 600;
+// Temporary early-logout workaround; restore short-lived access tokens through FU-011.
+const accessTokenLifespan_s = 86400;
 const idleRefreshTokenLifespan_s = 86400;
 const maxRefreshTokenLifespan_s = 604800;
 

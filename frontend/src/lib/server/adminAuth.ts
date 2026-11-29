@@ -10,7 +10,7 @@ export type AdminAuthentication =
   | { status: 'unauthenticated' | 'forbidden' };
 type NativeTokens = { jwt: string; refreshToken: string };
 type NativeSession = { deviceId?: string; current: boolean; loginAt?: unknown };
-const accessLifetime_s = 600;
+const accessLifetime_s = 86400;
 const refreshIdleLifetime_s = 86400;
 const refreshAbsoluteLifetime_s = 604800;
 const millisecondsPerSecond = 1000;
