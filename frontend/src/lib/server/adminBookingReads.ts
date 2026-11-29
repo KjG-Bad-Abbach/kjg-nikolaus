@@ -1,8 +1,9 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { hasMissingConfirmationTemplates } from '@kjg/booking-completion/email';
+import { isCalendarDate } from '@kjg/booking-completion/appointment';
 import { getServerApiConfig } from '$lib/server/config';
 import { adminRequestOptions, requireAdmin } from '$lib/server/adminAuth';
-import type { AdminBooking, InventoryTimeSlot, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, DailyTeam, InventoryTimeSlot, TimeSlot } from '$lib/types/admin';
 import { compareTimeSlotStarts, withDocumentIdentity } from '$lib/utils/bookingInventory';
 import { collectPages } from '$lib/utils/pagination';
 
@@ -50,6 +51,14 @@ function normalizeSlot(value: unknown): TimeSlot & { id: string } {
   const slot = documentRecord(value);
   if (!validDate(slot.start) || !validDate(slot.end)) throw new Error('Invalid time slot');
   return { ...slot, start: slot.start, end: slot.end };
+}
+
+export function normalizeTeam(value: unknown): DailyTeam {
+  const team = documentRecord(value);
+  if (typeof team.name !== 'string' || !team.name.trim() || !isCalendarDate(team.date)) {
+    throw new Error('Invalid daily team');
+  }
+  return { documentId: team.documentId, name: team.name.trim(), date: team.date };
 }
 
 function normalizeInventorySlot(slot: TimeSlot): InventoryTimeSlot {
@@ -233,6 +242,15 @@ export async function readAdminTimeSlots(context: AdminReadContext): Promise<Tim
     normalizeSlot,
   );
   return slots.sort(compareTimeSlotStarts);
+}
+
+export async function readAdminTeams(context: AdminReadContext): Promise<DailyTeam[]> {
+  return readCollection(
+    context,
+    'teams',
+    new URLSearchParams({ sort: 'documentId:asc' }),
+    normalizeTeam,
+  );
 }
 
 export async function readAdminTimeSlotInventory(

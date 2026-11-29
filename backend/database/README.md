@@ -31,6 +31,7 @@ All unrelated booking, relation, sent-status and raw history data must remain un
 
 [Provisioning](../src/provisioning.ts) runs from the application bootstrap and keeps Config, token and grant writes in one transaction.
 Its Admin-role and `Booking frontend` token allowlists are authoritative; the Public Config grant remains additive.
+Daily-team provisioning extends only the portal Admin role with `api::team.team.find`, `create`, `update` and `delete`; the managed public token scope remains unchanged.
 Test grant additions and removals, restart idempotency and rollback without changing users, role assignments or existing token keys.
 Authentication changes can invalidate sessions; preserve user records, password hashes and signing secrets rather than recreating accounts.
 Keep account and deployment setup instructions in the [project setup guide](../../README.md#set-up-the-svelte-admin-portal).
@@ -48,6 +49,24 @@ Confirmation operations reject missing, unlisted or runtime-unsupported values w
 Clients must refresh configuration and preview after a timezone change; browser-local page dates and inputs keep their existing behavior.
 The [persistence tests](../tests/integration/persistence.test.ts) exercise native document/Content Manager validation, public Config exposure, missing-value backfill and valid-value/timestamp preservation across restart.
 
+## Daily teams add an empty native collection
+
+The [team schema](../src/api/team/content-types/team/schema.json) adds a native `teams` collection with document identity, required string `name`, required calendar `date` and `draftAndPublish: false`.
+It adds no relations or membership fields and requires no custom migration for the additive empty collection.
+Existing bookings and confirmations remain unchanged.
+Dates are fixed calendar labels, not timestamp instants.
+The [team API contract](../API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) owns REST validation, authorization, pagination and GraphQL restrictions.
+
+Restart Strapi after adding the schema so native schema synchronization registers the collection.
+Regenerate schema typings with the command below before checking consumers; do not edit generated types manually.
+Verify startup and a second restart preserve team document IDs, names and dates alongside existing domain data, Config, users and sessions.
+Review the four intentional portal Admin grant additions separately; public/ordinary-role grants and managed token permissions must not expand.
+
+Team writes share the [Config-row lock owner](../src/utils/planningConfig.ts) with confirmation assignment and commit inside a transaction.
+They fail closed unless the current time is strictly after a valid planning deadline; reads do not require an open planning gate.
+Disposable SQLite coverage cannot establish PostgreSQL row-lock serialization or deployed upgrade safety.
+PostgreSQL schema preservation and concurrent team/assignment locking remain unverified rollout checks.
+
 ## Verify changes with the disposable tests
 
 Run from `backend/`:
@@ -56,6 +75,7 @@ Run from `backend/`:
 pnpm exec vitest run tests/integration/relationTransition.test.ts --pool=forks --maxWorkers=1
 pnpm exec vitest run tests/integration/appointmentTransition.test.ts --pool=forks --maxWorkers=1
 pnpm exec vitest run tests/integration/persistence.test.ts --pool=forks --maxWorkers=1
+pnpm exec vitest run tests/integration/teams.test.ts tests/integration/confirmationGraphql.test.ts --pool=forks --maxWorkers=1
 pnpm test
 pnpm exec tsc --noEmit --incremental false
 ```
@@ -70,6 +90,10 @@ The [test harness](../tests/integration/disposableStrapi.ts) uses disposable SQL
 Its external-effect guards are application-level checks, not an OS sandbox.
 Set `TMPDIR` to a writable scratch directory if your environment requires one.
 Follow the [testing standards](../../docs/TESTING_STANDARDS.md) when extending coverage.
+
+[Team integration coverage](../tests/integration/teams.test.ts) exercises routed CRUD and native authentication/permissions, fixed-date and trimmed-name validation, paginated reads before the deadline, strict write boundaries, transaction rollback, bounded failures and restart preservation.
+[GraphQL coverage](../tests/integration/confirmationGraphql.test.ts) exercises the disabled team read/write surface and existing confirmation mutation restrictions despite native grants.
+These describe test behavior, not completed verification or release approval.
 
 ## Rehearse upgrades with a compatible baseline
 

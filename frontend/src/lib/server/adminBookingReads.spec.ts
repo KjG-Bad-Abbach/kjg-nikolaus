@@ -8,6 +8,7 @@ import {
   readAdminBookings,
   readAdminTimeSlots,
   readAdminTimeSlotInventory,
+  readAdminTeams,
 } from './adminBookingReads';
 
 const origin = 'https://admin-api.test';
@@ -317,6 +318,69 @@ describe('readAdminBookings', () => {
 });
 
 describe('admin read companions', () => {
+  it('ReadAdminTeams_NativePages_Expect_CompleteDocumentIdentitiesAndSanitizedCalendarLabels', async () => {
+    // Arrange
+    const teams = [
+      { id: 42, documentId: 'team-a', name: ' North ', date: '2026-12-06', private: 'secret' },
+      { id: 43, documentId: 'team-b', name: 'North', date: '2026-12-07' },
+    ];
+    const readContext = context(
+      teams.map((team, index) => Response.json(page([team], index + 1, 1, 2))),
+    );
+    // Act
+    const result = await readAdminTeams(readContext);
+    // Assert
+    expect(result).toEqual(
+      teams.map(({ documentId, name, date }) => ({ documentId, name: name.trim(), date })),
+    );
+    expect(readContext.fetch).toHaveBeenCalledTimes(2);
+    for (const [input, options] of readContext.fetch.mock.calls) {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/api/teams');
+      expect(url.searchParams.get('sort')).toBe('documentId:asc');
+      expect(options).toEqual(readContext.options);
+    }
+  });
+
+  it.each([
+    { documentId: '', name: 'Team', date: '2026-12-06' },
+    { documentId: 'team', name: ' ', date: '2026-12-06' },
+    { documentId: 'team', name: 2, date: '2026-12-06' },
+    ...['2026-02-30', '2026-12-06T00:00:00Z', '2026-13-01', '06.12.2026', null].map((date) => ({
+      documentId: 'team',
+      name: 'Team',
+      date,
+    })),
+  ])(
+    'ReadAdminTeams_InvalidTeam%j_Expect_RejectedCollectionRatherThanEmptySuccess',
+    async (team) => {
+      // Arrange
+      const readContext = context([Response.json(page([team], 1, 100, 1))]);
+      // Act
+      const result = readAdminTeams(readContext);
+      // Assert
+      await expect(result).rejects.toThrow();
+    },
+  );
+
+  it.each(['duplicate', 'missing', 'later failure'])(
+    'ReadAdminTeams_%s_Expect_NoPartialAcknowledgment',
+    async (failure) => {
+      // Arrange
+      const team = { documentId: 'team-a', name: 'North', date: '2026-12-06' };
+      const readContext = context([
+        Response.json(page([team], 1, 1, 2)),
+        failure === 'later failure'
+          ? Response.json({}, { status: 503 })
+          : Response.json(page(failure === 'duplicate' ? [team] : [], 2, 1, 2)),
+      ]);
+      // Act
+      const result = readAdminTeams(readContext);
+      // Assert
+      await expect(result).rejects.toThrow();
+    },
+  );
+
   it.each([
     [' /uploads/custom.png ', false],
     [' \t\n ', true],

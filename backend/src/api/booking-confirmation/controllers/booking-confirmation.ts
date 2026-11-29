@@ -4,6 +4,7 @@
 
 import { factories, type Core } from '@strapi/strapi';
 import { AssignmentError } from '../services/assignment';
+import { authorizeAdmin } from '../../../utils/authorizeAdmin';
 import {
   ConfirmationInputError,
   ConfirmationNotFoundError,
@@ -11,25 +12,13 @@ import {
   validateSendConfirmations,
 } from '../../../utils/ConfirmationEmail';
 
-function authorizeAdmin(ctx): boolean {
-  if (ctx.state.auth?.strategy?.name !== 'users-permissions' || !ctx.state.user?.id) {
-    ctx.unauthorized('Sign in as an admin to manage confirmations.');
-    return false;
-  }
-  if (ctx.state.user.role?.type !== 'admin') {
-    ctx.forbidden('Only admins may manage confirmations.');
-    return false;
-  }
-  return true;
-}
-
 async function saveAssignment(
   ctx,
   controller,
   strapi: Core.Strapi,
   confirmationId: string | null
 ): Promise<unknown> {
-  if (!authorizeAdmin(ctx)) return;
+  if (!authorizeAdmin(ctx, 'confirmations')) return;
   const user = ctx.state.user;
   try {
     const saved = await strapi.service('api::booking-confirmation.assignment').mutate({
@@ -77,7 +66,7 @@ export default factories.createCoreController(
     },
 
     async previewEmail(ctx): Promise<unknown> {
-      if (!authorizeAdmin(ctx)) return;
+      if (!authorizeAdmin(ctx, 'confirmations')) return;
       try {
         const input = ctx.request.body;
         validatePreviewConfirmation(input);
@@ -90,7 +79,7 @@ export default factories.createCoreController(
     },
 
     async sendEmails(ctx): Promise<unknown> {
-      if (!authorizeAdmin(ctx)) return;
+      if (!authorizeAdmin(ctx, 'confirmations')) return;
       try {
         // Validate request body before dispatch.
         const input = ctx.request.body;

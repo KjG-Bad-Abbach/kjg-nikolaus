@@ -37,6 +37,8 @@ describe('AssignmentPage SSR', () => {
         },
       ],
       timeSlots: [],
+      teams: [],
+      teamsError: null,
       error: null,
       bookingsError: null,
       configError: null,

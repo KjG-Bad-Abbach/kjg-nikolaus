@@ -65,7 +65,7 @@ function request(
     locals: {},
     url: new URL('http://frontend.test/admin'),
     fetch: vi.fn(async (url) => {
-      if (new URL(String(url)).pathname === '/api/time-slots') {
+      if (['/api/time-slots', '/api/teams'].includes(new URL(String(url)).pathname)) {
         return json(page([], 1, 0));
       }
       const response = responses.shift();
@@ -490,7 +490,7 @@ describe('shared admin layout data', () => {
       configError: null,
     });
     expect(overview).toEqual({ timeSlots: [], inventoryError: null });
-    expect(assignment).toEqual({ timeSlots: [], error: null });
+    expect(assignment).toEqual({ timeSlots: [], error: null, teams: [], teamsError: null });
     expect(email).toEqual({
       userId: user.id,
       config: shared?.config,

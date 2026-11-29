@@ -1,8 +1,8 @@
-# Booking confirmation API reference
+# Booking confirmation and daily-team API reference
 
-Use these endpoints to save assignments/customization, preview confirmation content, and dispatch confirmations.
+Use these endpoints to manage named daily teams, save assignments/customization, preview confirmation content, and dispatch confirmations.
 This reference describes local source contracts, not deployed permissions or delivery verification.
-The [implementation plan](../tasks/0005-admin-booking-management.md) owns acceptance status and release gates.
+The [confirmation plan](../tasks/0005-admin-booking-management.md) and [route-planning plan](../tasks/0014-route-planning-and-team-assignment.md#phase-4-named-daily-team-management) own acceptance status and release gates.
 
 ## Protected operations require a verified admin user
 
@@ -20,6 +20,58 @@ See the [upgrade and grant checks](database/README.md#existing-users-remain-but-
 Generated GraphQL `createBookingConfirmation`, `updateBookingConfirmation`, and `deleteBookingConfirmation` mutations are disabled, even when the native user has the corresponding write grants.
 Use the protected REST operations below for confirmation edits; external clients using those GraphQL mutations must migrate before rollout.
 Confirmation queries and unrelated GraphQL operations retain their existing permission behavior.
+
+## Daily teams use protected REST collection operations
+
+All team operations require the same native Users & Permissions admin identity described above.
+The [shared identity guard](src/utils/authorizeAdmin.ts) retains the confirmation controller's authentication behavior; API/service tokens are rejected even when granted team CRUD scopes.
+Public and ordinary authenticated users cannot read or manage teams, even with native action grants.
+[Provisioning](src/provisioning.ts) adds only `api::team.team.find`, `create`, `update`, and `delete` to the portal Admin role's managed grants.
+The managed `Booking frontend` token scope remains unchanged.
+
+| Operation               | Endpoint                        | Result                                                    |
+| ----------------------- | ------------------------------- | --------------------------------------------------------- |
+| List teams              | `GET /api/teams`                | 200 with sanitized `{data:[...],meta:{pagination:{...}}}` |
+| Create a team           | `POST /api/teams`               | 201 with sanitized `{data,meta:{}}`                       |
+| Rename a team           | `PUT /api/teams/:documentId`    | 200 with sanitized `{data,meta:{}}`                       |
+| Delete an existing team | `DELETE /api/teams/:documentId` | 204 with an empty body                                    |
+
+There is no single-team GET route.
+Use native `documentId` values, not numeric database IDs.
+List reads remain available to admins before the planning deadline.
+They use native query validation, sanitization and pagination; fetch every page using `meta.pagination` rather than assuming the first page is the complete inventory.
+For example, request `GET /api/teams?pagination[page]=1&pagination[pageSize]=25&sort=id:asc`.
+
+Create requires both fields inside `data`:
+
+```json
+{
+  "data": {
+    "name": "Team 1",
+    "date": "2026-12-06"
+  }
+}
+```
+
+Rename accepts only `{"data":{"name":"Evening team"}}`.
+Names must be strings and remain nonblank after trimming; saves store the trimmed value.
+Dates must be real calendar dates in exact `YYYY-MM-DD` form, not timestamps, and remain fixed after creation.
+Unknown fields and any update containing `date`, even its current value, return 400.
+Teams have no relations or allocation membership in this bounded phase, and no unique-name, team-count or capacity rule.
+The [native schema](src/api/team/content-types/team/schema.json) uses required string/date fields and `draftAndPublish: false`.
+Calendar labels are not UTC instants and must not be converted between timezones.
+
+The [team mutation owner](src/api/team/services/team.ts) permits create, rename and delete only strictly after a valid `route_planning_deadline`.
+Before or exactly at the deadline, or with missing/invalid deadline configuration, writes fail closed with 403.
+It uses the same [Config-row lock owner](src/utils/planningConfig.ts) as confirmation assignment, inside the write transaction; failures roll back the mutation.
+Team CRUD does not depend on `max_time_slots`.
+Once the gate permits writes, missing update/delete targets return 404.
+Invalid fields return 400; unexpected failures return a bounded 500 response with reload/retry guidance, without raw database errors or request secrets.
+Authentication failures follow the status rules above and use Strapi's error envelope.
+
+The entire generated team GraphQL `shadowCRUD` is disabled, including single, collection and connection reads and all mutations.
+Use REST for team access; this does not expand the confirmation restriction beyond its existing three disabled mutations.
+See the [database prerequisites and verification limits](database/README.md#daily-teams-add-an-empty-native-collection) before rollout.
 
 ## Create and update share one mutation boundary
 
@@ -264,8 +316,11 @@ Render preview HTML only inside the documented isolated sandbox, not directly in
 - [Backend setup/build guide](README.md) and [backend test commands](database/README.md#verify-changes-with-the-disposable-tests).
 - [Actual controller/service/rendering pipeline tests](tests/api/booking-confirmation/confirmationPipeline.test.ts), using controlled data and email transport doubles.
 - [Actual controller/mutation tests with disposable SQLite](tests/api/booking-confirmation/deadlineEnforcement.test.ts), including rollback and history behavior.
+- [Daily-team integration coverage](tests/integration/teams.test.ts): routed CRUD/authentication, native pagination, validation, strict deadline boundaries, rollback, bounded errors and restart preservation.
+- [GraphQL boundary coverage](tests/integration/confirmationGraphql.test.ts): disabled team reads/mutations and existing confirmation mutation restrictions with native grants.
 - [Database upgrade, backup, grant, and recovery guide](database/README.md).
 - [Admin architecture and verification limits](../docs/admin-booking-management.md) and [current acceptance plan](../tasks/0005-admin-booking-management.md).
 
-These tests do not prove deployed HTTP/JWT middleware, runtime grants, PostgreSQL locking, real SMTP delivery, hosted CI, or production behavior.
+These coverage descriptions are not final verification results.
+Disposable tests do not prove deployed HTTP/JWT middleware, runtime grants, PostgreSQL locking, real SMTP delivery, hosted CI, or production behavior.
 Historical mock-only tests are not evidence of actual service execution.

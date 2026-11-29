@@ -626,7 +626,7 @@ describe("Disposable Strapi persistence", () => {
         const role = await app.db
           .query("plugin::users-permissions.role")
           .findOne({ where: { type: "admin" }, populate: ["permissions"] });
-        expect(role.permissions).toHaveLength(12);
+        expect(role.permissions).toHaveLength(16);
         const restoredPublicGrants = await publicPermissions.findMany({
           where: { role: publicRole.id },
           orderBy: { id: "asc" },

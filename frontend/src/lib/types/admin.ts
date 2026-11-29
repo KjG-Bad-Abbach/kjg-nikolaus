@@ -36,6 +36,20 @@ export interface InventoryTimeSlot extends TimeSlot {
   available_reservations: number;
 }
 
+export interface DailyTeam {
+  documentId: string;
+  name: string;
+  date: string;
+}
+
+export interface TeamInput {
+  operation: 'create' | 'rename' | 'delete';
+  name: string;
+  date: string;
+  phase: 'input' | 'saving' | 'failed';
+  error?: string;
+}
+
 export interface Child {
   id?: string;
   documentId?: string;

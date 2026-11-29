@@ -34,7 +34,13 @@
   import AutoSaveIndicator from '$lib/components/admin/AutoSaveIndicator.svelte';
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
-  import type { AdminBooking, AssignmentInput, AssignmentPatch } from '$lib/types/admin';
+  import type {
+    AdminBooking,
+    AssignmentInput,
+    AssignmentPatch,
+    DailyTeam,
+    TeamInput,
+  } from '$lib/types/admin';
   import type { SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
   import type { PageData } from './$types';
 
@@ -45,6 +51,8 @@
   let { data }: Props = $props();
 
   const bookings = $state<AdminBooking[]>(untrack(() => structuredClone(data.bookings)));
+  let teams = $state<DailyTeam[] | null>(untrack(() => structuredClone(data.teams)));
+  const teamInputs = new SvelteMap<string, TeamInput>();
   // Initialize assignments from existing request data, including distinct numeric/document IDs.
   const assignments = $derived(getSavedSlotAssignments(bookings));
   const maxBookings = $derived(data.config?.max_time_slots);
@@ -55,7 +63,9 @@
   const loadingBookings = new SvelteSet<string>();
   const schedulingInputs = new SvelteMap<string, AssignmentInput>();
   const error = $derived(
-    [...schedulingInputs.values()].flatMap((input) => input.error ?? []).join(' ') || null,
+    [...schedulingInputs.values(), ...teamInputs.values()]
+      .flatMap((input) => input.error ?? [])
+      .join(' ') || null,
   );
 
   // State
@@ -142,6 +152,7 @@
   function hasPendingWork(): boolean {
     return (
       autoSave.hasPending() ||
+      teamInputs.size > 0 ||
       [...schedulingInputs.values()].some((input) => input.phase !== 'approval')
     );
   }
@@ -159,7 +170,7 @@
       return;
     if (
       !window.confirm(
-        'Nicht gespeicherte Zuweisungsänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
+        'Nicht gespeicherte Zuweisungs- oder Teamänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
       )
     )
       navigation.cancel();
@@ -361,6 +372,102 @@
   function closeDetails(): void {
     detailsBookingId = null;
   }
+
+  function createTeam(date: string): void {
+    const key = `create:${date}`;
+    if (!canEdit || teams === null || teamInputs.has(key)) return;
+    const names = new Set(teams.filter((team) => team.date === date).map((team) => team.name));
+    let number = 1;
+    while (names.has(`Team ${number}`)) number++;
+    showSaveSuccess = false;
+    teamInputs.set(key, { operation: 'create', name: `Team ${number}`, date, phase: 'input' });
+  }
+
+  function editTeamName(
+    key: string,
+    name: string,
+    complete: boolean,
+  ): Promise<DailyTeam | undefined> | undefined {
+    if (!canEdit || teams === null) return;
+    const input = teamInputs.get(key);
+    if (input && input.phase !== 'input') return;
+    const team = teams.find((team) => team.documentId === key);
+    if (!input && !team) return;
+    if (team && (complete ? name.trim() : name) === team.name) {
+      teamInputs.delete(key);
+      return;
+    }
+    showSaveSuccess = false;
+    teamInputs.set(key, {
+      operation: input?.operation ?? 'rename',
+      name,
+      date: input?.date ?? team!.date,
+      phase: 'input',
+      ...(complete && !name.trim()
+        ? {
+            error:
+              'Gib einen nicht leeren Teamnamen ein oder stelle den gespeicherten Wert wieder her.',
+          }
+        : {}),
+    });
+    if (complete && name.trim()) return saveTeam(key);
+  }
+
+  function deleteTeam(teamId: string): void {
+    if (!canEdit || teams === null || teamInputs.has(teamId)) return;
+    const team = teams.find((team) => team.documentId === teamId);
+    if (!team) return;
+    teamInputs.set(teamId, {
+      operation: 'delete',
+      name: team.name,
+      date: team.date,
+      phase: 'input',
+    });
+    void saveTeam(teamId);
+  }
+
+  async function saveTeam(key: string): Promise<DailyTeam | undefined> {
+    const input = teamInputs.get(key);
+    if (!canEdit || !input || input.phase === 'saving') return;
+    showSaveSuccess = false;
+    teamInputs.set(key, { ...input, phase: 'saving', error: undefined });
+    const fallback =
+      'Die Teamänderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut oder verwirf die Änderung.';
+    let message = fallback;
+    try {
+      const body = new FormData();
+      if (input.operation === 'create') body.set('date', input.date);
+      else body.set('teamId', key);
+      if (input.operation !== 'delete') body.set('name', input.name.trim());
+      const response = await fetch(`?/${input.operation}Team`, { method: 'POST', body });
+      const result = deserialize<{ team?: DailyTeam; deletedTeamId?: string }, { error: string }>(
+        await response.text(),
+      );
+      if (result.type !== 'success') {
+        if (result.type === 'failure') message = result.data?.error ?? fallback;
+        throw new Error(message);
+      }
+      if (input.operation === 'delete') {
+        teams = teams!.filter((team) => team.documentId !== result.data!.deletedTeamId);
+      } else {
+        const saved = result.data!.team!;
+        teams =
+          input.operation === 'create'
+            ? [...teams!, saved]
+            : teams!.map((team) => (team.documentId === key ? saved : team));
+      }
+      teamInputs.delete(key);
+      showSaveSuccess = true;
+      return result.data!.team;
+    } catch {
+      teamInputs.set(key, { ...input, phase: 'failed', error: message });
+    }
+  }
+
+  function restoreTeam(key: string): void {
+    if (!canEdit || teamInputs.get(key)?.phase === 'saving') return;
+    teamInputs.delete(key);
+  }
 </script>
 
 {#snippet detailField(label: string, value: string | undefined)}
@@ -390,6 +497,11 @@
       <p class="text-red-800">{data.error}</p>
     </div>
   {/if}
+  {#if data.teamsError}
+    <p role="alert" class="mb-6 rounded-lg border-2 border-red-300 bg-red-50 p-4 text-red-800">
+      {data.teamsError}
+    </p>
+  {/if}
 
   <div class="mb-4 flex items-center justify-between">
     <div>
@@ -405,7 +517,8 @@
     </div>
 
     <AutoSaveIndicator
-      loading={loadingBookings.size > 0}
+      loading={loadingBookings.size > 0 ||
+        [...teamInputs.values()].some((input) => input.phase === 'saving')}
       {error}
       success={showSaveSuccess && !hasPending}
     />
@@ -443,7 +556,7 @@
     {/if}
   {/each}
 
-  {#if maxBookings !== undefined && !data.bookingsError && !data.error}
+  {#if maxBookings !== undefined}
     <DeadlineGate {canEdit} deadlineDate={data.config?.route_planning_deadline}>
       <TimeSlotGrid
         timeSlots={data.timeSlots}
@@ -452,7 +565,17 @@
         {schedulingInputs}
         {loadingBookings}
         {maxBookings}
-        {canEdit}
+        canEdit={canEdit && !data.bookingsError && !data.error}
+        {teams}
+        {teamInputs}
+        canEditTeams={canEdit}
+        onCreateTeam={createTeam}
+        onTeamName={editTeamName}
+        onDeleteTeam={deleteTeam}
+        onRetryTeam={(key) => {
+          if (teamInputs.get(key)?.phase === 'failed') void saveTeam(key);
+        }}
+        onRestoreTeam={restoreTeam}
         onAssign={handleAssign}
         onTimeEdit={handleTimeEdit}
         onShowDetails={(bookingId) => (detailsBookingId = bookingId)}

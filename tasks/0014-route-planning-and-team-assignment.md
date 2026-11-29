@@ -292,24 +292,38 @@ Goal: Administrators can create and manage named daily teams above the existing 
 
 #### Acceptance criteria (AC)
 
-- [ ] Each date header has a team-creation button; compact team cards appear directly below it, before its slots.
-- [ ] Displayed days include both browser-local slot dates and saved team dates; a team-only date remains visible and manageable if a device-zone change moves its last slot elsewhere.
-- [ ] Creation uses an inline name field with a suggested available numbered name, Enter to create and Escape to cancel; team names can be edited inline.
-- [ ] A team belongs to one fixed calendar day; creation, rename and deletion persist through reload, with empty cards not disturbing aligned desktop slot rows or stacked mobile days.
-- [ ] Protected team actions/direct backend requests enforce admin identity, valid names/dates and the route-planning gate; public users, ordinary users and public API tokens cannot read or manage teams.
-- [ ] Completed team names save immediately; only the affected team's conflicting controls lock during a request, and dirty input, running operations and failures participate in existing retry/navigation/unload pending checks.
-- [ ] Team schema/types, complete paginated reads, portal grants and generated-GraphQL restrictions follow their mapped siblings.
-- [ ] Behavioral coverage verifies CRUD, cancellation, failed rename retention/retry, dirty-input navigation warnings, independent instances, team-only dates, restart preservation and authorization.
+- [x] Each date header has a team-creation button; compact team cards appear directly below it, before its slots.
+- [x] Displayed days include both browser-local slot dates and saved team dates; a team-only date remains visible and manageable if a device-zone change moves its last slot elsewhere.
+- [x] Creation uses an inline name field with a suggested available numbered name, Enter to create and Escape to cancel; team names can be edited inline.
+- [x] A team belongs to one fixed calendar day; creation, rename and deletion persist through reload, with empty cards not disturbing aligned desktop slot rows or stacked mobile days.
+- [x] Protected team actions/direct backend requests enforce admin identity, valid names/dates and the route-planning gate; public users, ordinary users and public API tokens cannot read or manage teams.
+- [x] Completed team names save immediately; only the affected team's conflicting controls lock during a request, and dirty input, running operations and failures participate in existing retry/navigation/unload pending checks.
+- [x] Team schema/types, complete paginated reads, portal grants and generated-GraphQL restrictions follow their mapped siblings.
+- [x] Behavioral coverage verifies CRUD, cancellation, failed rename retention/retry, dirty-input navigation warnings, independent instances, team-only dates, restart preservation and authorization.
 
 #### Technical details
 
 Add a `team` collection with document identity, required nonblank `name` and required calendar `date`.
 Use `GET/POST /api/teams`, `PUT/DELETE /api/teams/:documentId` and protected `createTeam`, `renameTeam`, `deleteTeam` actions on the assignment page.
 Teams' dates are fixed after creation; allocation membership is added in Phase 5, not as unused schema or state in this phase.
+Team access uses the protected REST endpoints; disable generated team GraphQL reads and mutations so they cannot bypass controller authorization or write gates.
 Extract the existing backend admin-identity guard without behavior changes before the second controller consumes it.
 Keep per-team saving/error/input state in the page; independent teams and bookings remain editable.
 Retain failed input for retry or cancellation rather than treating a settled rejected request as saved work.
 Update team API/provisioning/database documentation with the behavior delivered here.
+
+SQLite backend checks passed: 630 tests with coverage, native type generation, typecheck and production build.
+The standard coverage configuration includes the team controller and service without changing thresholds; both reached full coverage.
+Frontend checks passed: 2,911 tests with coverage, including installed/canonical calendar validation and keyboard focus recovery.
+Assignment E2E passed across all three projects, including scoped saves, day-only teams, timezone remount and responsive alignment.
+Native CRUD checks verified Enter/Escape behavior, trimmed rename, fixed dates, reload, deletion, desktop alignment and 375 px day-major layout.
+Runtime refresh preserved domain data, populated templates, credentials and existing sessions; an extra synthetic denial probe changed only token-use audit timestamps.
+Independent reviews have no open findings; PostgreSQL-specific rollout behavior remains unverified.
+The contact-validation screenshot now verifies native focus and validation before blur/refocus dismisses the transient popup; final focus, validation-message and no-write assertions remain.
+The two affected Chromium baselines were visually reviewed and updated with approval; Firefox, application validation and shared screenshot behavior are unchanged.
+Blur/refocus passed 18 normal and nine contended-CPU repeats across the three browser projects without a new sleep; delayed Escape remained unreliable and was rejected.
+Independent test review has no open findings.
+Final frontend build/lint/check passed; full E2E passed with 568 tests and five existing skips.
 
 ### Phase 5: Team allocation and chronological routes
 
@@ -322,8 +336,9 @@ Goal: Administrators can assign visits to daily teams and inspect their persiste
 - [ ] Team options include visit counts and use `<optgroup>` calendar-day labels in chronological order; the current team is identified, and choosing that same team from another slot row still assigns the chosen row's slot.
 - [ ] Choosing a team saves the assignment immediately after required approval; cancellation leaves the slot/team/time unchanged, and keyboard, touch and focus behavior remain usable on desktop and stacked mobile rows.
 - [ ] The backend requires a resulting assigned slot for team membership; POST/PUT reject slotless team requests and contradictory explicit clear-slot/assign-team patches without writes or history.
-- [ ] Team selection first uses the chosen row's slot as the reference and default clock time, retains an explicit override's clock time when present, then applies the selected team's day; a different-day result requires warning approval.
-- [ ] Assignment remains time-only and retains the current effective date; selecting a team supplies that team's day, while email customization can edit the date independently.
+- [ ] Slot or team changes preserve the full effective appointment while the current persisted `confirmation_sent` flag is true, materializing an override when needed; a selected team's different day requires mismatch approval rather than moving that appointment.
+- [ ] When the current sent flag is false, slot or team changes discard the previous custom time and use the resulting slot's start clock on the selected team's day, or the slot's own date without a team; a different-day result requires warning approval.
+- [ ] Assignment time edits remain time-only and retain the current effective date; email customization can edit the date independently.
 - [ ] An email date/time edit outside the selected team's day requires approval and retains the team; the mismatch remains visible in its original team card with the visit's actual date.
 - [ ] One booking has at most one assigned team; clearing its slot clears its team and override.
 - [ ] Clearing only the team retains slot and override when the current persisted `confirmation_sent` flag is true; otherwise it retains the slot and clears the override.
@@ -332,7 +347,7 @@ Goal: Administrators can assign visits to daily teams and inspect their persiste
 - [ ] The native team select offers removal with the applicable preserve/reset explanation; the full effective appointment remains visible.
 - [ ] Returning the assignment clock time to the slot's start clears the override only when its browser-local effective date/minute matches the slot; a different-day team still needs its date override.
 - [ ] Clearing a team/slot uses atomic patches and confirmation-visible-change safeguards; explicit override clearing in email customization retains the team and warns if the restored original appointment is on another day.
-- [ ] Slot reassignment retains an explicit override; without one, it follows the new slot start while retaining any selected team's day and materializing an override when needed.
+- [ ] Re-selecting the same slot/team without a relation change does not reset a custom time; explicit appointment edits remain possible through the existing approval flow.
 - [ ] Team cards show counts and expandable chronological visits with effective date/time, family and full address; assigned no-preference bookings are included, and visits open the existing details panel.
 - [ ] Schedules start collapsed and allow several open together; successful saves re-sort the schedule, and reload reproduces saved date/minute order with stable name/document-ID ties.
 - [ ] Team-day mismatch compares the effective UTC appointment's browser-local date with the team's stored calendar label; a differing mail zone remains a notice, not an editing constraint.
@@ -344,7 +359,7 @@ Goal: Administrators can assign visits to daily teams and inspect their persiste
 - [ ] Assignment writes enforce admin identity and the route-planning gate; public booking writes and generated GraphQL operations cannot attach teams or bypass mutation rules.
 - [ ] Existing bookings retain all data and start without a team; generated typings, provisioning grants and representative schema/startup/restart checks cover the new nullable relation.
 - [ ] Fresh and recovered override edits use the same current team/day candidate evaluation; recovered exceptions remain deferred for approval rather than automatically replayed.
-- [ ] Behavioral tests cover grouped native selection, same-team selection from another slot row, combined slot/team edits with/without overrides, structural rejection, both team-removal sent states, removal blocked by pending/failed edits, cancellation/retry, rollback, concurrent writes/deletion, recovered day exceptions, cross-day composition and persisted route order.
+- [ ] Behavioral tests cover grouped native selection, same-team selection from another slot row, sent appointment preservation with/without overrides, unsent slot/team resets, structural rejection, both team-removal sent states, removal blocked by pending/failed edits, cancellation/retry, rollback, concurrent writes/deletion, recovered day exceptions, cross-day composition and persisted route order.
 
 #### Technical details
 
@@ -365,18 +380,25 @@ After failure, retain the unsaved operation for explicit retry or restore; retry
 Do not merge later override edits into a failed conditional removal.
 The backend remains authoritative under the config-row transaction lock; unrelated administrators retain the existing last-write-wins boundary.
 Team removal uses the current persisted sent flag only; a historical send followed by a reset flag does not qualify for preserving the override.
+Slot and team changes use that same current-flag boundary, not a historical send record.
+Preserving a sent appointment means retaining the effective instant, not merely retaining a nullable override.
+Changing a relation does not prevent an independent explicit appointment edit through the existing safeguards.
 
 Time-only edits preserve the current browser-local effective day, including a date explicitly chosen in email customization.
-For team selection, the browser resolves the resulting row slot first: use its local start clock unless an override supplies the local clock, apply the selected team's calendar label as a device-local date, then serialize the resulting instant to UTC.
-Thus an 18:00 booking without an override moved through the 19:00 row to tomorrow's team becomes tomorrow at 19:00.
+For unsent slot/team changes, the browser resolves the resulting row slot first, uses its local start clock, applies the selected team's calendar label as a device-local date, then serializes the resulting instant to UTC.
+Thus an unsent 18:00 booking moved through the 19:00 row to tomorrow's team becomes tomorrow at 19:00, discarding any prior custom time.
+For sent slot/team changes, retain the current effective instant and materialize it as an override if the resulting slot would otherwise move it.
 Daily teams store calendar labels, not timestamps; never convert the team's date as though it were a UTC instant.
 The browser includes any composed appointment value in the same slot/team edit intent, including slot reassignment that retains a selected team's local day.
 The backend validates/persists supplied UTC values and relation IDs; it must not reconstruct that appointment in its own or the configured mail zone.
-A direct API nonnull team-relation patch without an override retains the current appointment; team removal still performs its defined conditional cleanup.
+A direct API slot/team change without a supplied appointment preserves the effective instant when currently sent and otherwise clears the override to follow the resulting slot.
 Automatic team-day composition is a portal intent, not a backend timezone inference.
 After an independent date edit or viewing from another device zone, retain membership and show any browser-local day mismatch rather than silently repair the appointment.
 Compare effective date/minutes for schedule order, including visits occurring outside the nominal team day; use stable name/document-ID ties.
 Update the assignment data-flow diagram, mutation API and database guidance with these delivered transitions.
+
+Implement and review bounded steps in order: transactional allocation invariants; native per-row selection and acknowledgment consumers; exclusive conditional removal; fresh/recovered email day review; saved chronological routes.
+Each step includes focused behavioral coverage; complete the phase-wide checks and independent review before the phase commit.
 
 ### Phase 6: Advisory conflict review and flexible capacity
 

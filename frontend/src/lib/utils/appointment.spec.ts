@@ -14,6 +14,33 @@ describe.each([
   ['installed package', installedAppointment],
   ['canonical shared source', canonicalAppointment],
 ])('appointment timestamps (%s)', (_, appointment) => {
+  it.each<[unknown, boolean]>([
+    ['2026-12-06', true],
+    ['2028-02-29', true],
+    ['', false],
+    ['2026-2-01', false],
+    ['2026-02-29', false],
+    ['2026-04-31', false],
+    ['2026-13-01', false],
+    ['2026-00-01', false],
+    ['2026-12-00', false],
+    ['2026-12-06T00:00:00Z', false],
+    [' 2026-12-06 ', false],
+    [' \t ', false],
+    [undefined, false],
+    [null, false],
+    [[], false],
+    [{}, false],
+    [42, false],
+  ])('IsCalendarDate_%j_Expect_ExactRealCalendarLabelValidity%s', (value, expected) => {
+    // Arrange
+    const date = value;
+    // Act
+    const valid = appointment.isCalendarDate(date);
+    // Assert
+    expect(valid).toBe(expected);
+  });
+
   it.each<[string, AppointmentPatch, AppointmentPatch]>([
     [
       'slot clearing',

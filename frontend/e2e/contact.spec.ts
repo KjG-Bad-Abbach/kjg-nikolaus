@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { createBaseScenario } from './fixtures/scenarioFactory';
 import { registerScenario } from './fixtures/registerHook';
 import { recordScenarioCoverage } from './fixtures/scenarioCoverage';
-import { captureScreenshot, freezeDate } from './fixtures/visual';
+import { blurActiveElement, captureScreenshot, freezeDate } from './fixtures/visual';
 import { expectDeadlinesEditable } from './utils/deadlineAssertions';
 import { WizardPage } from './pages/wizardPage';
 import { TestDataClient } from './fixtures/testDataClient';
@@ -21,6 +21,7 @@ test.describe('Contact Step', () => {
     await registerScenario(page, scenario);
     const wizard = new WizardPage(page);
     const client = new TestDataClient(page);
+    const firstName = page.getByTestId('qa-contact-first-name');
     recordScenarioCoverage('contact');
     await freezeDate(page);
 
@@ -30,14 +31,19 @@ test.describe('Contact Step', () => {
     await expectDeadlinesEditable(page);
     await wizard.startWizard();
     await wizard.contactStep().submit();
+    await expect(firstName).toBeFocused();
+    await expect(firstName).not.toHaveJSProperty('validationMessage', '');
+    // Verify native validation before dismissing its transient popup for the screenshot.
+    await blurActiveElement(page);
+    await firstName.focus();
     await captureScreenshot(page, 'contact-missing-fields.png', {
       preserveFocus: true,
     });
 
-    await expect(page.getByTestId('qa-contact-first-name')).toBeFocused();
-    const nativeMessage = await page
-      .getByTestId('qa-contact-first-name')
-      .evaluate((input: HTMLInputElement) => input.validationMessage);
+    await expect(firstName).toBeFocused();
+    const nativeMessage = await firstName.evaluate(
+      (input: HTMLInputElement) => input.validationMessage,
+    );
     expect(nativeMessage.trim().length).toBeGreaterThan(0);
 
     const state = await client.getState();

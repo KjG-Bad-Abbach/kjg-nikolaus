@@ -1,4 +1,5 @@
 import type { Core, Data } from '@strapi/strapi';
+import { isPlanningOpen, lockPlanningConfig } from '../../../utils/planningConfig';
 import {
   normalizeAppointmentTimestamp,
   resolveAppointmentPatch,
@@ -100,10 +101,7 @@ function assignmentCapacity(config: Data.ContentType<typeof configUid> | null, n
   }
   // Enforce route_planning_deadline check
   // If before deadline, reject update
-  if (
-    !config.route_planning_deadline ||
-    !(now.getTime() > new Date(config.route_planning_deadline).getTime())
-  ) {
+  if (!isPlanningOpen(config, now)) {
     throw new AssignmentError(
       'forbidden',
       'Assignments are allowed only after a valid route planning deadline.'
@@ -164,14 +162,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
   }: AssignmentRequest): Promise<Data.ContentType<typeof confirmationUid>> {
     const { bookingId, patch: submittedPatch } = assignmentInput(data, confirmationId === null);
     return strapi.db.transaction(async ({ trx }) => {
-      // The singleton config row serializes assignment reads/writes across processes,
-      // including creation when there is no confirmation row to lock yet.
-      await trx(strapi.db.metadata.get(configUid).tableName)
-        .select('id')
-        .orderBy('id')
-        .forUpdate()
-        .first();
-      const capacity = assignmentCapacity(await strapi.documents(configUid).findFirst(), now);
+      const capacity = assignmentCapacity(await lockPlanningConfig(strapi, trx), now);
       const booking = await assignmentBooking(strapi, bookingId, confirmationId);
       const current = booking.confirmation;
       const before = {
