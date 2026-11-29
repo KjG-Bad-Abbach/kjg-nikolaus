@@ -1,5 +1,7 @@
 # Backlog
 
+Keep unresolved items only; remove entries when resolved.
+
 ## B001: Describe recorded confirmation sending, not receipt
 
 - Status: open; pre-existing, separate from task 0012.
@@ -18,15 +20,6 @@
 - The diagram places `AutoSaveIndicator` under `TimeSlotGrid`; the assignment page renders it outside the gated grid.
 - Change the edge to `AssignSlots --> AutoSaveIndicator`.
 - Verify the diagram against the assignment page; no runtime changes needed.
-
-## B003: Compare transition schema tables independently of discovery order
-
-- Status: open; pre-existing, separate from task 0014.
-- Source: task 0014 Phase 0 backend review, finding O003.
-- Location: `backend/tests/integration/relationTransition.test.ts`, complete schema comparison after restart.
-- Independent review reproduced preserved records but different component-table ordering, failing the ordered-array assertion before later checks.
-- Compare tables keyed or sorted by name while retaining complete definitions and all preservation assertions.
-- Verify repeated transition/restart runs; no production behavior changes needed.
 
 ## B004: Accept nullable device IDs in native session listings
 
