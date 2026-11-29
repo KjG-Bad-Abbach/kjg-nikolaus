@@ -411,6 +411,42 @@ Sent and slotless targets retain their normal status and restrictions.
 Later filtering, save acknowledgments and returning to selection do not rearm focus.
 The link neither previews nor dispatches email; current eligibility, explicit failed-save recovery, reviewed preview and uncertain-delivery safeguards still apply.
 
+## Daily-team writes share the planning boundary
+
+```mermaid
+flowchart TB
+    Controls[Inline team controls]
+    Operation[Per-team input and operation]
+    Actions[Protected team actions]
+    Mutation["Native team mutation<br>Config-row lock and write"]
+    Saved[Saved daily teams]
+    Reads[Paginated protected read]
+    Guards[Existing navigation guards]
+    Controls --> Operation
+    Operation --> Actions
+    Actions --> Mutation
+    Mutation -->|Authoritative acknowledgment| Saved
+    Reads --> Saved
+    Saved --> Controls
+    Operation --> Guards
+```
+
+The `team` collection stores a required name and fixed `YYYY-MM-DD` calendar label, not a timezone-converted instant.
+Its protected REST controller reuses confirmation authorization; reads permit admins before the planning cutoff, while create, rename and delete require an open planning gate.
+Both mutation owners use the shared Config-row lock inside their transactions.
+Team writes do not depend on assignment capacity.
+The portal Admin role alone receives team grants; public-token scope stays unchanged, and generated team GraphQL reads and mutations are disabled.
+The [team API reference](../backend/API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) defines validation, pagination, response shapes and recovery.
+
+The assignment page owns acknowledged teams and separate per-team input, saving and failure state; it does not use the booking serializer for team CRUD.
+Creation suggests an available numbered name for that day; completed names save immediately, and only the affected team's conflicting controls lock.
+Cancelling creation returns to that day's creation button; acknowledged name edits restore their control only if focus has not moved elsewhere.
+Retry retains failed intent, while cancel or restore discards unsaved input; dirty, running and failed operations participate in existing navigation, unload and logout checks.
+Team and slot reads report failures independently and preserve healthy results.
+Displayed days combine browser-local slot dates with stored team labels, including team-only dates after a device-zone change.
+One shared desktop team row keeps later slot rows aligned; mobile retains day-major ordering.
+The shared `isCalendarDate` predicate validates backend team input and frontend reads/actions without converting calendar labels between zones.
+
 ## Delivery recovery never automatically resends
 
 ```mermaid

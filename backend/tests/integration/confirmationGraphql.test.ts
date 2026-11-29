@@ -328,6 +328,9 @@ describe("Confirmation GraphQL ownership boundary", () => {
         "api::booking.booking.find",
         "api::booking.booking.findOne",
         "api::time-slot.time-slot.find",
+        ...["find", "create", "update", "delete"].map(
+          (action) => `api::team.team.${action}`,
+        ),
       ];
       for (const action of actions) {
         const permissions = app.db.query(
@@ -369,16 +372,43 @@ describe("Confirmation GraphQL ownership boundary", () => {
       const blockedOperations = [
         {
           field: "createBookingConfirmation",
+          type: "Mutation",
           source: `mutation { createBookingConfirmation(data: { booking: "${booking.documentId}", confirmation_sent: true }) { documentId } }`,
         },
         {
           field: "updateBookingConfirmation",
+          type: "Mutation",
           source: `mutation { updateBookingConfirmation(documentId: "${confirmation.documentId}", data: { confirmation_sent: true, assigned_time_slot: "${original.slots[1].documentId}" }) { documentId } }`,
         },
         {
           field: "deleteBookingConfirmation",
+          type: "Mutation",
           source: `mutation { deleteBookingConfirmation(documentId: "${original.confirmations[0].documentId}") { documentId } }`,
         },
+        ...[
+          ["team", "Query", '{ team(documentId: "missing") { documentId } }'],
+          ["teams", "Query", "{ teams { documentId } }"],
+          [
+            "teams_connection",
+            "Query",
+            "{ teams_connection { nodes { documentId } } }",
+          ],
+          [
+            "createTeam",
+            "Mutation",
+            'mutation { createTeam(data: { name: "Forbidden", date: "2026-12-06" }) { documentId } }',
+          ],
+          [
+            "updateTeam",
+            "Mutation",
+            'mutation { updateTeam(documentId: "missing", data: { name: "Forbidden" }) { documentId } }',
+          ],
+          [
+            "deleteTeam",
+            "Mutation",
+            'mutation { deleteTeam(documentId: "missing") { documentId } }',
+          ],
+        ].map(([field, type, source]) => ({ field, type, source })),
       ];
 
       // Act
@@ -396,13 +426,20 @@ describe("Confirmation GraphQL ownership boundary", () => {
         expect.soft(result.errors).toEqual([
           expect.objectContaining({
             message: expect.stringContaining(
-              `Cannot query field "${blockedOperations[index].field}" on type "Mutation"`,
+              `Cannot query field "${blockedOperations[index].field}" on type "${blockedOperations[index].type}"`,
             ),
           }),
         ]);
       }
       expect(afterGraphql).toEqual(original);
       expect(send).not.toHaveBeenCalled();
+      const introspection = await graphql({
+        schema,
+        source: '{ __type(name: "Team") { name } }',
+        contextValue,
+      });
+      expect(introspection.errors).toBeUndefined();
+      expect(introspection.data.__type).toBeNull();
 
       // Act
       const reads = await graphql({

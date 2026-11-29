@@ -1,3 +1,4 @@
+export function isCalendarDate(value: unknown): value is string;
 export function isAppointmentTimestamp(value: unknown): value is string;
 export function normalizeAppointmentTimestamp(value: unknown): string | null;
 export function resolveAppointmentPatch<

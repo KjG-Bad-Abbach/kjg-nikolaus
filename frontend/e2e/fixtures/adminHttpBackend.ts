@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import {
   isAppointmentTimestamp,
+  isCalendarDate,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
@@ -49,6 +50,8 @@ export type AdminStage =
   | 'bookings'
   | 'config'
   | 'time-slots'
+  | 'teams'
+  | 'team-write'
   | 'assignment'
   | 'preview'
   | 'send-emails';
@@ -87,6 +90,7 @@ export interface AdminScenario {
     }
   >;
   timeSlots: AdminTimeSlot[];
+  teams: Array<{ id: number; documentId: string; name: string; date: string }>;
   config: Pick<ConfigData, 'id' | 'time_zone' | 'max_time_slots' | 'route_planning_deadline'> & {
     documentId: string;
     final_deadline: string;
@@ -160,6 +164,7 @@ export function createAdminScenario(): AdminScenario {
     failures: [],
     bookings,
     timeSlots,
+    teams: [],
     config: {
       id: 1,
       documentId: 'admin-config',
@@ -228,9 +233,11 @@ export interface AdminSnapshot {
   sessions: NativeSession[];
   serverOutput: string;
   bookings: AdminScenario['bookings'];
+  teams: AdminScenario['teams'];
   heldAssignments: number;
   heldPreviews: number;
   heldSends: number;
+  heldTeamWrites: number;
   deliveries: Array<{
     bookingId: string;
     timeZone: string;
@@ -250,6 +257,7 @@ export type AdminCommand =
   | { action: 'hold-assignment' | 'release-assignment' }
   | { action: 'hold-preview' | 'release-preview' }
   | { action: 'hold-send' | 'release-send' }
+  | { action: 'hold-team-write' | 'release-team-write' }
   | { action: 'send-result'; bookingId: string; result: AdminSendResult }
   | { action: 'mail-zone'; timeZone: string }
   | { action: 'role'; role: 'admin' | 'authenticated' }
@@ -284,6 +292,7 @@ export async function startAdminHttpBackend(
   const sessions: NativeSession[] = [];
   const accessTokens: AccessToken[] = [];
   let nextSession = 1;
+  let nextTeam = Math.max(1100, ...scenario.teams.map(({ id }) => id)) + 1;
   let serverOutput = '';
   let holdNextAssignment = false;
   const heldAssignments: Array<() => void> = [];
@@ -291,6 +300,8 @@ export async function startAdminHttpBackend(
   const heldPreviews: Array<() => void> = [];
   let holdNextSend = false;
   const heldSends: Array<() => void> = [];
+  let holdNextTeamWrite = false;
+  const heldTeamWrites: Array<() => void> = [];
   const deliveries: AdminSnapshot['deliveries'] = [];
 
   function snapshot(): AdminSnapshot {
@@ -300,9 +311,11 @@ export async function startAdminHttpBackend(
       sessions,
       serverOutput,
       bookings: scenario.bookings,
+      teams: scenario.teams,
       heldAssignments: heldAssignments.length,
       heldPreviews: heldPreviews.length,
       heldSends: heldSends.length,
+      heldTeamWrites: heldTeamWrites.length,
       deliveries,
     });
   }
@@ -313,24 +326,29 @@ export async function startAdminHttpBackend(
       assert.equal(heldAssignments.length, 0, 'Release held responses before reset');
       assert.equal(heldPreviews.length, 0, 'Release held previews before reset');
       assert.equal(heldSends.length, 0, 'Release held sends before reset');
+      assert.equal(heldTeamWrites.length, 0, 'Release held team writes before reset');
       scenario = structuredClone(input.scenario);
       requests.length = 0;
       sessions.length = 0;
       accessTokens.length = 0;
       nextSession = 1;
+      nextTeam = Math.max(1100, ...scenario.teams.map(({ id }) => id)) + 1;
       serverOutput = '';
       holdNextAssignment = false;
       holdNextPreview = false;
       holdNextSend = false;
+      holdNextTeamWrite = false;
       deliveries.length = 0;
     } else if (input.action === 'finish') {
       if (heldAssignments.length) violations.push('Assignment response left held at teardown');
       if (heldPreviews.length) violations.push('Preview response left held at teardown');
       if (heldSends.length) violations.push('Send response left held at teardown');
+      if (heldTeamWrites.length) violations.push('Team write response left held at teardown');
       const finished = snapshot();
       for (const release of heldAssignments.splice(0)) release();
       for (const release of heldPreviews.splice(0)) release();
       for (const release of heldSends.splice(0)) release();
+      for (const release of heldTeamWrites.splice(0)) release();
       violations.length = 0;
       return finished;
     } else if (input.action === 'fail') {
@@ -370,6 +388,12 @@ export async function startAdminHttpBackend(
     } else if (input.action === 'release-send') {
       assert.equal(heldSends.length, 1, 'Expected one held send response');
       heldSends.shift()!();
+    } else if (input.action === 'hold-team-write') {
+      assert.equal(holdNextTeamWrite, false);
+      holdNextTeamWrite = true;
+    } else if (input.action === 'release-team-write') {
+      assert.equal(heldTeamWrites.length, 1, 'Expected one held team write response');
+      heldTeamWrites.shift()!();
     } else if (input.action === 'expire-access') {
       for (const access of accessTokens) access.valid = false;
     } else if (input.action === 'revoke-refresh') {
@@ -428,11 +452,18 @@ export async function startAdminHttpBackend(
         '/api/bookings': ['GET', 'bookings'],
         '/api/config': ['GET', 'config'],
         '/api/time-slots': ['GET', 'time-slots'],
+        '/api/teams': [
+          entry.method === 'POST' ? 'POST' : 'GET',
+          entry.method === 'POST' ? 'team-write' : 'teams',
+        ],
         '/api/booking-confirmations': ['POST', 'assignment'],
         '/api/booking-confirmations/preview-email': ['POST', 'preview'],
         '/api/booking-confirmations/send-emails': ['POST', 'send-emails'],
       };
-      const route = routes[url.pathname];
+      const teamDocumentId = /^\/api\/teams\/([^/]+)$/.exec(url.pathname)?.[1];
+      const route = teamDocumentId
+        ? ([entry.method === 'DELETE' ? 'DELETE' : 'PUT', 'team-write'] as const)
+        : routes[url.pathname];
       assert.ok(route, `Unexpected route: ${url.pathname}`);
       const [method, stage] = route;
       assert.equal(entry.method, method);
@@ -449,7 +480,7 @@ export async function startAdminHttpBackend(
           { ...query },
           Object.fromEntries(fields.map((field, index) => [`fields[${index}]`, field])),
         );
-      } else if (stage === 'bookings' || stage === 'time-slots') {
+      } else if (stage === 'bookings' || stage === 'time-slots' || stage === 'teams') {
         const population = [
           'populate[contact_person]',
           'populate[location]',
@@ -477,7 +508,8 @@ export async function startAdminHttpBackend(
 
       const body = entry.body as Record<string, unknown>;
       let mailZoneError: string | undefined;
-      if (method === 'POST') assert.equal(request.headers['content-type'], 'application/json');
+      if (method === 'POST' || method === 'PUT')
+        assert.equal(request.headers['content-type'], 'application/json');
       else assert.equal(rawBody, '');
       let current: NativeSession | undefined;
       if (stage === 'login') {
@@ -503,6 +535,11 @@ export async function startAdminHttpBackend(
           respond(response, 401, {
             error: { status: 401, name: 'UnauthorizedError', message: 'Invalid credentials' },
           });
+          return;
+        }
+        if ((stage === 'teams' || stage === 'team-write') && current.role !== 'admin') {
+          entry.status = 403;
+          respond(response, 403, { error: { status: 403, message: 'Admin required' } });
           return;
         }
         if (stage === 'logout') {
@@ -762,6 +799,62 @@ export async function startAdminHttpBackend(
           holdNextSend = false;
           await new Promise<void>((resolve) => heldSends.push(resolve));
         }
+      } else if (stage === 'team-write') {
+        const data = body?.data as Record<string, unknown> | undefined;
+        const expectedFields = method === 'POST' ? ['date', 'name'] : ['name'];
+        const validData =
+          body &&
+          Object.keys(body).length === 1 &&
+          data &&
+          typeof data === 'object' &&
+          !Array.isArray(data) &&
+          Object.keys(data).sort().join(',') === expectedFields.join(',') &&
+          typeof data.name === 'string' &&
+          data.name.trim().length > 0 &&
+          (method !== 'POST' || isCalendarDate(data.date));
+        const teamIndex = scenario.teams.findIndex(
+          ({ documentId }) => documentId === teamDocumentId,
+        );
+        const deadline_ms = Date.parse(scenario.config.route_planning_deadline);
+        if (!(Date.now() > deadline_ms)) entry.status = 403;
+        else if (method !== 'DELETE' && !validData) entry.status = 400;
+        else if (method !== 'POST' && teamIndex === -1) entry.status = 404;
+        else {
+          if (method === 'DELETE') {
+            scenario.teams.splice(teamIndex, 1);
+            entry.status = 204;
+          } else {
+            const team =
+              method === 'POST'
+                ? {
+                    id: nextTeam,
+                    documentId: `admin-team-${nextTeam++}`,
+                    name: '',
+                    date: data!.date as string,
+                  }
+                : scenario.teams[teamIndex];
+            team.name = (data!.name as string).trim();
+            if (method === 'POST') {
+              scenario.teams.push(team);
+              entry.status = 201;
+            }
+            result = { data: structuredClone(team), meta: {} };
+          }
+          // Like assignment holds, team holds expose persistence before browser acknowledgment.
+          if (holdNextTeamWrite) {
+            holdNextTeamWrite = false;
+            await new Promise<void>((resolve) => heldTeamWrites.push(resolve));
+          }
+        }
+        if (entry.status >= 400) {
+          result = {
+            error: {
+              status: entry.status,
+              name: 'TeamWriteRejected',
+              message: 'Team write rejected',
+            },
+          };
+        }
       } else if (stage === 'assignment') {
         const data = resolveAppointmentPatch(body.data as AdminConfirmationPatch);
         const booking = scenario.bookings.find((entry) => entry.documentId === data.booking);
@@ -829,7 +922,14 @@ export async function startAdminHttpBackend(
       } else {
         const page = Number(query['pagination[page]'] ?? 1);
         const pageSize = Math.min(Number(query['pagination[pageSize]'] ?? 2), 2);
-        const records = stage === 'bookings' ? scenario.bookings : scenario.timeSlots;
+        const records =
+          stage === 'bookings'
+            ? scenario.bookings
+            : stage === 'teams'
+              ? [...scenario.teams].sort((left, right) =>
+                  left.documentId.localeCompare(right.documentId),
+                )
+              : scenario.timeSlots;
         const data = structuredClone(records.slice((page - 1) * pageSize, page * pageSize));
         result = {
           data,

@@ -1,0 +1,97 @@
+/**
+ * team service
+ */
+
+import { factories, type Data } from "@strapi/strapi";
+import { isCalendarDate } from "@kjg/booking-completion/appointment";
+import {
+  isPlanningOpen,
+  lockPlanningConfig,
+} from "../../../utils/planningConfig";
+
+const uid = "api::team.team";
+export type TeamOperation = "create" | "update" | "delete";
+
+export class TeamError extends Error {
+  constructor(
+    readonly response: "badRequest" | "forbidden" | "notFound",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function teamInput(
+  data: unknown,
+  creating: boolean,
+): { name: string; date?: string } {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new TeamError(
+      "badRequest",
+      "Provide team fields in the data object.",
+    );
+  }
+  const fields = creating ? ["name", "date"] : ["name"];
+  if (Object.keys(data).some((field) => !fields.includes(field))) {
+    throw new TeamError(
+      "badRequest",
+      "Only the team name may change; its date is fixed.",
+    );
+  }
+  const input = data as Record<string, unknown>;
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name) {
+    throw new TeamError("badRequest", "Provide a nonblank team name.");
+  }
+  if (!creating) return { name };
+  const date = input.date;
+  if (!isCalendarDate(date)) {
+    throw new TeamError(
+      "badRequest",
+      "Provide a real calendar date as YYYY-MM-DD.",
+    );
+  }
+  return { name, date };
+}
+
+type TeamMutation = {
+  query: Record<string, unknown>;
+  now: Date;
+} & (
+  | {
+      operation: "create";
+      documentId: null;
+      data: { name: string; date: string };
+    }
+  | { operation: "update"; documentId: string; data: { name: string } }
+  | { operation: "delete"; documentId: string; data: null }
+);
+
+export default factories.createCoreService(uid, ({ strapi }) => ({
+  async mutate({
+    operation,
+    documentId,
+    data,
+    query,
+    now,
+  }: TeamMutation): Promise<Data.ContentType<typeof uid> | null> {
+    return strapi.db.transaction(async ({ trx }) => {
+      if (!isPlanningOpen(await lockPlanningConfig(strapi, trx), now)) {
+        throw new TeamError(
+          "forbidden",
+          "Teams may change only after a valid route planning deadline.",
+        );
+      }
+      const teams = strapi.documents(uid);
+      if (operation === "create") return teams.create({ ...query, data });
+      if (!(await teams.findOne({ documentId }))) {
+        throw new TeamError("notFound", "Team not found. Reload the teams.");
+      }
+      if (operation === "delete") {
+        await teams.delete({ ...query, documentId });
+        return null;
+      }
+      return teams.update({ ...query, documentId, data });
+    });
+  },
+}));

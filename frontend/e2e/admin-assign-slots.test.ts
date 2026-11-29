@@ -36,6 +36,28 @@ function assignmentRequests(snapshot: AdminSnapshot): AdminSnapshot['requests'] 
   return snapshot.requests.filter((request) => request.path === '/api/booking-confirmations');
 }
 
+function teamWrites(snapshot: AdminSnapshot): AdminSnapshot['requests'] {
+  return snapshot.requests.filter(
+    (request) => request.path.startsWith('/api/teams') && request.method !== 'GET',
+  );
+}
+
+function teamCard(page: Page, teamId: string): Locator {
+  return page.locator(`[data-testid="team-card"][data-team-id="${teamId}"]`);
+}
+
+function dayGroup(page: Page, date: string): Locator {
+  return page.locator(`[data-testid="day-group"][data-date="${date}"]`);
+}
+
+async function expectTeamNames(names: string[]): Promise<void> {
+  await expect
+    .poll(async () =>
+      (await controlAdminBackend({ action: 'snapshot' })).teams.map(({ name }) => name),
+    )
+    .toEqual(names);
+}
+
 function bookingCopies(page: Page, bookingId: string): Locator {
   return page.locator(`[data-booking-id="${bookingId}"]`);
 }
@@ -134,6 +156,423 @@ async function expectSavedAssignment(
     })
     .toEqual({ slotId, requests: requestCount });
 }
+
+adminTest.describe('Persistent daily teams', () => {
+  adminTest.use({ timezoneId: 'Europe/Berlin' });
+
+  adminTest(
+    'inline creation cancels without writes, suggests the first free number and persists trimmed CRUD through reload',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: assignmentScenario() });
+      await openAssignment(page);
+      const day = dayGroup(page, '2030-12-05');
+      const create = day.getByRole('button', { name: 'Team erstellen: 2030-12-05', exact: true });
+      const input = day.getByLabel('Neuer Teamname: 2030-12-05', { exact: true });
+      // Act
+      for (const cancellation of ['Escape', 'Abbrechen']) {
+        await create.click();
+        // Assert
+        await expect(input).toHaveValue('Team 1');
+        // Act
+        await input.fill('Discarded draft');
+        if (cancellation === 'Escape') await input.press('Escape');
+        else await day.getByRole('button', { name: cancellation, exact: true }).click();
+        // Assert
+        await expect(input).toHaveCount(0);
+        await expect(create).toBeFocused();
+        expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      }
+      // Act
+      for (const name of ['Team 1', 'Team 2']) {
+        await create.click();
+        // Assert
+        await expect(input).toHaveValue(name);
+        // Act
+        await input.press('Enter');
+        // Assert
+        await expect(day.getByLabel(`Teamname: ${name}`, { exact: true })).toHaveValue(name);
+        await expect(day.getByLabel(`Teamname: ${name}`, { exact: true })).toBeFocused();
+      }
+      await expectTeamNames(['Team 1', 'Team 2']);
+      const [first, second] = (await adminBackend({ action: 'snapshot' })).teams;
+      const firstCard = teamCard(page, first.documentId);
+      // Act
+      await firstCard.getByLabel('Teamname: Team 1', { exact: true }).fill('  Evening team  ');
+      await firstCard.getByLabel('Teamname: Team 1', { exact: true }).press('Enter');
+      // Assert
+      await expectTeamNames(['Evening team', 'Team 2']);
+      await expect(firstCard.getByLabel('Teamname: Evening team', { exact: true })).toHaveValue(
+        'Evening team',
+      );
+      await expect(firstCard.getByLabel('Teamname: Evening team', { exact: true })).toBeFocused();
+      expect(
+        teamWrites(await adminBackend({ action: 'snapshot' })).map(({ method, body }) => ({
+          method,
+          body,
+        })),
+      ).toEqual([
+        { method: 'POST', body: { data: { name: 'Team 1', date: '2030-12-05' } } },
+        { method: 'POST', body: { data: { name: 'Team 2', date: '2030-12-05' } } },
+        {
+          method: 'PUT',
+          body: { data: { name: expect.stringMatching(/^\s*Evening team\s*$/) } },
+        },
+      ]);
+      // Act
+      await firstCard
+        .getByLabel('Teamname: Evening team', { exact: true })
+        .fill('Discarded rename');
+      await firstCard.getByLabel('Teamname: Evening team', { exact: true }).press('Escape');
+      await create.click();
+      // Assert
+      await expect(input).toHaveValue('Team 1');
+      // Act
+      await input.fill('  Evening team  ');
+      await day.getByRole('button', { name: 'Team erstellen', exact: true }).click();
+      // Assert
+      await expectTeamNames(['Evening team', 'Team 2', 'Evening team']);
+      await expect(day.getByTestId('team-card')).toHaveCount(3);
+      // Act
+      await page.reload();
+      // Assert
+      await expect(day.getByTestId('team-card')).toHaveCount(3);
+      await expect(firstCard.getByLabel('Teamname: Evening team', { exact: true })).toHaveValue(
+        'Evening team',
+      );
+      const reads = (await adminBackend({ action: 'snapshot' })).requests.filter(
+        ({ path, method }) => path === '/api/teams' && method === 'GET',
+      );
+      expect(
+        reads.some(({ query }) => new URLSearchParams(query).get('pagination[page]') === '2'),
+      ).toBe(true);
+      // Act
+      await teamCard(page, second.documentId)
+        .getByRole('button', { name: 'Team löschen: Team 2', exact: true })
+        .click();
+      // Assert
+      await expectTeamNames(['Evening team', 'Evening team']);
+      await expect(teamCard(page, second.documentId)).toHaveCount(0);
+      // Act
+      await page.reload();
+      // Assert
+      await expect(day.getByTestId('team-card')).toHaveCount(2);
+      expect(
+        teamWrites(await adminBackend({ action: 'snapshot' })).map(({ method, status }) => ({
+          method,
+          status,
+        })),
+      ).toEqual([
+        { method: 'POST', status: 201 },
+        { method: 'POST', status: 201 },
+        { method: 'PUT', status: 200 },
+        { method: 'POST', status: 201 },
+        { method: 'DELETE', status: 204 },
+      ]);
+    },
+  );
+
+  adminTest(
+    'held team acknowledgment locks only that team while another team and booking save independently',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      scenario.teams = [
+        { id: 1101, documentId: 'team-first', name: 'First', date: '2030-12-05' },
+        { id: 1102, documentId: 'team-second', name: 'Second', date: '2030-12-05' },
+      ];
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const first = teamCard(page, 'team-first');
+      const second = teamCard(page, 'team-second');
+      await adminBackend({ action: 'hold-team-write' });
+      // Act
+      await first.getByLabel('Teamname: First', { exact: true }).fill('First saved');
+      await first.getByLabel('Teamname: First', { exact: true }).press('Enter');
+      // Assert
+      await expect
+        .poll(async () => (await adminBackend({ action: 'snapshot' })).heldTeamWrites)
+        .toBe(1);
+      try {
+        await expect(first.getByRole('textbox')).toBeDisabled();
+        await expect(
+          first.getByRole('button', { name: 'Team löschen: First', exact: true }),
+        ).toBeDisabled();
+        await expect(second.getByRole('textbox')).toBeEditable();
+        await expect(
+          second.getByRole('button', { name: 'Team löschen: Second', exact: true }),
+        ).toBeEnabled();
+        expect(await hasUnsavedWarning(page)).toBe(true);
+        // Act
+        await second.getByLabel('Teamname: Second', { exact: true }).fill('Second saved');
+        await second.getByLabel('Teamname: Second', { exact: true }).blur();
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').click();
+        await startImmediateSave(page);
+        // Assert
+        await expect(second.getByLabel('Teamname: Second saved', { exact: true })).toBeEditable();
+        await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').focus();
+        await expect(first.getByRole('textbox')).toBeDisabled();
+        expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toHaveLength(2);
+      } finally {
+        await adminBackend({ action: 'release-team-write' });
+      }
+      // Assert
+      await expect(first.getByLabel('Teamname: First saved', { exact: true })).toBeEditable();
+      await expect(first.getByLabel('Teamname: First saved', { exact: true })).not.toBeFocused();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeFocused();
+      expect(await hasUnsavedWarning(page)).toBe(false);
+      // Act
+      await page.reload();
+      // Assert
+      await expect(first.getByRole('textbox')).toHaveValue('First saved');
+      await expect(second.getByRole('textbox')).toHaveValue('Second saved');
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+    },
+  );
+
+  for (const recovery of ['retry', 'restore'] as const) {
+    adminTest(
+      `failed team rename retains unsaved input and supports ${recovery} without acknowledging rejected work`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        const scenario = assignmentScenario();
+        scenario.teams = [
+          { id: 1101, documentId: 'team-first', name: 'Saved name', date: '2030-12-05' },
+          { id: 1102, documentId: 'team-second', name: 'Independent team', date: '2030-12-05' },
+        ];
+        await adminBackend({ action: 'reset', scenario });
+        await openAssignment(page);
+        const card = teamCard(page, 'team-first');
+        await adminBackend({
+          action: 'fail',
+          failure: { stage: 'team-write', outcome: 503, once: true },
+        });
+        // Act
+        await card.getByLabel('Teamname: Saved name', { exact: true }).fill('New name');
+        await card.getByLabel('Teamname: Saved name', { exact: true }).blur();
+        // Assert
+        await expect(
+          card.getByRole('button', { name: 'Erneut versuchen', exact: true }),
+        ).toBeVisible();
+        await expect(card.getByRole('textbox')).toHaveValue('New name');
+        await expect(card.getByRole('textbox')).toBeDisabled();
+        await expect(
+          card.getByRole('button', { name: 'Team löschen: Saved name', exact: true }),
+        ).toBeDisabled();
+        const independent = teamCard(page, 'team-second');
+        await expect(independent.getByRole('textbox')).toBeEditable();
+        await expect(
+          independent.getByRole('button', { name: 'Team löschen: Independent team', exact: true }),
+        ).toBeEnabled();
+        await expectTeamNames(['Saved name', 'Independent team']);
+        expect(await hasUnsavedWarning(page)).toBe(true);
+        expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
+        // Act
+        await card
+          .getByRole('button', {
+            name: recovery === 'retry' ? 'Erneut versuchen' : 'Gespeicherten Wert wiederherstellen',
+            exact: true,
+          })
+          .click();
+        // Assert
+        const name = recovery === 'retry' ? 'New name' : 'Saved name';
+        await expect(card.getByLabel(`Teamname: ${name}`, { exact: true })).toHaveValue(name);
+        await expect(card.getByRole('textbox')).toBeEditable();
+        await expectTeamNames([name, 'Independent team']);
+        expect(await hasUnsavedWarning(page)).toBe(false);
+        expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toHaveLength(
+          recovery === 'retry' ? 2 : 1,
+        );
+        // Act
+        await page.reload();
+        // Assert
+        await expect(card.getByRole('textbox')).toHaveValue(name);
+      },
+    );
+  }
+
+  adminTest(
+    'unfinished team input protects internal navigation and Escape restores without a write',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      scenario.teams = [
+        { id: 1101, documentId: 'team-first', name: 'Saved name', date: '2030-12-05' },
+      ];
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const input = teamCard(page, 'team-first').getByRole('textbox');
+      const dialogs: string[] = [];
+      page.on('dialog', async (dialog) => {
+        dialogs.push(dialog.type());
+        await dialog.dismiss();
+      });
+      // Act
+      await input.fill('Unfinished name');
+      // Assert
+      expect(await hasUnsavedWarning(page)).toBe(true);
+      // Act
+      // Dispatch the link without blurring: the draft must still be unfinished when navigation begins.
+      await page
+        .getByRole('link', { name: 'Zur Übersicht', exact: true })
+        .evaluate((link: HTMLAnchorElement) => link.click());
+      const repaintDelay_ms = 100;
+      await page.clock.runFor(repaintDelay_ms);
+      // Assert
+      await expect(page).toHaveURL(/\/admin\/assign-slots$/);
+      expect(dialogs).toEqual(['confirm']);
+      await expect(input).toHaveValue('Unfinished name');
+      expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      // Act
+      await input.press('Escape');
+      // Assert
+      await expect(input).toHaveValue('Saved name');
+      expect(await hasUnsavedWarning(page)).toBe(false);
+      // Act
+      await followInternalLink(
+        page,
+        page.getByRole('link', { name: 'Zur Übersicht', exact: true }),
+      );
+      // Assert
+      await expect(page).toHaveURL(/\/admin$/);
+      expect(dialogs).toEqual(['confirm']);
+      expect(teamWrites(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+    },
+  );
+
+  for (const width_px of [1440, 375]) {
+    adminTest(
+      `uneven team cards precede slots with ${width_px === 1440 ? 'aligned desktop rows' : '375px day-major layout'}`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        const scenario = assignmentScenario();
+        scenario.timeSlots[2].start = '2030-12-06T17:00:00.000Z';
+        scenario.timeSlots[2].end = '2030-12-06T17:30:00.000Z';
+        scenario.teams = Array.from({ length: 4 }, (_, index) => ({
+          id: 1101 + index,
+          documentId: `team-${index}`,
+          name: `Team ${index + 1}`,
+          date: index < 3 ? '2030-12-05' : '2030-12-06',
+        }));
+        await adminBackend({ action: 'reset', scenario });
+        await page.setViewportSize({ width: width_px, height: 900 });
+        // Act
+        await openAssignment(page);
+        // Assert
+        const firstDay = dayGroup(page, '2030-12-05');
+        const secondDay = dayGroup(page, '2030-12-06');
+        await expect(firstDay.getByTestId('team-card')).toHaveCount(3);
+        await expect(secondDay.getByTestId('team-card')).toHaveCount(1);
+        const firstSlot = (await slotCell(page, 'admin-slot-1').boundingBox())!;
+        const secondSlot = (await slotCell(page, 'admin-slot-3').boundingBox())!;
+        const alignmentTolerance_px = 1;
+        for (const [day, slot] of [
+          [firstDay, firstSlot],
+          [secondDay, secondSlot],
+        ] as const) {
+          const lastCard = (await day.getByTestId('team-card').last().boundingBox())!;
+          expect(lastCard.y + lastCard.height).toBeLessThanOrEqual(slot.y);
+        }
+        if (width_px === 1440) {
+          expect(Math.abs(firstSlot.y - secondSlot.y)).toBeLessThanOrEqual(alignmentTolerance_px);
+          expect(firstSlot.x + firstSlot.width).toBeLessThan(secondSlot.x);
+        } else {
+          const finalFirstDaySlot = (await slotCell(page, 'admin-slot-2').boundingBox())!;
+          const secondDayHeader = (await secondDay.getByTestId('day-label').boundingBox())!;
+          expect(finalFirstDaySlot.y + finalFirstDaySlot.height).toBeLessThan(secondDayHeader.y);
+          expect(Math.abs(firstSlot.x - secondSlot.x)).toBeLessThanOrEqual(alignmentTolerance_px);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          ).toBe(true);
+        }
+      },
+    );
+  }
+
+  adminTest(
+    'a real timezone remount retains the stored team calendar date after all its slots move to another day',
+    async ({ page, browser, baseURL, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      for (const [index, slot] of scenario.timeSlots.entries()) {
+        slot.start = `2030-12-05T23:${index}0:00.000Z`;
+        slot.end = `2030-12-05T23:${index}5:00.000Z`;
+      }
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const originalDay = dayGroup(page, '2030-12-06');
+      // Act
+      await originalDay
+        .getByRole('button', { name: 'Team erstellen: 2030-12-06', exact: true })
+        .click();
+      await originalDay.getByLabel('Neuer Teamname: 2030-12-06', { exact: true }).press('Enter');
+      // Assert
+      await expect(originalDay.getByLabel('Teamname: Team 1', { exact: true })).toBeVisible();
+      const [team] = (await adminBackend({ action: 'snapshot' })).teams;
+      const remounted = await browser.newContext({
+        baseURL,
+        storageState: await page.context().storageState(),
+        timezoneId: 'America/New_York',
+        viewport: { width: 1440, height: 900 },
+      });
+      const browserApiRequests: string[] = [];
+      remounted.on('request', (request) => {
+        if (new URL(request.url()).pathname.startsWith('/api/'))
+          browserApiRequests.push(request.url());
+      });
+      try {
+        const otherPage = await remounted.newPage();
+        await otherPage.clock.install({ time: new Date('2030-11-16T18:01:00.000Z') });
+        // Act
+        await otherPage.goto('/admin/assign-slots');
+        // Assert
+        expect(
+          await otherPage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+        ).toBe('America/New_York');
+        await expect(dayGroup(otherPage, '2030-12-05').getByTestId('time-slot-cell')).toHaveCount(
+          3,
+        );
+        const teamOnlyDay = dayGroup(otherPage, '2030-12-06');
+        await expect(teamOnlyDay.getByTestId('time-slot-cell')).toHaveCount(0);
+        await expect(teamOnlyDay.getByTestId('day-label')).toContainText('6. Dezember');
+        await expect(teamOnlyDay.getByLabel('Teamname: Team 1', { exact: true })).toHaveValue(
+          'Team 1',
+        );
+        // Act
+        await teamOnlyDay.getByLabel('Teamname: Team 1', { exact: true }).fill('Team-only date');
+        await teamOnlyDay.getByLabel('Teamname: Team 1', { exact: true }).blur();
+        // Assert
+        await expect(
+          teamOnlyDay.getByLabel('Teamname: Team-only date', { exact: true }),
+        ).toBeEditable();
+        expect((await adminBackend({ action: 'snapshot' })).teams).toEqual([
+          { ...team, name: 'Team-only date' },
+        ]);
+        // Act
+        await otherPage.reload();
+        // Assert
+        await expect(teamCard(otherPage, team.documentId).getByRole('textbox')).toHaveValue(
+          'Team-only date',
+        );
+        await expect(dayGroup(otherPage, '2030-12-05').getByTestId('time-slot-cell')).toHaveCount(
+          3,
+        );
+        // Act
+        await teamCard(otherPage, team.documentId)
+          .getByRole('button', { name: 'Team löschen: Team-only date', exact: true })
+          .click();
+        // Assert
+        await expectTeamNames([]);
+        await expect(dayGroup(otherPage, '2030-12-06')).toHaveCount(0);
+        expect(browserApiRequests).toEqual([]);
+      } finally {
+        await remounted.close();
+      }
+    },
+  );
+});
 
 adminTest.describe('Persistent assignment', () => {
   adminTest.use({ timezoneId: 'Europe/Berlin' });
@@ -363,7 +802,7 @@ adminTest.describe('Persistent assignment', () => {
         let approveExit = false;
         page.on('dialog', async (dialog) => {
           dialogs.push(dialog.type());
-          expect(dialog.message()).toMatch(/nicht gespeicherte Zuweisungsänderungen/i);
+          expect(dialog.message()).toMatch(/nicht gespeicherte Zuweisungs- oder Teamänderungen/i);
           if (approveExit) await dialog.accept();
           else await dialog.dismiss();
         });
@@ -476,7 +915,7 @@ adminTest.describe('Persistent assignment', () => {
           {
             type: 'confirm',
             message:
-              'Nicht gespeicherte Zuweisungsänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
+              'Nicht gespeicherte Zuweisungs- oder Teamänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
           },
         ]);
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
@@ -1052,12 +1491,28 @@ adminTest.describe('Persistent assignment', () => {
     'future deadline permits read-only details but disables keyboard editing and rejects direct assignment writes',
     async ({ page, adminBackend, baseURL }) => {
       // Arrange
+      const scenario = createAdminScenario();
+      scenario.teams = [
+        { id: 1101, documentId: 'team-first', name: 'Read-only team', date: '2030-12-05' },
+      ];
+      await adminBackend({ action: 'reset', scenario });
       await loginAdmin(page);
       // Act
       await page.goto('/admin/assign-slots');
       // Assert
       await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
       await expect(page.getByTestId('deadline-gate-warning')).toBeVisible();
+      const team = teamCard(page, 'team-first');
+      await expect(team.getByLabel('Teamname: Read-only team', { exact: true })).toHaveValue(
+        'Read-only team',
+      );
+      await expect(team.getByRole('textbox')).toBeDisabled();
+      await expect(
+        team.getByRole('button', { name: 'Team löschen: Read-only team', exact: true }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole('button', { name: 'Team erstellen: 2030-12-05', exact: true }),
+      ).toBeDisabled();
       for (const checkbox of await page.getByTestId('booking-checkbox').all())
         await expect(checkbox).toBeDisabled();
       for (const control of await page
@@ -1110,6 +1565,8 @@ adminTest.describe('Persistent assignment', () => {
       expect(await rejected.json()).toMatchObject({ type: 'failure', status: 403 });
       const snapshot = await adminBackend({ action: 'snapshot' });
       expect(assignmentRequests(snapshot).map((request) => request.status)).toEqual([403]);
+      expect(teamWrites(snapshot)).toEqual([]);
+      expect(snapshot.teams).toEqual(scenario.teams);
       expect(snapshot.bookings[1].confirmation).toBeNull();
     },
   );

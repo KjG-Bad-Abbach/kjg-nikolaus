@@ -2,11 +2,19 @@ import { page } from 'vitest/browser';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotGrid from './TimeSlotGrid.svelte';
-import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput, TeamInput, TimeSlot } from '$lib/types/admin';
 
 const schedulingProps = {
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  teams: [],
+  teamInputs: new Map<string, TeamInput>(),
+  canEditTeams: true,
+  onCreateTeam: vi.fn(),
+  onTeamName: vi.fn(),
+  onDeleteTeam: vi.fn(),
+  onRetryTeam: vi.fn(),
+  onRestoreTeam: vi.fn(),
 };
 
 const dateTimeFormatter = Intl.DateTimeFormat;
@@ -43,6 +51,49 @@ const createMockBooking = (
 });
 
 describe('TimeSlotGrid', () => {
+  it.each([
+    ['UTC', '2026-12-06'],
+    ['America/Los_Angeles', '2026-12-05'],
+    ['Asia/Tokyo', '2026-12-06'],
+  ])(
+    'TimeSlotGrid_DeviceZone%s_Expect_SlotLocalDayAndFixedTeamOnlyCalendarDay',
+    async (zone, slotDay) => {
+      // Arrange
+      useBrowserTimeZone(zone);
+      const teamDay = '2026-12-07';
+      // Act
+      render(TimeSlotGrid, {
+        ...schedulingProps,
+        timeSlots: [createMockTimeSlot('slot', '2026-12-06T00:30:00Z', '2026-12-06T01:00:00Z')],
+        bookings: [],
+        assignments: new Map(),
+        loadingBookings: new Set<string>(),
+        maxBookings: 2,
+        canEdit: true,
+        onAssign: vi.fn(),
+        onShowDetails: vi.fn(),
+        teams: [{ documentId: 'team', name: 'North', date: teamDay }],
+      });
+      // Assert
+      await expect.element(page.getByTestId('team-card')).toBeVisible();
+      expect(
+        page
+          .getByTestId('day-group')
+          .all()
+          .map((group) => group.element().getAttribute('data-date')),
+      ).toEqual([slotDay, teamDay]);
+      await expect
+        .element(page.getByTestId('day-label').nth(1))
+        .toHaveTextContent('Montag, 7. Dezember 2026');
+      await expect
+        .element(page.getByRole('button', { name: `Team erstellen: ${teamDay}`, exact: true }))
+        .toBeEnabled();
+      expect(page.getByTestId('day-group').nth(1).getByTestId('time-slot-cell').all()).toHaveLength(
+        0,
+      );
+    },
+  );
+
   it('TimeSlotGrid_SavedConfirmationWork_Expect_UniquePendingCountConsistentCopiesAndOptionalSlotGuidance', async () => {
     // Arrange
     const timeSlots = ['slot-1', 'slot-2'].map((id) =>

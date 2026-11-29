@@ -62,6 +62,8 @@ const requestData: PageData = {
     },
   ],
   timeSlots: [slot, secondSlot],
+  teams: [],
+  teamsError: null,
   config: {
     time_zone: 'Europe/Berlin',
     max_time_slots: 1,
@@ -147,6 +149,22 @@ function failed(): Response {
   );
 }
 
+function savedTeam(name: string, documentId: string, date: string): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'success',
+      status: 200,
+      data: JSON.stringify([
+        { team: 1 },
+        { documentId: 2, name: 3, date: 4 },
+        documentId,
+        name,
+        date,
+      ]),
+    }),
+  );
+}
+
 function unloadPrevented(): boolean {
   const event = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(event);
@@ -188,6 +206,383 @@ function changeTime(input: HTMLInputElement, value: string, event: 'input' | 'ch
 }
 
 describe('AssignmentPage', () => {
+  it('AssignmentPage_TeamReadFailure_Expect_VisibleErrorAndIndependentBookingSaveWithoutEmptyTeamInventory', async () => {
+    // Arrange
+    const data = structuredClone(requestData);
+    data.teams = null;
+    data.teamsError = 'Teams konnten nicht geladen werden. Lade die Seite neu.';
+    render(AssignmentPage, { data });
+    // Assert
+    await expect.element(page.getByRole('alert')).toHaveTextContent(data.teamsError);
+    await expect.element(page.getByTestId('time-slot-cell').nth(0)).toBeVisible();
+    expect(page.getByRole('button', { name: /Team erstellen/ }).all()).toHaveLength(0);
+    const checkbox = page.getByRole('checkbox', { name: 'Alex Family', exact: true }).nth(0);
+    await expect.element(checkbox).toBeEnabled();
+    // Act
+    await checkbox.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+    // Assert
+    await expect.element(checkbox).toBeChecked();
+    await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('?/saveAssignment');
+    await expect.element(page.getByRole('alert')).toHaveTextContent(data.teamsError);
+  });
+
+  it('AssignmentPage_ReadOnlyTeamEvents_Expect_HandlerGatesPreventDirtyWorkAndWrites', async () => {
+    // Arrange
+    const data = structuredClone(requestData);
+    data.config!.route_planning_deadline = '2026-12-01T00:00:00Z';
+    data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+    render(AssignmentPage, { data });
+    const input = page.getByLabelText('Teamname: North');
+    await expect.element(input).toBeDisabled();
+    const element = input.element() as HTMLInputElement;
+    const create = page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true });
+    const remove = page.getByRole('button', { name: 'Team löschen: North', exact: true });
+    // Act
+    element.value = 'Forbidden rename';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    element.dispatchEvent(new FocusEvent('blur'));
+    element.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    create.element().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    remove.element().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    // Assert
+    expect(fetch).not.toHaveBeenCalled();
+    expect(unloadPrevented()).toBe(false);
+    expect(page.getByTestId('team-card').all()).toHaveLength(1);
+    await expect.element(create).toBeDisabled();
+    await expect.element(remove).toBeDisabled();
+    await expect.element(input).toHaveAttribute('aria-label', 'Teamname: North');
+    expect(page.getByLabelText('Neuer Teamname: 2026-12-06').all()).toHaveLength(0);
+    expect(data.teams[0].name).toBe('North');
+  });
+
+  it.each(['create', 'delete'] as const)(
+    'AssignmentPage_Team%sFailure_Expect_RetainedIntentAndAuthoritativeRetryWithoutDuplicateWrites',
+    async (operation) => {
+      // Arrange
+      const data = structuredClone(requestData);
+      data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+      vi.mocked(fetch).mockResolvedValueOnce(failed());
+      render(AssignmentPage, { data });
+      // Act
+      if (operation === 'create') {
+        await page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true }).click();
+        await page.getByLabelText('Neuer Teamname: 2026-12-06').fill('South');
+        await userEvent.keyboard('{Enter}');
+      } else {
+        await page.getByRole('button', { name: 'Team löschen: North', exact: true }).click();
+      }
+      // Assert
+      await expect.element(page.getByRole('alert')).toHaveTextContent(recoveryMessage);
+      expect(page.getByTestId('team-card').all()).toHaveLength(1);
+      expect(unloadPrevented()).toBe(true);
+      await expect.element(page.getByTestId('autosave-success')).not.toBeInTheDocument();
+      // Act
+      let acknowledge!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
+      const retry = page.getByRole('button', { name: 'Erneut versuchen', exact: true });
+      const retryElement = retry.element() as HTMLButtonElement;
+      retryElement.click();
+      retryElement.click();
+      // Assert
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(page.getByTestId('team-card').all()).toHaveLength(1);
+      // Act
+      acknowledge(
+        operation === 'create'
+          ? savedTeam('South', 'team-b', '2026-12-06')
+          : new Response(
+              JSON.stringify({
+                type: 'success',
+                status: 200,
+                data: JSON.stringify([{ deletedTeamId: 1 }, 'team-a']),
+              }),
+            ),
+      );
+      // Assert
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      expect(page.getByTestId('team-card').all()).toHaveLength(operation === 'create' ? 2 : 0);
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it.each(['dirty', 'running', 'failed'] as const)(
+    'AssignmentPage_Team%sLogout_Expect_ExistingLayoutGuardRetainsPendingWork',
+    async (phase) => {
+      // Arrange
+      window.localStorage.clear();
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const data = structuredClone(requestData);
+      data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+      let acknowledge!: (response: Response) => void;
+      if (phase === 'failed') vi.mocked(fetch).mockResolvedValueOnce(failed());
+      else if (phase === 'running')
+        vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
+      render(LayoutEditorHarness, { data, wizardProps: null, assignmentProps: { data } });
+      const input = page.getByLabelText('Teamname: North');
+      // Act
+      await input.fill('East');
+      if (phase !== 'dirty')
+        (input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+      if (phase === 'failed')
+        await expect.element(page.getByRole('alert')).toHaveTextContent(recoveryMessage);
+      // Open without completing unfinished input by moving focus.
+      (
+        page
+          .getByRole('button', { name: user.username, exact: true })
+          .element() as HTMLButtonElement
+      ).click();
+      const logout = page.getByRole('button', { name: 'Abmelden', exact: true });
+      await expect.element(logout).toBeVisible();
+      const form = (logout.element() as HTMLButtonElement).form!;
+      const prevented = vi.fn();
+      form.addEventListener('submit', (event) => {
+        prevented(event.defaultPrevented);
+        event.preventDefault();
+      });
+      (logout.element() as HTMLButtonElement).click();
+      // Assert
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/nicht synchronisierte.*verwerfen/i),
+      );
+      expect(prevented).toHaveBeenCalledExactlyOnceWith(true);
+      await expect.element(input).toHaveValue('East');
+      expect(unloadPrevented()).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(phase === 'dirty' ? 0 : 1);
+      // Act
+      if (phase === 'running') {
+        acknowledge(savedTeam('East', 'team-a', '2026-12-06'));
+        // Assert
+        await expect.element(page.getByLabelText('Teamname: East')).toHaveValue('East');
+      } else {
+        await page
+          .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+          .click();
+        // Assert
+        await expect.element(input).toHaveValue('North');
+      }
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('AssignmentPage_TeamCreationCancellationAndAcknowledgment_Expect_DefaultAvailableNameNoEarlyWriteAndFixedDay', async () => {
+    // Arrange
+    const data = structuredClone(requestData);
+    data.timeSlots.push(thirdSlot);
+    data.teams = [{ documentId: 'existing', name: 'Team 1', date: '2026-12-06' }];
+    let acknowledge!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
+    render(AssignmentPage, { data });
+    for (const [date, suggestedName] of [
+      ['2026-12-06', 'Team 2'],
+      ['2026-12-07', 'Team 1'],
+    ]) {
+      const create = page.getByRole('button', { name: `Team erstellen: ${date}`, exact: true });
+      // Act
+      await create.click();
+      const input = page.getByLabelText(`Neuer Teamname: ${date}`);
+      // Assert
+      await expect.element(input).toHaveValue(suggestedName);
+      await expect.element(input).toHaveFocus();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(true);
+      // Act
+      await userEvent.keyboard('{Escape}');
+      // Assert
+      expect(unloadPrevented()).toBe(false);
+      expect(fetch).not.toHaveBeenCalled();
+      await expect.element(create).toHaveFocus();
+    }
+    const create = page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true });
+    const input = page.getByLabelText('Neuer Teamname: 2026-12-06');
+    // Act
+    await create.click();
+    await input.fill('  North  ');
+    await userEvent.keyboard('{Enter}');
+    // Assert
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('?/createTeam', expect.objectContaining({ method: 'POST' }));
+    const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
+    expect(Object.fromEntries(body)).toEqual({ name: 'North', date: '2026-12-06' });
+    expect(page.getByTestId('team-card').all()).toHaveLength(1);
+    await expect.element(input).toBeDisabled();
+    // Act
+    acknowledge(savedTeam('Authoritative North', 'team-a', '2026-12-06'));
+    // Assert
+    await expect
+      .element(page.getByLabelText('Teamname: Authoritative North'))
+      .toHaveValue('Authoritative North');
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it.each(
+    (['create', 'rename'] as const).flatMap((operation) =>
+      (
+        ['stay', 'other team', 'other booking', 'other instance', 'unmounted instance'] as const
+      ).map((movement) => ({
+        operation,
+        movement,
+      })),
+    ),
+  )(
+    'AssignmentPage_TeamFocus($operation,$movement)_Expect_AcknowledgedOriginRecoveryWithoutStealingFocus',
+    async ({ operation, movement }) => {
+      // Arrange
+      const data = structuredClone(requestData);
+      data.teams = [
+        { documentId: 'team-a', name: 'North', date: '2026-12-06' },
+        { documentId: 'team-b', name: 'South', date: '2026-12-06' },
+      ];
+      let acknowledge!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
+      const first = render(AssignmentPage, { data });
+      if (operation === 'create') {
+        await page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true }).click();
+      }
+      const input = page.getByLabelText(
+        operation === 'create' ? 'Neuer Teamname: 2026-12-06' : 'Teamname: North',
+      );
+      await input.fill('Completed name');
+      const origin = input.element() as HTMLInputElement;
+      // Act
+      await userEvent.keyboard('{Enter}');
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect.element(input).toBeDisabled();
+      await expect.element(input).not.toHaveFocus();
+      await expect.element(page.getByLabelText('Teamname: South')).toBeEnabled();
+      // Act
+      let other: HTMLElement | undefined;
+      if (movement === 'other team')
+        other = page.getByLabelText('Teamname: South').element() as HTMLInputElement;
+      if (movement === 'other booking')
+        other = page
+          .getByRole('checkbox', { name: 'Alex Family', exact: true })
+          .nth(0)
+          .element() as HTMLInputElement;
+      if (movement === 'other instance' || movement === 'unmounted instance') {
+        if (movement === 'unmounted instance') await first.unmount();
+        const otherData = structuredClone(data);
+        otherData.teams = [{ documentId: 'team-a', name: 'Other instance', date: '2026-12-06' }];
+        render(AssignmentPage, { data: otherData });
+        const otherInput = page.getByLabelText('Teamname: Other instance');
+        await expect.element(otherInput).toBeEnabled();
+        other = otherInput.element() as HTMLInputElement;
+      }
+      if (movement !== 'unmounted instance') other?.focus();
+      acknowledge(
+        savedTeam(
+          'Authoritative name',
+          operation === 'create' ? 'created-team' : 'team-a',
+          '2026-12-06',
+        ),
+      );
+      // Assert
+      const savedInput = page.getByLabelText('Teamname: Authoritative name');
+      if (movement === 'unmounted instance') {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(savedInput.all()).toHaveLength(0);
+        expect(document.activeElement).toBe(document.body);
+        expect(unloadPrevented()).toBe(false);
+        expect(fetch).toHaveBeenCalledOnce();
+        return;
+      }
+      await expect.element(savedInput).toHaveValue('Authoritative name');
+      await expect.element(savedInput).toBeEnabled();
+      if (movement === 'stay') await expect.element(savedInput).toHaveFocus();
+      else {
+        await expect.element(savedInput).not.toHaveFocus();
+        expect(document.activeElement).toBe(other);
+      }
+      if (operation === 'rename') expect(savedInput.element()).toBe(origin);
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('AssignmentPage_TeamRenameFailure_Expect_RetainedIntentScopedLocksExplicitRetryAndPendingNavigation', async () => {
+    // Arrange
+    const data = structuredClone(requestData);
+    data.teams = [
+      { documentId: 'team-a', name: 'North', date: '2026-12-06' },
+      { documentId: 'team-b', name: 'South', date: '2026-12-06' },
+    ];
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    let acknowledge!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
+    render(AssignmentPage, { data });
+    const input = page.getByLabelText('Teamname: North');
+    // Act
+    await input.fill('East');
+    // Assert
+    expect(fetch).not.toHaveBeenCalled();
+    expect(unloadPrevented()).toBe(true);
+    const navigation = internalExit();
+    vi.mocked(beforeNavigate).mock.calls[0][0](navigation);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(navigation.cancel).toHaveBeenCalledOnce();
+    // Act
+    const element = input.element() as HTMLInputElement;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    element.dispatchEvent(new FocusEvent('blur'));
+    // Assert
+    expect(fetch).toHaveBeenCalledOnce();
+    await expect.element(input).toBeDisabled();
+    await expect.element(page.getByLabelText('Teamname: South')).toBeEnabled();
+    await expect
+      .element(page.getByRole('checkbox', { name: 'Alex Family', exact: true }).nth(0))
+      .toBeEnabled();
+    // Act
+    acknowledge(failed());
+    // Assert
+    await expect.element(page.getByRole('alert')).toHaveTextContent(recoveryMessage);
+    await expect.element(input).toHaveValue('East');
+    await expect.element(input).toBeDisabled();
+    expect(unloadPrevented()).toBe(true);
+    // Act
+    vi.mocked(fetch).mockResolvedValueOnce(savedTeam('East', 'team-a', '2026-12-06'));
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    // Assert
+    await expect.element(page.getByLabelText('Teamname: East')).toHaveValue('East');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it('AssignmentPage_TeamInvalidInputAndEscape_Expect_NoRequestRestoreSavedAndIndependentInstances', async () => {
+    // Arrange
+    const data = structuredClone(requestData);
+    data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+    const first = render(AssignmentPage, { data });
+    const input = page.getByLabelText('Teamname: North');
+    // Act
+    await input.fill(' ');
+    (input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+    // Assert
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Teamnamen');
+    expect(fetch).not.toHaveBeenCalled();
+    // Act
+    await userEvent.keyboard('{Escape}');
+    // Assert
+    await expect.element(input).toHaveValue('North');
+    expect(unloadPrevented()).toBe(false);
+    // Act
+    await input.fill('Unfinished');
+    render(AssignmentPage, { data });
+    // Assert
+    const copies = page.getByLabelText('Teamname: North');
+    await expect.element(copies.nth(0)).toHaveValue('Unfinished');
+    await expect.element(copies.nth(1)).toHaveValue('North');
+    expect(unloadPrevented()).toBe(true);
+    // Act
+    await first.unmount();
+    // Assert
+    await expect.element(page.getByLabelText('Teamname: North')).toHaveValue('North');
+    expect(unloadPrevented()).toBe(false);
+    expect(data.teams[0].name).toBe('North');
+  });
+
   it.each([
     'stay',
     'other booking during save',
@@ -1516,7 +1911,9 @@ describe('AssignmentPage', () => {
       // Assert
       expect(confirm).toHaveBeenCalledTimes(1);
       expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining('Nicht gespeicherte Zuweisungsänderungen können verloren gehen.'),
+        expect.stringContaining(
+          'Nicht gespeicherte Zuweisungs- oder Teamänderungen können verloren gehen.',
+        ),
       );
       expect(navigation.cancel).toHaveBeenCalledOnce();
       await expect.element(checkbox).not.toBeChecked();
@@ -1642,7 +2039,7 @@ describe('AssignmentPage', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(unloadPrevented()).toBe(false);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      'Nicht gespeicherte Zuweisungsänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
+      'Nicht gespeicherte Zuweisungs- oder Teamänderungen können verloren gehen. Möchtest du diese Seite verlassen? Ausstehende Speichervorgänge können noch beginnen oder abgeschlossen werden, bevor der Seitenwechsel abgeschlossen ist.',
     );
   });
 
@@ -2273,7 +2670,7 @@ describe('AssignmentPage', () => {
   );
 
   it.each(['bookings', 'config', 'slots', 'all'] as const)(
-    'AssignmentPage_LoadFailure%s_Expect_ErrorWithoutFallbackCapacityOrGrid',
+    'AssignmentPage_LoadFailure%s_Expect_ErrorWithoutFallbackCapacityAndHealthyTeamsRetained',
     async (failedRead) => {
       // Arrange
       const bookingsFailed = failedRead === 'bookings' || failedRead === 'all';
@@ -2283,6 +2680,7 @@ describe('AssignmentPage', () => {
         ...requestData,
         bookings: [],
         timeSlots: [],
+        teams: [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }],
         config: configFailed ? null : requestData.config,
         bookingsError: bookingsFailed
           ? 'Buchungen konnten nicht geladen werden. Bitte versuche es erneut.'
@@ -2302,7 +2700,13 @@ describe('AssignmentPage', () => {
       for (const error of [data.bookingsError, data.configError, data.error]) {
         if (error) await expect.element(page.getByText(error, { exact: true })).toBeVisible();
       }
-      await expect.element(page.getByTestId('time-slot-grid')).not.toBeInTheDocument();
+      if (configFailed) {
+        await expect.element(page.getByTestId('time-slot-grid')).not.toBeInTheDocument();
+      } else {
+        await expect.element(page.getByLabelText('Teamname: North')).toHaveValue('North');
+        await expect.element(page.getByLabelText('Teamname: North')).toBeEnabled();
+        expect(page.getByTestId('booking-checkbox').all()).toHaveLength(0);
+      }
       await expect.element(page.getByTestId('deadline-summary')).toBeVisible();
       for (const card of ['planning-deadline-card', 'final-deadline-card']) {
         await expect

@@ -64,7 +64,10 @@ function request(
     } as unknown as Cookies,
     locals: {},
     url: new URL('http://frontend.test/admin/assign-slots'),
-    fetch: vi.fn(async () => {
+    fetch: vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (new URL(String(input)).pathname === '/api/teams' && !options?.method) {
+        return Response.json(page([], 1, 0));
+      }
       const response = responses.shift();
       if (response instanceof Error) throw response;
       if (!response) throw new Error('Unexpected protected request');
@@ -101,6 +104,41 @@ afterEach(() => {
 });
 
 describe('assignment server load', () => {
+  it.each(['teams', 'slots'] as const)(
+    'Load_%sReadFailure_Expect_HealthyResourceRetainedAndDistinctSafeError',
+    async (resource) => {
+      // Arrange
+      const team = { documentId: 'team-a', name: 'North', date: '2026-12-07' };
+      const event = request('private-jwt', [
+        Response.json(user),
+        Response.json(page([booking('first')])),
+        Response.json({ data: configuration }),
+        resource === 'slots' ? Response.json({}, { status: 503 }) : Response.json(page([slot])),
+      ]);
+      const original = event.fetch;
+      event.fetch = vi.fn(async (input, options) => {
+        if (new URL(String(input)).pathname === '/api/teams') {
+          return resource === 'teams'
+            ? Response.json({ error: 'private-jwt' }, { status: 503 })
+            : Response.json(page([team]));
+        }
+        return original(input, options);
+      });
+      // Act
+      const result = await loadPage(event);
+      // Assert
+      expect(result).toMatchObject({
+        teams: resource === 'teams' ? null : [team],
+        teamsError: resource === 'teams' ? expect.any(String) : null,
+        timeSlots: resource === 'slots' ? [] : [{ ...slot, id: slot.documentId }],
+        error: resource === 'slots' ? expect.any(String) : null,
+      });
+      expect(result.bookings[0].documentId).toBe('first');
+      expect(result.bookingsError).toBeNull();
+      expect(JSON.stringify(result)).not.toContain('private-jwt');
+    },
+  );
+
   it.each(['missing', 'invalid', 'nonadmin'])(
     'Load_%sAuthentication_Expect_RedirectWithoutProtectedReads',
     async (state) => {
@@ -166,7 +204,7 @@ describe('assignment server load', () => {
       /private-jwt|public-secret|api_token|private-template|label/,
     );
     const calls = vi.mocked(event.fetch).mock.calls;
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
     for (const [url, options] of calls) {
       expect(new URL(String(url)).origin).toBe(origin);
       expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer private-jwt');
@@ -209,6 +247,8 @@ describe('assignment server load', () => {
       configError: null,
       timeSlots: [],
       error: null,
+      teams: [],
+      teamsError: null,
     });
   });
 
@@ -298,6 +338,181 @@ describe('assignment server load', () => {
 
     // Assert
     expect(second).toEqual(secondSnapshot);
+  });
+});
+
+const team = { documentId: 'team-a', name: 'North', date: '2026-12-06' };
+const teamActions: {
+  action: 'createTeam' | 'renameTeam' | 'deleteTeam';
+  method: string;
+  fields: Record<string, string>;
+  path: string;
+  data: unknown;
+}[] = [
+  {
+    action: 'createTeam',
+    method: 'POST',
+    fields: { name: ' North ', date: team.date },
+    path: '/api/teams',
+    data: { name: 'North', date: team.date },
+  },
+  {
+    action: 'renameTeam',
+    method: 'PUT',
+    fields: { teamId: team.documentId, name: ' North ' },
+    path: '/api/teams/team-a',
+    data: { name: 'North' },
+  },
+  {
+    action: 'deleteTeam',
+    method: 'DELETE',
+    fields: { teamId: team.documentId },
+    path: '/api/teams/team-a',
+    data: null,
+  },
+];
+
+describe('team server actions', () => {
+  it.each(teamActions)(
+    '$action ValidIntent_Expect_AuthenticatedFixedBackendURLAndSanitizedAcknowledgment',
+    async ({ action, method, fields, path, data }) => {
+      // Arrange
+      const event = actionRequest(
+        'private-jwt',
+        [
+          Response.json(user),
+          action === 'deleteTeam'
+            ? new Response(null, { status: 204 })
+            : Response.json(
+                {
+                  data: { ...team, id: 42, secret: 'public-secret' },
+                  meta: { secret: 'private-jwt' },
+                },
+                { status: action === 'createTeam' ? 201 : 200 },
+              ),
+        ],
+        fields,
+      );
+      // Act
+      const result = await assignmentPage.actions[action](event);
+      // Assert
+      expect(result).toEqual(
+        action === 'deleteTeam' ? { deletedTeamId: team.documentId } : { team },
+      );
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      const [input, options] = vi.mocked(event.fetch).mock.calls[1];
+      expect(input).toBe(`${origin}${path}`);
+      expect(options).toMatchObject({
+        method,
+        cache: 'no-store',
+        redirect: 'error',
+        credentials: 'omit',
+      });
+      expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer private-jwt');
+      expect(options?.body).toBe(data === null ? undefined : JSON.stringify({ data }));
+      expect(JSON.stringify(result)).not.toMatch(/secret|private-jwt/);
+    },
+  );
+
+  it.each(
+    teamActions.flatMap(({ action, fields }) =>
+      ['missing', 'invalid', 'nonadmin'].map((state) => ({ action, fields, state })),
+    ),
+  )('$action $state Identity_Expect_FailureBeforeParsing', async ({ action, fields, state }) => {
+    // Arrange
+    const event = actionRequest(
+      state === 'missing' ? undefined : 'untrusted',
+      state === 'missing'
+        ? []
+        : [
+            Response.json(
+              state === 'invalid' ? {} : { ...user, role: { ...user.role, type: 'authenticated' } },
+              { status: state === 'invalid' ? 401 : 200 },
+            ),
+          ],
+      fields,
+    );
+    vi.mocked(event.request.formData).mockRejectedValue(new Error('Do not parse'));
+    // Act
+    const result = await assignmentPage.actions[action](event);
+    // Assert
+    expect(result).toMatchObject({
+      status: state === 'nonadmin' ? 403 : 401,
+      data: { error: expect.any(String) },
+    });
+    expect(event.request.formData).not.toHaveBeenCalled();
+    expect(event.fetch).toHaveBeenCalledTimes(state === 'missing' ? 0 : 1);
+  });
+
+  it.each([
+    ['createTeam', { name: ' ', date: team.date }],
+    ['createTeam', { name: 'North', date: '2026-02-30' }],
+    ['createTeam', { name: 'North', date: '2026-12-06T00:00:00Z' }],
+    ['createTeam', { name: new Blob(['North']), date: team.date }],
+    ['renameTeam', { teamId: team.documentId, name: 'North', date: team.date }],
+    ['renameTeam', { teamId: '', name: 'North' }],
+    ['deleteTeam', { teamId: team.documentId, name: 'North' }],
+    ['deleteTeam', { teamId: new Blob(['team-a']) }],
+  ] satisfies [
+    keyof Pick<typeof assignmentPage.actions, 'createTeam' | 'renameTeam' | 'deleteTeam'>,
+    Record<string, string | Blob>,
+  ][])('%s_InvalidIntent%j_Expect_NoBackendWrite', async (action, fields) => {
+    // Arrange
+    const event = actionRequest('private-jwt', [Response.json(user)], fields);
+    // Act
+    const result = await assignmentPage.actions[action](event);
+    // Assert
+    expect(result).toMatchObject({ status: 400, data: { error: expect.any(String) } });
+    expect(event.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(
+    teamActions.flatMap(({ action, fields }) =>
+      [400, 401, 403, 404, 500].map((status) => ({ action, fields, status })),
+    ),
+  )('$action Upstream$status Expect_SafeActionableFailure', async ({ action, fields, status }) => {
+    // Arrange
+    const event = actionRequest(
+      'private-jwt',
+      [Response.json(user), Response.json({ error: 'private-jwt public-secret' }, { status })],
+      fields,
+    );
+    // Act
+    const result = await assignmentPage.actions[action](event);
+    // Assert
+    expect(result).toMatchObject({
+      status: [401, 403, 404].includes(status) ? status : 502,
+      data: { error: expect.any(String) },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+    expect(event.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['createTeam', { name: team.name, date: team.date }, { ...team, date: '2026-12-07' }],
+    [
+      'renameTeam',
+      { teamId: team.documentId, name: team.name },
+      { ...team, documentId: 'wrong-team' },
+    ],
+    ['renameTeam', { teamId: team.documentId, name: team.name }, { ...team, name: '' }],
+    ['renameTeam', { teamId: team.documentId, name: team.name }, { ...team, date: '2026-02-30' }],
+    ['deleteTeam', { teamId: team.documentId }, team],
+  ] satisfies [
+    keyof Pick<typeof assignmentPage.actions, 'createTeam' | 'renameTeam' | 'deleteTeam'>,
+    Record<string, string>,
+    unknown,
+  ][])('%s_InvalidAcknowledgment_Expect_UnsavedFailure', async (action, fields, saved) => {
+    // Arrange
+    const event = actionRequest(
+      'private-jwt',
+      [Response.json(user), Response.json({ data: saved })],
+      fields,
+    );
+    // Act
+    const result = await assignmentPage.actions[action](event);
+    // Assert
+    expect(result).toMatchObject({ status: 502, data: { error: expect.any(String) } });
   });
 });
 

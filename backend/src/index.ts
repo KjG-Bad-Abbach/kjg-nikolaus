@@ -10,10 +10,15 @@ export default {
    */
   register({ strapi }: { strapi: Core.Strapi }): void {
     strapi
-      .plugin('graphql')
-      ?.service('extension')
-      .shadowCRUD('api::booking-confirmation.booking-confirmation')
+      .plugin("graphql")
+      ?.service("extension")
+      .shadowCRUD("api::booking-confirmation.booking-confirmation")
       .disableMutations();
+    strapi
+      .plugin("graphql")
+      ?.service("extension")
+      .shadowCRUD("api::team.team")
+      .disable();
   },
 
   /**

@@ -18,6 +18,8 @@ export default defineConfig({
         "src/api/booking-confirmation/services/assignment.ts",
         "src/api/booking-confirmation/services/booking-confirmation.ts",
         "src/api/booking-confirmation/routes/01-custom-routes.ts",
+        "src/api/team/controllers/team.ts",
+        "src/api/team/services/team.ts",
       ], // ToDo: include other files like services, controllers, etc.
       thresholds: {
         statements: 95,
