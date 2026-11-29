@@ -64,7 +64,7 @@
   const teamInputs = new SvelteMap<string, TeamInput>();
   // Initialize assignments from existing request data, including distinct numeric/document IDs.
   const assignments = $derived(getSavedSlotAssignments(bookings));
-  const maxBookings = $derived(data.config?.max_time_slots);
+  const capacityOverrides = new SvelteSet<string>();
   const clock = useAdminDeadlineClock();
   const canEdit = $derived(
     canAdminAssignSlots(data.config?.route_planning_deadline, clock.timestamp_ms),
@@ -103,6 +103,8 @@
 
   const saveError =
     'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
+  const capacityError =
+    'Dieser Zeitslot ist voll. Stelle den gespeicherten Wert wieder her und wähle einen anderen Zeitslot.';
 
   // Show success briefly; the effect also disposes its timer when the instance unmounts.
   $effect(() => {
@@ -159,15 +161,34 @@
     };
   }
 
+  function isAssignmentWithinCapacity(bookingId: string, patch: AssignmentPatch): boolean {
+    if (!('assigned_time_slot' in patch)) return true;
+    const slotId = patch.assigned_time_slot;
+    return canAssignToSlot(
+      bookingId,
+      slotId === null ? null : data.timeSlots.find((slot) => slot.documentId === slotId),
+      assignments,
+      typeof slotId === 'string' && capacityOverrides.has(slotId),
+    );
+  }
+
   // Create auto-save handler
   const autoSave = createAutoSave(async (bookingId: string, patch: AssignmentPatch) => {
     loadingBookings.add(bookingId);
     showSaveSuccess = false;
     let message = saveError;
     try {
+      // Approval and queued saves must use the destination's current exception, not staged intent.
+      if (!isAssignmentWithinCapacity(bookingId, patch)) {
+        message = capacityError;
+        throw new Error(message);
+      }
       const body = new FormData();
       body.set('bookingId', bookingId);
       if ('assigned_time_slot' in patch) body.set('timeSlotId', patch.assigned_time_slot ?? '');
+      if (patch.assigned_time_slot && capacityOverrides.has(patch.assigned_time_slot)) {
+        body.set('allow_capacity_override', JSON.stringify(true));
+      }
       if ('assigned_team' in patch) body.set('teamId', patch.assigned_team ?? '');
       if ('assigned_time_slot_overwrite' in patch) {
         body.set(
@@ -243,6 +264,12 @@
     // Cleanup
     autoSave.cancel(null);
   });
+
+  function handleCapacityOverride(slotId: string, enabled: boolean): void {
+    if (!canEdit || data.bookingsError || data.error) return;
+    if (enabled) capacityOverrides.add(slotId);
+    else capacityOverrides.delete(slotId);
+  }
 
   // Handle assignment changes
   function handleAssign(bookingId: string, timeSlotId: string | null): void {
@@ -348,17 +375,13 @@
       'assigned_time_slot' in patch
         ? patch.assigned_time_slot
         : (assignments.get(bookingId) ?? null);
-    if (
-      'assigned_time_slot' in patch &&
-      !canAssignToSlot(bookingId, patch.assigned_time_slot!, assignments, maxBookings!)
-    ) {
+    if (!isAssignmentWithinCapacity(bookingId, patch)) {
       schedulingInputs.set(bookingId, {
         patch,
         sourceSlotId,
         timeValue,
         phase: 'failed',
-        error:
-          'Dieser Zeitslot ist voll. Stelle den gespeicherten Wert wieder her und wähle einen anderen Zeitslot.',
+        error: capacityError,
       });
       return;
     }
@@ -765,10 +788,10 @@
     <h1 bind:this={pageHeading} tabindex="-1" class="text-3xl font-bold text-gray-900">
       Zeitslot-Zuweisung
     </h1>
-    {#if maxBookings !== undefined}
+    {#if data.config}
       <p class="mt-2 text-gray-600">
         Weise Buchungen mit Wunschzeiten einen endgültigen Zeitslot zu. Buchungen ohne Wunschzeit
-        sind optional. Maximal {maxBookings} Buchungen pro Zeitslot.
+        sind optional.
       </p>
     {/if}
   </div>
@@ -811,7 +834,7 @@
     {@render pendingFeedback(booking, input)}
   {/each}
 
-  {#if maxBookings !== undefined}
+  {#if data.config}
     <DeadlineGate {canEdit} deadlineDate={data.config?.route_planning_deadline}>
       <TimeSlotGrid
         timeSlots={data.timeSlots}
@@ -819,7 +842,8 @@
         {assignments}
         {schedulingInputs}
         {loadingBookings}
-        {maxBookings}
+        {capacityOverrides}
+        onCapacityOverride={handleCapacityOverride}
         canEdit={canEdit && !data.bookingsError && !data.error}
         {teams}
         {teamInputs}
@@ -892,13 +916,13 @@
         {#if input}
           {@render pendingFeedback(detailsBooking, input)}
         {/if}
-        {#if maxBookings !== undefined}
+        {#if data.config}
           <BookingSlotChooser
             booking={detailsBooking}
             timeSlots={data.timeSlots}
             {timeZone}
             {assignments}
-            {maxBookings}
+            {capacityOverrides}
             canEdit={canEdit &&
               !data.bookingsError &&
               !data.error &&

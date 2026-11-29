@@ -2,21 +2,30 @@ import { page } from 'vitest/browser';
 import { describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotCell from './TimeSlotCell.svelte';
-import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput, PlanningTimeSlot } from '$lib/types/admin';
 
 const schedulingProps = {
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  allowCapacityOverride: false,
+  onCapacityOverride: vi.fn(),
   onAssignTeam: vi.fn(),
   teams: [],
   teamCounts: new Map<string, number>(),
 };
 
-const createMockTimeSlot = (id: string, start: string, end: string, label?: string): TimeSlot => ({
+const createMockTimeSlot = (
+  id: string,
+  start: string,
+  end: string,
+  maxBookings: number,
+  label?: string,
+): PlanningTimeSlot => ({
   id,
   documentId: id,
   start,
   end,
+  max_bookings: maxBookings,
   label,
 });
 
@@ -36,6 +45,7 @@ describe('TimeSlotCell', () => {
       '1',
       '2024-12-05T19:00:00+01:00',
       '2024-12-05T19:30:00+01:00',
+      3,
       'Abend 1',
     );
 
@@ -48,7 +58,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -57,7 +66,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('formats time slot as time range when no label provided', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T19:00:00+01:00',
+      '2024-12-05T19:30:00+01:00',
+      3,
+    );
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -68,7 +82,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -77,7 +90,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('renders BookingCheckboxGroup with correct props', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T19:00:00+01:00',
+      '2024-12-05T19:30:00+01:00',
+      3,
+    );
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
     const assignments = new Map([['1', '1']]);
     const loadingBookings = new Set(['1']);
@@ -93,7 +111,6 @@ describe('TimeSlotCell', () => {
       bookings,
       assignments,
       loadingBookings,
-      maxBookings: 3,
       hoveredBookingId: '1',
       onAssign,
       onHoverChange,
@@ -107,6 +124,7 @@ describe('TimeSlotCell', () => {
       'slot-123',
       '2024-12-05T19:00:00+01:00',
       '2024-12-05T19:30:00+01:00',
+      3,
     );
 
     render(TimeSlotCell, {
@@ -118,7 +136,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -129,7 +146,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('renders with border and padding styling', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T19:00:00+01:00',
+      '2024-12-05T19:30:00+01:00',
+      3,
+    );
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -140,7 +162,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -153,8 +174,9 @@ describe('TimeSlotCell', () => {
 
   it('TimeSlotCell_NoRawId_Expect_DocumentIdentity', async () => {
     // Arrange
-    const slot: TimeSlot = {
+    const slot: PlanningTimeSlot = {
       documentId: 'doc-slot-123',
+      max_bookings: 3,
       start: '2024-12-05T19:00:00+01:00',
       end: '2024-12-05T19:30:00+01:00',
     };
@@ -169,7 +191,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -181,7 +202,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('handles empty label by formatting time range', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T14:30:00+01:00', '2024-12-05T15:00:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T14:30:00+01:00',
+      '2024-12-05T15:00:00+01:00',
+      3,
+    );
     slot.label = '';
 
     render(TimeSlotCell, {
@@ -193,7 +219,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -206,6 +231,7 @@ describe('TimeSlotCell', () => {
       'slot-1',
       '2024-12-05T19:00:00+01:00',
       '2024-12-05T19:30:00+01:00',
+      5,
     );
     const bookings = [
       createMockBooking('1', 'Alice', 'Smith'),
@@ -228,7 +254,6 @@ describe('TimeSlotCell', () => {
       bookings,
       assignments,
       loadingBookings,
-      maxBookings: 5,
       hoveredBookingId: '2',
       onAssign,
       onHoverChange,
@@ -240,7 +265,12 @@ describe('TimeSlotCell', () => {
 
   it('TimeSlotCell_ExplicitZone_Expect_ExactRange', async () => {
     // Arrange
-    const slot = createMockTimeSlot('1', '2024-12-05T08:15:00+01:00', '2024-12-05T09:45:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T08:15:00+01:00',
+      '2024-12-05T09:45:00+01:00',
+      3,
+    );
 
     // Act
     render(TimeSlotCell, {
@@ -252,7 +282,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });
@@ -263,7 +292,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('handles null hoveredBookingId', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T19:00:00+01:00',
+      '2024-12-05T19:30:00+01:00',
+      3,
+    );
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -274,7 +308,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       hoveredBookingId: null,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
@@ -284,7 +317,12 @@ describe('TimeSlotCell', () => {
   });
 
   it('handles undefined hoveredBookingId with default', async () => {
-    const slot = createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00');
+    const slot = createMockTimeSlot(
+      '1',
+      '2024-12-05T19:00:00+01:00',
+      '2024-12-05T19:30:00+01:00',
+      3,
+    );
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -295,7 +333,6 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
       onHoverChange: vi.fn(),
     });

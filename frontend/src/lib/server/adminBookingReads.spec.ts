@@ -17,6 +17,7 @@ const slot = {
   documentId: 'slot-a',
   start: '2026-12-06T17:00:00Z',
   end: '2026-12-06T17:30:00Z',
+  max_bookings: 2,
 };
 const booking = {
   id: 34,
@@ -597,6 +598,7 @@ describe('admin read companions', () => {
       documentId: 'slot-z',
       start: '2026-12-06T16:00:00Z',
       end: '2026-12-06T16:30:00Z',
+      max_bookings: 5,
     };
     const readContext = context([
       Response.json(page([slot], 1, 1, 2)),
@@ -616,6 +618,50 @@ describe('admin read companions', () => {
       expect(url.searchParams.get('sort')).toBe('documentId:asc');
       expect(options).toEqual(readContext.options);
     }
+  });
+
+  it.each([undefined, null, '2', 0, -1, 1.5])(
+    'ReadAdminTimeSlots_InvalidCapacity%j_Expect_RejectInventoryWithoutGlobalFallback',
+    async (maxBookings) => {
+      // Arrange
+      const readContext = context([
+        Response.json(page([{ ...slot, max_bookings: maxBookings }], 1, 100, 1)),
+      ]);
+      // Act
+      const result = readAdminTimeSlots(readContext);
+      // Assert
+      await expect(result).rejects.toThrow('Invalid time slot capacity');
+      expect(readContext.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('ReadAdminBookings_ProjectedAssignedSlotWithoutCapacity_Expect_ViewableRelation', async () => {
+    // Arrange
+    const projectedSlot = { ...slot, max_bookings: undefined };
+    const readContext = context([
+      Response.json(
+        page(
+          [
+            {
+              ...booking,
+              confirmation: { ...booking.confirmation, assigned_time_slot: projectedSlot },
+            },
+          ],
+          1,
+          100,
+          1,
+        ),
+      ),
+    ]);
+    // Act
+    const result = await readAdminBookings(readContext, null);
+    // Assert
+    expect(result[0].confirmation?.assigned_time_slot).toEqual({
+      documentId: slot.documentId,
+      id: slot.documentId,
+      start: slot.start,
+      end: slot.end,
+    });
   });
 
   it.each([undefined, null, '6', -1, 1.5, 6])(

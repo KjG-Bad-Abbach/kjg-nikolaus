@@ -11,7 +11,8 @@
    *   {assignments}
    *   {schedulingInputs}
    *   {loadingBookings}
-   *   maxBookings={config.max_time_slots}
+   *   {capacityOverrides}
+   *   {onCapacityOverride}
    *   {canEdit}
    *   {teams}
    *   {teamInputs}
@@ -36,7 +37,7 @@
     AssignmentInput,
     DailyTeam,
     TeamInput,
-    TimeSlot,
+    PlanningTimeSlot,
   } from '$lib/types/admin';
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import { compareTimeSlotStarts } from '$lib/utils/bookingInventory';
@@ -56,7 +57,7 @@
 
   interface Props {
     /** All available time slots */
-    timeSlots: TimeSlot[];
+    timeSlots: PlanningTimeSlot[];
     /** All bookings */
     bookings: AdminBooking[];
     /** Current assignments (booking ID -> time slot ID) */
@@ -64,8 +65,8 @@
     schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
-    /** Maximum bookings per slot */
-    maxBookings: number;
+    capacityOverrides: Set<string>;
+    onCapacityOverride: (slotId: string, enabled: boolean) => void;
     /** Whether assignment controls are enabled */
     canEdit: boolean;
     teams: DailyTeam[] | null;
@@ -99,7 +100,8 @@
     assignments,
     schedulingInputs,
     loadingBookings,
-    maxBookings,
+    capacityOverrides,
+    onCapacityOverride,
     canEdit,
     teams,
     teamInputs,
@@ -171,7 +173,7 @@
   interface DayGroup {
     date: string;
     dateLabel: string;
-    slots: TimeSlot[];
+    slots: PlanningTimeSlot[];
   }
 
   let dayGroups = $derived.by(() => {
@@ -594,7 +596,8 @@
                   {assignments}
                   {schedulingInputs}
                   {loadingBookings}
-                  {maxBookings}
+                  allowCapacityOverride={capacityOverrides.has(slot.documentId)}
+                  {onCapacityOverride}
                   {canEdit}
                   {hoveredBookingId}
                   onAssign={handleAssign}
@@ -625,13 +628,14 @@
       </p>
       <BookingCheckboxGroup
         bookings={[...work.optional].sort(compareBookingLocations)}
-        timeSlotId={null}
+        timeSlot={null}
         {teams}
         {teamCounts}
         {assignments}
         {schedulingInputs}
         {loadingBookings}
-        {maxBookings}
+        allowCapacityOverride={false}
+        {onCapacityOverride}
         {canEdit}
         {hoveredBookingId}
         onAssign={handleAssign}

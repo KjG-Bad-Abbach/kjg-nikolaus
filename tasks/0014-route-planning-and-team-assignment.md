@@ -447,6 +447,7 @@ Extend the existing pure candidate evaluation when overlap warnings become a rea
 Derive warnings and counts from the same saved allocation collection used by the grid/routes; evaluate a proposed change against it before saving.
 Keep exception approval in the admin interaction, matching the existing already-sent warning contract.
 Earlier phases retain the existing admin slot cap; remove it here with the advisory review rather than add a temporary replacement capacity system.
+The subsequent [per-slot capacity correction](0017-per-slot-admin-capacity.md) uses each slot's simultaneous visit capacity while this phase remains deferred.
 The full route-planning feature includes Phase 0 and Phases 1–6, but the current release stops after Phase 5.
 The separate Markdown handoff remains deferred.
 

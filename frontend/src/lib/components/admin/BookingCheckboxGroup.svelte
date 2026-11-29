@@ -7,11 +7,12 @@
    * ```svelte
    * <BookingCheckboxGroup
    *   bookings={bookingsForSlot}
-   *   timeSlotId="slot-1"
+   *   timeSlot={slot}
    *   {assignments}
    *   {schedulingInputs}
    *   {loadingBookings}
-   *   maxBookings={3}
+   *   {allowCapacityOverride}
+   *   {onCapacityOverride}
    *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
@@ -25,7 +26,12 @@
    * ```
    */
 
-  import type { AdminBooking, AssignmentInput, DailyTeam } from '$lib/types/admin';
+  import type {
+    AdminBooking,
+    AssignmentInput,
+    DailyTeam,
+    PlanningTimeSlot,
+  } from '$lib/types/admin';
   import { SvelteSet } from 'svelte/reactivity';
   import { getBookingName } from '$lib/utils/bookingName';
   import {
@@ -44,7 +50,7 @@
     /** Bookings visible in this slot or in the supplementary section */
     bookings: AdminBooking[];
     /** Row slot, or null for supplementary bookings without preferences */
-    timeSlotId: string | null;
+    timeSlot: PlanningTimeSlot | null;
     /** Browser-local calendar label from the slot's displayed day group */
     slotDate?: string;
     teams: DailyTeam[] | null;
@@ -54,8 +60,8 @@
     schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
-    /** Maximum bookings allowed for this slot */
-    maxBookings: number;
+    allowCapacityOverride: boolean;
+    onCapacityOverride: (slotId: string, enabled: boolean) => void;
     /** Whether assignment controls are enabled */
     canEdit: boolean;
     /** Currently hovered booking ID */
@@ -77,14 +83,15 @@
 
   let {
     bookings,
-    timeSlotId,
+    timeSlot,
     slotDate,
     teams,
     teamCounts,
     assignments,
     schedulingInputs,
     loadingBookings,
-    maxBookings,
+    allowCapacityOverride,
+    onCapacityOverride,
     canEdit,
     hoveredBookingId = null,
     onAssign,
@@ -95,6 +102,7 @@
   }: Props = $props();
 
   const expandedBookings = new SvelteSet<string>();
+  const timeSlotId = $derived(timeSlot?.documentId ?? null);
   const teamDays = $derived([...new Set((teams ?? []).map((team) => team.date))].sort());
 
   // Count how many bookings are assigned to this slot
@@ -103,9 +111,7 @@
   );
 
   // Check if this slot is at capacity
-  let isAtCapacity = $derived(
-    timeSlotId !== null && isSlotAtCapacity(assignments, timeSlotId, maxBookings),
-  );
+  let isAtCapacity = $derived(timeSlot !== null && isSlotAtCapacity(assignments, timeSlot));
 
   // Check if a booking is assigned to this slot
   function isAssignedToThisSlot(bookingId: string): boolean {
@@ -121,7 +127,7 @@
   // Check if checkbox should be disabled
   function isCheckboxDisabled(bookingId: string): boolean {
     if (!canEdit || schedulingInputs.has(bookingId)) return true;
-    return !canAssignToSlot(bookingId, timeSlotId, assignments, maxBookings);
+    return !canAssignToSlot(bookingId, timeSlot, assignments, allowCapacityOverride);
   }
 
   // Handle checkbox change
@@ -176,6 +182,13 @@
     }
     if (!timeSlotId || !teamId || isCheckboxDisabled(booking.documentId) || teams === null) return;
     onAssignTeam(booking.documentId, timeSlotId, teamId);
+  }
+
+  function handleCapacityOverride(input: HTMLInputElement): void {
+    const checked = input.checked;
+    input.checked = allowCapacityOverride;
+    if (!canEdit || timeSlotId === null) return;
+    onCapacityOverride(timeSlotId, checked);
   }
 </script>
 
@@ -362,9 +375,23 @@
     {/each}
   {/if}
 
-  {#if isAtCapacity && bookings.length > 0}
-    <p class="mt-2 text-xs text-orange-600" data-testid="capacity-warning">
-      Maximale Kapazität erreicht ({assignedCount}/{maxBookings})
-    </p>
+  {#if timeSlot !== null && (isAtCapacity || allowCapacityOverride)}
+    <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-orange-600">
+      {#if isAtCapacity}
+        <p data-testid="capacity-warning">
+          Maximale Kapazität erreicht ({assignedCount}/{timeSlot.max_bookings})
+        </p>
+      {/if}
+      <label class="flex items-center gap-1">
+        <input
+          type="checkbox"
+          checked={allowCapacityOverride}
+          disabled={!canEdit}
+          onchange={(event) => handleCapacityOverride(event.currentTarget)}
+          class="rounded border-gray-300 text-orange-600 focus:ring-orange-500 disabled:opacity-50"
+        />
+        Zusätzliche Buchungen erlauben
+      </label>
+    </div>
   {/if}
 </div>

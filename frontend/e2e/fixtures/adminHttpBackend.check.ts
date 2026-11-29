@@ -510,7 +510,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
   // Arrange
   const scenario = createAdminScenario();
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
-  scenario.config.max_time_slots = 1;
+  for (const slot of scenario.timeSlots) slot.max_bookings = 1;
   scenario.bookings[0].confirmation!.additional_hint_text = 'Saved Ada hint';
   const { documentId, start, end } = scenario.timeSlots[0];
   const assignedTimeSlot = { documentId, start, end };
@@ -927,21 +927,129 @@ for (const { name, patch, status } of [
       const snapshot = backend.command({ action: 'snapshot' });
       assert.deepEqual(snapshot.bookings, scenario.bookings);
       assert.deepEqual(snapshot.violations, []);
+      // Act
+      const overridden = await client.post('', {
+        data: { booking: booking.documentId, ...patch, allow_capacity_override: true },
+      });
+      // Assert
+      assert.equal(overridden.status, status);
+      assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
+      assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
     } finally {
       await backend.close();
     }
   });
 }
 
-for (const restriction of ['role', 'deadline', 'capacity', 'invalid capacity'] as const) {
+for (const allowCapacityOverride of [undefined, false, true]) {
+  test(`Assignment_CapacityOverride_${String(allowCapacityOverride)}_Expect_RequestOnlyOccupancyException`, async () => {
+    // Arrange
+    const scenario = teamAssignmentScenario();
+    scenario.timeSlots[2].max_bookings = 1;
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+      // Act
+      const response = await client.post('', {
+        data: {
+          booking: 'admin-booking-grace',
+          assigned_time_slot: 'admin-slot-3',
+          ...(allowCapacityOverride === undefined
+            ? {}
+            : { allow_capacity_override: allowCapacityOverride }),
+        },
+      });
+      // Assert
+      assert.equal(response.status, allowCapacityOverride === true ? 201 : 409);
+      const snapshot = backend.command({ action: 'snapshot' });
+      if (allowCapacityOverride === true) {
+        const { data } = await response.json();
+        assert.equal(data.assigned_time_slot.documentId, 'admin-slot-3');
+        assert.equal('allow_capacity_override' in data, false);
+        assert.deepEqual(snapshot.bookings[1].confirmation, {
+          id: 1000 + scenario.bookings[1].id,
+          documentId: 'confirmation-admin-booking-grace',
+          assigned_time_slot: scenario.timeSlots[2],
+          assigned_team: null,
+          assigned_time_slot_overwrite: null,
+          additional_hint_text: null,
+          confirmation_sent: false,
+        });
+      } else assert.deepEqual(snapshot.bookings, scenario.bookings);
+      assert.deepEqual(snapshot.violations, []);
+      // Act
+      const next = await client.post('', {
+        data: { booking: 'admin-booking-zoe', assigned_time_slot: 'admin-slot-3' },
+      });
+      // Assert
+      assert.equal(next.status, 409);
+      assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, snapshot.bookings);
+      assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
+    } finally {
+      await backend.close();
+    }
+  });
+}
+
+test('Assignment_DistinctSlotCapacities_Expect_PerSlotAdmissionIndependentOfPreferenceCount', async () => {
+  // Arrange
+  const scenario = teamAssignmentScenario();
+  scenario.config.max_time_slots = 1;
+  scenario.timeSlots[0].max_bookings = 1;
+  scenario.timeSlots[1].max_bookings = 2;
+  const backend = await startAdminHttpBackend(scenario, 0);
+  try {
+    const client = await emailClient(backend);
+    for (const [bookingId, slotId, status] of [
+      ['admin-booking-grace', 'admin-slot-1', 201],
+      ['admin-booking-zoe', 'admin-slot-1', 409],
+      ['admin-booking-grace', 'admin-slot-2', 201],
+      ['admin-booking-zoe', 'admin-slot-2', 201],
+      ['admin-booking-linus', 'admin-slot-2', 409],
+    ] as const) {
+      const before = backend.command({ action: 'snapshot' }).bookings;
+      // Act
+      const response = await client.post('', {
+        data: { booking: bookingId, assigned_time_slot: slotId },
+      });
+      // Assert
+      assert.equal(response.status, status);
+      const snapshot = backend.command({ action: 'snapshot' });
+      if (status === 409) assert.deepEqual(snapshot.bookings, before);
+      else
+        assert.equal(
+          snapshot.bookings.find(({ documentId }) => documentId === bookingId)?.confirmation
+            ?.assigned_time_slot?.documentId,
+          slotId,
+        );
+      assert.deepEqual(snapshot.violations, []);
+    }
+  } finally {
+    await backend.close();
+  }
+});
+
+for (const restriction of [
+  'role',
+  'deadline',
+  'capacity',
+  'invalid capacity',
+  'negative capacity',
+  'fractional capacity',
+  'missing capacity',
+] as const) {
   test(`Assignment_TeamSelection_${restriction}_Expect_ExistingMutationGate`, async () => {
     // Arrange
     const scenario = teamAssignmentScenario();
     if (restriction === 'role') scenario.role = 'authenticated';
     if (restriction === 'deadline')
       scenario.config.route_planning_deadline = '2100-01-01T00:00:00.000Z';
-    if (restriction === 'capacity') scenario.config.max_time_slots = 1;
-    if (restriction === 'invalid capacity') scenario.config.max_time_slots = 0;
+    if (restriction === 'capacity') scenario.timeSlots[2].max_bookings = 1;
+    if (restriction === 'invalid capacity') scenario.timeSlots[2].max_bookings = 0;
+    if (restriction === 'negative capacity') scenario.timeSlots[2].max_bookings = -1;
+    if (restriction === 'fractional capacity') scenario.timeSlots[2].max_bookings = 1.5;
+    if (restriction === 'missing capacity')
+      delete (scenario.timeSlots[2] as Partial<(typeof scenario.timeSlots)[number]>).max_bookings;
     const backend = await startAdminHttpBackend(scenario, 0);
     try {
       const client = await emailClient(backend);
@@ -958,11 +1066,100 @@ for (const restriction of ['role', 'deadline', 'capacity', 'invalid capacity'] a
       // Assert
       assert.equal(
         response.status,
-        restriction === 'capacity' ? 409 : restriction === 'invalid capacity' ? 400 : 403,
+        restriction === 'capacity'
+          ? 409
+          : restriction === 'role' || restriction === 'deadline'
+            ? 403
+            : 400,
       );
       const snapshot = backend.command({ action: 'snapshot' });
       assert.deepEqual(snapshot.bookings, scenario.bookings);
       assert.deepEqual(snapshot.violations, []);
+      if (restriction !== 'capacity') {
+        // Act
+        const overridden = await client.post('', {
+          data: {
+            booking: 'admin-booking-grace',
+            assigned_time_slot: 'admin-slot-3',
+            assigned_team: 'admin-team-2',
+            allow_capacity_override: true,
+          },
+        });
+        // Assert
+        assert.equal(
+          overridden.status,
+          restriction === 'role' || restriction === 'deadline' ? 403 : 400,
+        );
+        assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
+        assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
+      }
+      if (restriction === 'role' || restriction === 'deadline' || restriction === 'capacity')
+        return;
+
+      // Arrange
+      const previous = scenario.bookings[0].confirmation!;
+      const slot = scenario.timeSlots[2];
+      for (const [patch, assignedSlot, assignedTeam, overwrite] of [
+        [
+          {
+            assigned_time_slot: slot.documentId,
+            assigned_time_slot_overwrite: appointmentTimestamp,
+          },
+          slot,
+          scenario.teams[0],
+          appointmentTimestamp,
+        ],
+        [{ assigned_team: 'admin-team-2' }, slot, scenario.teams[1], null],
+        [{ assigned_time_slot: null }, null, null, null],
+      ] as const) {
+        // Act
+        const edited = await client.post('', {
+          data: { booking: 'admin-booking-ada', ...patch },
+        });
+
+        // Assert
+        assert.equal(edited.status, 201);
+        const { data } = await edited.json();
+        assert.deepEqual(data, {
+          documentId: previous.documentId,
+          assigned_time_slot: assignedSlot
+            ? {
+                documentId: assignedSlot.documentId,
+                start: assignedSlot.start,
+                end: assignedSlot.end,
+              }
+            : null,
+          assigned_team: assignedTeam
+            ? {
+                documentId: assignedTeam.documentId,
+                name: assignedTeam.name,
+                date: assignedTeam.date,
+              }
+            : null,
+          assigned_time_slot_overwrite: overwrite,
+          additional_hint_text: previous.additional_hint_text,
+          confirmation_sent: false,
+        });
+        const saved = backend.command({ action: 'snapshot' });
+        assert.deepEqual(
+          saved.bookings,
+          scenario.bookings.map((booking, index) =>
+            index === 0
+              ? {
+                  ...booking,
+                  confirmation: {
+                    ...previous,
+                    assigned_time_slot: assignedSlot,
+                    assigned_team: assignedTeam,
+                    assigned_time_slot_overwrite: overwrite,
+                    confirmation_sent: false,
+                  },
+                }
+              : booking,
+          ),
+        );
+        assert.deepEqual(saved.violations, []);
+      }
     } finally {
       await backend.close();
     }
@@ -1151,14 +1348,16 @@ test('customization fixture requires a native JWT and rejects malformed patches 
   try {
     const client = await emailClient(backend);
     const data = { booking: 'admin-booking-grace', additional_hint_text: 'Draft hint' };
-    // Act
-    const unauthorized = await fetch(`${backend.baseUrl}/api/booking-confirmations`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer public-token', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data }),
-    });
-    // Assert
-    assert.equal(unauthorized.status, 401);
+    for (const intent of [data, { ...data, allow_capacity_override: true }]) {
+      // Act
+      const unauthorized = await fetch(`${backend.baseUrl}/api/booking-confirmations`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer public-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: intent }),
+      });
+      // Assert
+      assert.equal(unauthorized.status, 401);
+    }
     const invalid = [
       { data, extra: true },
       { data: [] },
@@ -1167,6 +1366,9 @@ test('customization fixture requires a native JWT and rejects malformed patches 
       { data: { ...data, assigned_team: 1101 } },
       { data: { ...data, assigned_team: '' } },
       { data: { ...data, assigned_team: { documentId: 'admin-team-1' } } },
+      ...[null, 0, 1, 'false', 'true', {}, []].map((allowCapacityOverride) => ({
+        data: { ...data, allow_capacity_override: allowCapacityOverride },
+      })),
       { data: { ...data, assigned_time_slot_overwrite: '' } },
       { data: { ...data, assigned_time_slot_overwrite: 'Reviewed slot' } },
       { data: { ...data, additional_hint_text: 3 } },
@@ -1180,6 +1382,10 @@ test('customization fixture requires a native JWT and rejects malformed patches 
     assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
     backend.command({ action: 'expire-access' });
     assert.equal((await client.post('', { data })).status, 401);
+    assert.equal(
+      (await client.post('', { data: { ...data, allow_capacity_override: true } })).status,
+      401,
+    );
     assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
   } finally {
     await backend.close();

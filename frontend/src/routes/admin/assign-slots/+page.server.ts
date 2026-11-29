@@ -48,8 +48,22 @@ function parseBookingId(form: FormData): string {
   return booking.trim();
 }
 
-function parseAssignment(form: FormData): { bookingId: string; patch: AssignmentPatch } {
+function parseCapacityOverride(form: FormData): boolean | undefined {
+  const value = form.get('allow_capacity_override');
+  if (value === null) return undefined;
+  if (typeof value !== 'string') throw new Error('Invalid capacity override');
+  const parsed: unknown = JSON.parse(value);
+  if (typeof parsed !== 'boolean') throw new Error('Invalid capacity override');
+  return parsed;
+}
+
+function parseAssignment(form: FormData): {
+  bookingId: string;
+  patch: AssignmentPatch;
+  allowCapacityOverride: boolean | undefined;
+} {
   const bookingId = parseBookingId(form);
+  const allowCapacityOverride = parseCapacityOverride(form);
   const slot = form.get('timeSlotId');
   const team = form.get('teamId');
   const override = form.get('assigned_time_slot_overwrite');
@@ -69,7 +83,7 @@ function parseAssignment(form: FormData): { bookingId: string; patch: Assignment
   if (Object.keys(patch).length === 0) throw new Error('Missing assignment patch');
   // Validate intent without submitting cleanup fields owned by the backend.
   resolveAppointmentPatch(patch);
-  return { bookingId, patch };
+  return { bookingId, patch, allowCapacityOverride };
 }
 
 async function mutateTeam(
@@ -218,13 +232,20 @@ export const actions = {
 
     try {
       const context = await createAdminReadContext(event);
+      const assignmentData: AssignmentPatch & {
+        booking: string;
+        allow_capacity_override?: boolean;
+      } = { booking: payload.bookingId, ...payload.patch };
+      if (payload.allowCapacityOverride !== undefined) {
+        assignmentData.allow_capacity_override = payload.allowCapacityOverride;
+      }
       const response = await context.fetch(
         `${context.internalApiBaseUrl}/api/booking-confirmations`,
         {
           ...context.options,
           method: 'POST',
           headers: { ...context.options.headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ data: { booking: payload.bookingId, ...payload.patch } }),
+          body: JSON.stringify({ data: assignmentData }),
         },
       );
       if (response.status === 401) return fail(401, { error: authenticationError });

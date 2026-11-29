@@ -258,6 +258,38 @@ The browser owns initial focus, background inertness, and focus restoration; Esc
 Closing or destroying the dialog does not implicitly confirm or cancel an action.
 Initial-send approval composes its existing count, warnings and actions into that same owner; sending disables actions and cancellation without adding another modal lifecycle.
 
+## Preference limits and simultaneous visit capacity are different
+
+`config.max_time_slots` sets how many preferred time slots each family must select.
+It also acts as the public preference-overbooking multiplier; it does not describe simultaneous visit capacity.
+
+Each time slot's `max_bookings` sets how many visits can take place simultaneously in that slot.
+Public preference capacity is `slot.max_bookings × config.max_time_slots`, counting bookings that selected the slot as a preference, not final assignments.
+For example, `max_bookings = 2` and `max_time_slots = 3` allow six preference reservations for a slot representing two simultaneous visits.
+Each booking ultimately receives one assigned slot, not three visits.
+
+By default, admin final assignments are capped by the destination slot's `max_bookings`, independently of `config.max_time_slots`.
+The capacity warning compares assigned bookings with that slot's simultaneous visit capacity; the row controls, details chooser and backend use the same limit.
+Full or over-capacity slots retain existing assignments and permit removal and unchanged-slot edits, but reject additional assignments unless explicitly overridden.
+Missing or invalid capacity never falls back to the global preference count.
+Invalid capacity makes the assignment inventory unavailable, but backend unchanged-slot edits and unassignment remain allowed so existing bookings can be corrected.
+Removing the default admin cap entirely remains in deferred Phase 6 of the [route-planning task](../tasks/0014-route-planning-and-team-assignment.md).
+
+The checkbox beside a full slot's warning explicitly allows further assignments to that slot on the current page.
+The warning remains visible, and an active checkbox stays available even if occupancy drops below capacity.
+The page owns the selected slot IDs; the row controls, details chooser and assignment staging/retry share that state.
+Unchecking restores normal blocking without removing saved bookings.
+Reload clears all checkbox overrides, not the saved assignments.
+The protected assignment request sends the current destination's override explicitly; no override setting is stored or shared with other admins.
+Only the occupancy cap is bypassed: capacity validity, authentication, deadline and existing approval rules still apply, and public reservations are unchanged.
+The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines the request-only flag.
+
+Implementation references:
+
+- Family preference count and explanation: `frontend/src/lib/components/steps/TimeSlotStep.svelte`.
+- Public reservation capacity and admission: `backend/src/api/time-slot/services/time-slot.ts` and `backend/src/api/booking/services/booking.ts`.
+- Admin slot-capacity checks: `frontend/src/lib/utils/bookingPlanning.ts`, `frontend/src/routes/admin/assign-slots/+page.svelte` and `backend/src/api/booking-confirmation/services/assignment.ts`.
+
 ## The assignment grid uses the browser's day boundaries
 
 The grid resolves the browser's IANA time zone on mount, then uses it for day keys, headings, and slot ranges.
@@ -360,6 +392,7 @@ flowchart TB
         Email["Email date/time edit<br>Fresh, retry or recovery"]
         Saved[Saved confirmations]
         Clock[Scoped deadline clock]
+        Capacity["Slot capacity and page-local<br>override checkboxes"]
         Compose["Browser-local composition<br>Current sent-flag rules"]
         Review["Current candidate review<br>Team day and sent consequences"]
         Queue[Per-booking pending patches]
@@ -370,6 +403,9 @@ flowchart TB
         Saved --> Details
         Saved --> Allocation
         View -->|Assignment or clock edit| Compose
+        View -->|Toggle slot exception| Capacity
+        Capacity -->|Current capacity permission| Compose
+        Capacity -->|Current request-only flag| Queue
         Details -->|Slot edit| Compose
         View -->|Conditional removal| Queue
         Saved --> Compose
@@ -388,7 +424,7 @@ flowchart TB
     Action --> Entry
     subgraph Transaction
         Lock[Lock singleton config row]
-        Check[Deadline, ownership, capacity]
+        Check["Deadline, ownership<br>Slot capacity, explicit override"]
         Save["Confirmation and applicable<br>sent-flag reset"]
         History[Existing history writer]
         Lock --> Check
@@ -425,6 +461,7 @@ Missing authentication, non-admin access, invalid input/configuration, missing r
 Tests execute actual controllers/services against disposable SQLite with supplied authenticated state, including rollback and native registration after restart.
 HTTP/JWT middleware, body-parser ordering, runtime grants, and PostgreSQL row-lock behavior remain unverified.
 The browser submits `bookingId` with changed `timeSlotId`, `teamId` and/or JSON `assigned_time_slot_overwrite` fields to `?/saveAssignment`; an explicit empty slot or team represents removal of that relation.
+An enabled destination-slot checkbox also supplies the request-only capacity override.
 The assignment prompt itself never submits an empty team value.
 Relation IDs and any required composed appointment travel in one request; unrelated fields are omitted.
 The action authenticates before parsing, invokes the transactional create/upsert operation, and returns the resolved confirmation or a fixed safe failure.

@@ -105,7 +105,7 @@ export interface AdminScenario {
 
 type AdminTimeSlot = Pick<
   TimeSlotRecord,
-  'documentId' | 'start' | 'end' | 'available_reservations'
+  'documentId' | 'start' | 'end' | 'available_reservations' | 'max_bookings'
 > & { id: number };
 
 interface AdminConfirmationPatch {
@@ -131,6 +131,7 @@ export function createAdminScenario(): AdminScenario {
     documentId: `admin-slot-${index + 1}`,
     start: `2030-12-05T${17 + index}:00:00.000Z`,
     end: `2030-12-05T${17 + index}:30:00.000Z`,
+    max_bookings: 3,
     available_reservations: index === 1 ? 0 : 2,
   }));
   const bookings = [
@@ -563,12 +564,15 @@ export async function startAdminHttpBackend(
             'booking',
             'assigned_time_slot',
             'assigned_team',
+            'allow_capacity_override',
             ...customizationFields,
           ];
           for (const field of Object.keys(data))
             assert.ok(allowedFields.includes(field), `Unexpected confirmation field: ${field}`);
           assert.equal(typeof data.booking, 'string');
           assert.ok(data.booking);
+          if ('allow_capacity_override' in data)
+            assert.equal(typeof data.allow_capacity_override, 'boolean');
           for (const field of ['assigned_time_slot', 'assigned_team'])
             if (field in data)
               assert.ok(
@@ -877,7 +881,9 @@ export async function startAdminHttpBackend(
           };
         }
       } else if (stage === 'assignment') {
-        let data = body.data as AdminConfirmationPatch;
+        const { allow_capacity_override: allowCapacityOverride, ...patch } =
+          body.data as AdminConfirmationPatch & { allow_capacity_override?: boolean };
+        let data = patch;
         let invalidIntent = false;
         try {
           data = resolveAppointmentPatch(data);
@@ -927,16 +933,17 @@ export async function startAdminHttpBackend(
           (entry) => entry.confirmation?.assigned_time_slot?.documentId === slotId,
         ).length;
         if (current!.role !== 'admin') entry.status = 403;
-        else if (
-          !Number.isInteger(scenario.config.max_time_slots) ||
-          scenario.config.max_time_slots < 1
-        )
-          entry.status = 400;
         else if (!(Date.now() > deadline_ms)) entry.status = 403;
         else if (!booking) entry.status = 404;
         else if (invalidIntent) entry.status = 400;
         else if (slotId !== null && !slot) entry.status = 404;
-        else if (slot && slotChanged && occupancy >= scenario.config.max_time_slots)
+        else if (
+          slot &&
+          slotChanged &&
+          (!Number.isInteger(slot.max_bookings) || slot.max_bookings < 1)
+        )
+          entry.status = 400;
+        else if (slot && slotChanged && !allowCapacityOverride && occupancy >= slot.max_bookings)
           entry.status = 409;
         else if (teamId !== null && slotId === null) entry.status = 400;
         else if (teamId !== null && !team) entry.status = 404;
