@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { Core } from "@strapi/strapi";
 import { describe, expect, it } from "vitest";
 import { createDisposableStrapi } from "./disposableStrapi";
 import { readRecords, seedRecords } from "./bookingPersistence";
@@ -17,6 +18,17 @@ const changedRelations = [
     attribute: "booking",
   },
 ] as const;
+
+type PhysicalSchema = Core.Strapi["db"]["schema"]["schema"];
+
+function normalizeSchema(schema: PhysicalSchema): PhysicalSchema {
+  return {
+    ...schema,
+    tables: [...schema.tables].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    ),
+  };
+}
 
 describe("Relation schema transition", () => {
   it(
@@ -44,7 +56,7 @@ describe("Relation schema transition", () => {
         let app = await fixture.load();
         await seedRecords(app);
         const original = await readRecords(app);
-        const physicalSchema = app.db.schema.schema;
+        const physicalSchema = normalizeSchema(app.db.schema.schema);
         expect(original.bookings).toHaveLength(2);
         expect(original.confirmations).toHaveLength(2);
         expect(original.history).toHaveLength(4);
@@ -119,7 +131,7 @@ describe("Relation schema transition", () => {
           });
         }
         expect(await readRecords(app)).toEqual(original);
-        expect(app.db.schema.schema).toEqual(physicalSchema);
+        expect(normalizeSchema(app.db.schema.schema)).toEqual(physicalSchema);
         const booking = original.bookings[0];
         await app
           .service("api::booking.booking")
