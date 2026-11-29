@@ -9,6 +9,7 @@ import { authenticateAdmin } from '$lib/server/adminAuth';
 import {
   createAdminReadContext,
   normalizeTeam,
+  readAdminBookings,
   readAdminTeams,
   readAdminTimeSlots,
 } from '$lib/server/adminBookingReads';
@@ -41,27 +42,34 @@ const inputError =
   'Wähle eine Buchung und einen gültigen Zeitslot aus oder hebe die Zuweisung auf. Versuche es danach erneut.';
 const authenticationError = 'Melde dich als Admin an und versuche die Zuweisung erneut.';
 
-function parseAssignment(form: FormData): { bookingId: string; patch: AssignmentPatch } {
+function parseBookingId(form: FormData): string {
   const booking = form.get('bookingId');
+  if (typeof booking !== 'string' || !booking.trim()) throw new Error('Invalid booking');
+  return booking.trim();
+}
+
+function parseAssignment(form: FormData): { bookingId: string; patch: AssignmentPatch } {
+  const bookingId = parseBookingId(form);
   const slot = form.get('timeSlotId');
+  const team = form.get('teamId');
   const override = form.get('assigned_time_slot_overwrite');
   if (
-    typeof booking !== 'string' ||
-    !booking.trim() ||
     (slot !== null && typeof slot !== 'string') ||
+    (team !== null && (typeof team !== 'string' || (team !== '' && !team.trim()))) ||
     (override !== null && typeof override !== 'string')
   ) {
     throw new Error('Invalid assignment');
   }
   const patch: AssignmentPatch = {};
   if (slot !== null) patch.assigned_time_slot = slot.trim() || null;
+  if (typeof team === 'string') patch.assigned_team = team.trim() || null;
   if (override !== null) {
     patch.assigned_time_slot_overwrite = normalizeAppointmentTimestamp(JSON.parse(override));
   }
   if (Object.keys(patch).length === 0) throw new Error('Missing assignment patch');
   // Validate intent without submitting cleanup fields owned by the backend.
   resolveAppointmentPatch(patch);
-  return { bookingId: booking.trim(), patch };
+  return { bookingId, patch };
 }
 
 async function mutateTeam(
@@ -151,6 +159,48 @@ export const actions = {
   createTeam: (event) => mutateTeam(event, 'create'),
   renameTeam: (event) => mutateTeam(event, 'rename'),
   deleteTeam: (event) => mutateTeam(event, 'delete'),
+  refreshAssignment: async (event) => {
+    const authentication = await authenticateAdmin(event);
+    if (authentication.status !== 'authenticated') {
+      return fail(authentication.status === 'forbidden' ? 403 : 401, {
+        error: authenticationError,
+      });
+    }
+
+    let bookingId: string;
+    try {
+      bookingId = parseBookingId(await event.request.formData());
+    } catch {
+      return fail(400, {
+        error: 'Gib eine Buchung an, um die aktuelle Zuweisung zu prüfen.',
+      });
+    }
+
+    try {
+      const context = await createAdminReadContext(event);
+      const bookings = await readAdminBookings(context, bookingId);
+      const booking = bookings[0];
+      if (!booking) {
+        return fail(404, {
+          error: 'Diese Buchung existiert nicht mehr. Lade die Buchungen neu.',
+        });
+      }
+      if (bookings.length !== 1 || booking.documentId !== bookingId) {
+        throw new Error('Invalid assignment refresh response');
+      }
+      return {
+        assignment:
+          booking.confirmation === null
+            ? null
+            : savedCustomization({ data: booking.confirmation }, bookingId, {}),
+      };
+    } catch {
+      return fail(502, {
+        error:
+          'Die aktuelle Zuweisung konnte nicht geprüft werden. Prüfe deine Verbindung und wiederhole die Prüfung vor einem erneuten Versuch.',
+      });
+    }
+  },
   saveAssignment: async (event) => {
     const authentication = await authenticateAdmin(event);
     if (authentication.status !== 'authenticated') {

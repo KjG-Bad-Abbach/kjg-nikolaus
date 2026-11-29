@@ -7,6 +7,7 @@ import type { AdminBooking, AssignmentInput, TeamInput, TimeSlot } from '$lib/ty
 const schedulingProps = {
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  onAssignTeam: vi.fn(),
   teams: [],
   teamInputs: new Map<string, TeamInput>(),
   canEditTeams: true,
@@ -51,6 +52,203 @@ const createMockBooking = (
 });
 
 describe('TimeSlotGrid', () => {
+  it('TimeSlotGrid_SavedTeamRoutes_Expect_IndependentCollapsedReadOnlyVisitsAndEmptyOnlyDeletion', async () => {
+    // Arrange
+    const slots = [
+      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
+      createMockTimeSlot('slot-2', '2026-12-06T19:00:00Z', '2026-12-06T19:30:00Z'),
+    ];
+    const teams = [
+      { documentId: 'team-north', name: 'North', date: '2026-12-06' },
+      { documentId: 'team-south', name: 'South', date: '2026-12-07' },
+      { documentId: 'team-empty', name: 'Empty', date: '2026-12-07' },
+    ];
+    const bookings = [
+      {
+        ...createMockBooking('preferred', 'Alex', 'Family', ['slot-1', 'slot-2']),
+        location: { street: 'Bachweg', house_number: '12a', zip_code: '12345', place: 'Aachen' },
+        confirmation: {
+          id: 'confirmation-preferred',
+          assigned_time_slot: slots[0],
+          assigned_team: teams[0],
+          confirmation_sent: false,
+        },
+      },
+      {
+        ...createMockBooking('optional', 'Optional', 'Family', []),
+        location: { street: 'Amselweg', house_number: '3', zip_code: '54321', place: 'Bonn' },
+        confirmation: {
+          id: 'confirmation-optional',
+          assigned_time_slot: slots[1],
+          assigned_team: teams[0],
+          assigned_time_slot_overwrite: '2026-12-07T17:15:00Z',
+          confirmation_sent: false,
+        },
+      },
+      {
+        ...createMockBooking('south', '', '', []),
+        confirmation: {
+          id: 'confirmation-south',
+          assigned_time_slot: slots[0],
+          assigned_team: teams[1],
+          assigned_time_slot_overwrite: '2026-12-07T16:00:00Z',
+          confirmation_sent: false,
+        },
+      },
+    ];
+    const onShowDetails = vi.fn();
+    const onDeleteTeam = vi.fn();
+    const view = render(TimeSlotGrid, {
+      ...schedulingProps,
+      timeSlots: slots,
+      teams,
+      bookings,
+      assignments: new Map(
+        bookings.map((booking) => [
+          booking.documentId,
+          booking.confirmation.assigned_time_slot.documentId,
+        ]),
+      ),
+      loadingBookings: new Set<string>(),
+      maxBookings: 3,
+      canEdit: false,
+      onAssign: vi.fn(),
+      onShowDetails,
+      onDeleteTeam,
+    });
+    const cards = teams.map((_, index) => page.getByTestId('team-card').nth(index));
+    const north = cards[0].getByTestId('team-route');
+    const south = cards[1].getByTestId('team-route');
+    const empty = cards[2].getByTestId('team-route');
+
+    // Assert
+    for (const route of [north, south, empty]) {
+      expect(route.element().tagName).toBe('DETAILS');
+      await expect.element(route).not.toHaveAttribute('open');
+    }
+    await expect.element(north).toHaveAttribute('aria-label', 'Route: North');
+    await expect.element(north.getByText('Besuche: 2', { exact: true })).toBeVisible();
+    await expect.element(south.getByText('Besuche: 1', { exact: true })).toBeVisible();
+    await expect.element(empty.getByText('Besuche: 0', { exact: true })).toBeVisible();
+    await expect
+      .element(cards[0].getByRole('button', { name: 'Team löschen: North' }))
+      .toBeDisabled();
+    await expect.element(cards[0]).toHaveTextContent('Nur leere Teams können gelöscht werden.');
+    await expect
+      .element(cards[2].getByRole('button', { name: 'Team löschen: Empty' }))
+      .toBeEnabled();
+
+    // Act
+    await north.getByText('Besuche: 2', { exact: true }).click();
+    await south.getByText('Besuche: 1', { exact: true }).click();
+
+    // Assert
+    await expect.element(north).toHaveAttribute('open');
+    await expect.element(south).toHaveAttribute('open');
+    const visits = north.getByTestId('team-route-visit').all();
+    expect(visits.map((visit) => visit.element().getAttribute('data-route-booking-id'))).toEqual([
+      'preferred',
+      'optional',
+    ]);
+    expect(north.element().querySelector('[data-booking-id],input,select')).toBeNull();
+    await expect.element(visits[0]).toHaveTextContent('Alex Family');
+    await expect.element(visits[0]).toHaveTextContent('Sonntag 06.12.2026 um 18:00 Uhr');
+    await expect.element(visits[0]).toHaveTextContent('Bachweg 12a, 12345 Aachen');
+    await expect.element(visits[1]).toHaveTextContent('Montag 07.12.2026 um 17:15 Uhr');
+    await expect.element(visits[1]).toHaveTextContent('Abweichung vom Teamtag 2026-12-06');
+    await expect.element(visits[1]).toHaveTextContent('Amselweg 3, 54321 Bonn');
+    expect(south.getByTestId('team-route-visit').all()).toHaveLength(1);
+    await expect.element(south).toHaveTextContent('Unbenannt');
+    await expect
+      .element(south)
+      .toHaveTextContent('Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt');
+
+    // Act
+    await visits[1].getByRole('button', { name: 'Details: Optional Family', exact: true }).click();
+    await cards[2].getByRole('button', { name: 'Team löschen: Empty' }).click();
+
+    // Assert
+    expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('optional');
+    expect(onDeleteTeam).toHaveBeenCalledExactlyOnceWith('team-empty');
+
+    for (const operation of ['delete', 'rename'] as const) {
+      // Act
+      await view.rerender({
+        teamInputs: new Map([
+          [teams[0].documentId, { ...teams[0], operation, phase: 'failed', error: 'Retry failed' }],
+        ]),
+      });
+
+      // Assert
+      const retry = cards[0].getByRole('button', { name: 'Erneut versuchen', exact: true });
+      if (operation === 'delete') await expect.element(retry).toBeDisabled();
+      else await expect.element(retry).toBeEnabled();
+    }
+  });
+
+  it('TimeSlotGrid_TeamSelection_Expect_ChronologicalNativeGroupsUniqueSavedCountsAndRowIdentity', async () => {
+    // Arrange
+    useBrowserTimeZone('America/Los_Angeles');
+    const slots = [
+      createMockTimeSlot('slot-1', '2026-12-06T01:00:00Z', '2026-12-06T01:30:00Z'),
+      createMockTimeSlot('slot-2', '2026-12-06T02:00:00Z', '2026-12-06T02:30:00Z'),
+    ];
+    const teams = [
+      { documentId: 'team-later', name: 'Later', date: '2026-12-07' },
+      { documentId: 'team-first', name: 'First', date: '2026-12-06' },
+    ];
+    const assigned = createMockBooking('booking-1', 'Alice', 'Family', ['slot-1', 'slot-2']);
+    assigned.confirmation = {
+      id: 'confirmation-1',
+      assigned_time_slot: slots[0],
+      assigned_team: teams[0],
+      confirmation_sent: false,
+    };
+    const optional = createMockBooking('booking-optional', 'Optional', 'Family', []);
+    optional.confirmation = {
+      ...assigned.confirmation,
+      id: 'confirmation-optional',
+      assigned_time_slot: slots[1],
+    };
+    const onAssignTeam = vi.fn();
+    render(TimeSlotGrid, {
+      ...schedulingProps,
+      timeSlots: slots,
+      teams,
+      bookings: [assigned, optional],
+      assignments: new Map([
+        ['booking-1', 'slot-1'],
+        ['booking-optional', 'slot-2'],
+      ]),
+      loadingBookings: new Set<string>(),
+      maxBookings: 3,
+      canEdit: true,
+      onAssign: vi.fn(),
+      onAssignTeam,
+      onShowDetails: vi.fn(),
+    });
+    const selects = page.getByRole('combobox', { name: 'Team: Alice Family', exact: true });
+
+    // Assert
+    await expect.element(selects.nth(0)).toHaveValue('team-later');
+    await expect.element(selects.nth(1)).toHaveValue('');
+    const select = selects.nth(1).element() as HTMLSelectElement;
+    expect([...select.querySelectorAll('optgroup')].map((group) => group.label)).toEqual([
+      '2026-12-06',
+      '2026-12-07',
+    ]);
+    expect(select.querySelector('[value="team-later"]')?.textContent).toContain(
+      'Besuche: 2 · Aktuelles Team',
+    );
+
+    // Act
+    await selects.nth(1).selectOptions('team-later');
+
+    // Assert
+    expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('booking-1', 'slot-2', 'team-later');
+    expect(select.value).toBe('');
+  });
+
   it.each([
     ['UTC', '2026-12-06'],
     ['America/Los_Angeles', '2026-12-05'],

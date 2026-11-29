@@ -1,6 +1,16 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as installedAppointment from '@kjg/booking-completion/appointment';
+import type { AdminBooking, AssignmentPatch, DailyTeam } from '$lib/types/admin';
+import {
+  planningAssignmentPatch,
+  planningCandidate,
+  planningDayWarning,
+  teamDayWarning,
+  planningTimeOverride,
+  hasFamilyVisiblePlanningChange,
+  getSavedTeamRoutes,
+} from './bookingPlanning';
 
 type AppointmentPatch = Parameters<typeof installedAppointment.resolveAppointmentPatch>[0] & {
   additional_hint_text?: string;
@@ -47,6 +57,7 @@ describe.each([
       { assigned_time_slot: null, additional_hint_text: 'Keep this hint' },
       {
         assigned_time_slot: null,
+        assigned_team: null,
         assigned_time_slot_overwrite: null,
         additional_hint_text: 'Keep this hint',
       },
@@ -54,7 +65,7 @@ describe.each([
     [
       'explicit override clearing',
       { assigned_time_slot: null, assigned_time_slot_overwrite: null },
-      { assigned_time_slot: null, assigned_time_slot_overwrite: null },
+      { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
     ],
     [
       'omitted slot',
@@ -78,6 +89,11 @@ describe.each([
       { additional_hint_text: 'Keep this hint' },
     ],
     ['empty patch', {}, {}],
+    [
+      'full cleanup',
+      { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
+      { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
+    ],
   ])(
     'ResolveAppointmentPatch_%s_Expect_ResolvedFieldsWithoutMutatingInput',
     (_, patch, expected) => {
@@ -107,6 +123,23 @@ describe.each([
     );
     expect(patch).toEqual(before);
   });
+
+  it.each<AppointmentPatch>([
+    { assigned_time_slot: null, assigned_team: 'team-a' },
+    { assigned_team: null, assigned_time_slot_overwrite: null },
+    { assigned_team: null, assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z' },
+  ])(
+    'ResolveAppointmentPatch_ContradictoryRelations%j_Expect_RejectionWithoutMutation',
+    (patch) => {
+      // Arrange
+      const before = structuredClone(patch);
+      // Act
+      const resolve = (): unknown => appointment.resolveAppointmentPatch(patch);
+      // Assert
+      expect(resolve).toThrow(TypeError);
+      expect(patch).toEqual(before);
+    },
+  );
 
   it.each([
     ['2028-02-29T19:30:00.123+01:00', '2028-02-29T18:30:00.123Z'],
@@ -185,5 +218,295 @@ describe.each([
     expect(valid).toBe(false);
     expect(normalized).toBeNull();
     expect(formatted).toBe('');
+  });
+});
+
+describe('browser allocation intent', () => {
+  const slot = {
+    documentId: 'slot-a',
+    start: new Date(2026, 11, 6, 18, 0, 42, 123).toISOString(),
+    end: new Date(2026, 11, 6, 18, 30).toISOString(),
+  };
+  const nextSlot = {
+    ...slot,
+    documentId: 'slot-b',
+    start: new Date(2026, 11, 6, 19).toISOString(),
+  };
+  const team: DailyTeam = { documentId: 'team-a', name: 'North', date: '2026-12-07' };
+  const otherTeam: DailyTeam = { ...team, documentId: 'team-b', name: 'South' };
+  const custom = new Date(2026, 11, 8, 20, 45, 43, 987).toISOString();
+  const composed = new Date(2026, 11, 7, 19).toISOString();
+
+  function assignedBooking(sent: boolean, override: string | null): AdminBooking {
+    return {
+      id: 'booking-a',
+      documentId: 'booking-a',
+      contact_person: { first_name: 'Alex', last_name: 'Family', email: 'alex@example.test' },
+      confirmation: {
+        id: 'confirmation-a',
+        assigned_time_slot: slot,
+        assigned_team: null,
+        assigned_time_slot_overwrite: override,
+        confirmation_sent: sent,
+      },
+    };
+  }
+
+  it.each(['UTC', 'Europe/Berlin', 'America/Los_Angeles'])(
+    'GetSavedTeamRoutes_DeviceZone%s_Expect_UniqueMembershipEffectiveLocalMinuteAndGermanIdentityOrder',
+    (timeZone) => {
+      // Arrange
+      vi.stubEnv('TZ', timeZone);
+      try {
+        const visits = [
+          ['later-date', 'Aaron', new Date(2026, 11, 8, 1), null],
+          ['z-name', 'Zoe', new Date(2026, 11, 7, 18, 0, 0), null],
+          ['b-tie', 'Änne', new Date(2026, 11, 7, 18, 0, 1), null],
+          ['a-tie', 'Anne', new Date(2026, 11, 7, 18, 0, 59, 999), null],
+          ['earlier-minute', 'Zoe', new Date(2026, 11, 7, 17, 59, 59), null],
+          ['override-first', 'Zoe', new Date(2026, 11, 9, 20), new Date(2026, 11, 6, 23, 59)],
+        ] as const;
+        const bookings = visits.map(([documentId, firstName, start, override]) => {
+          const booking = assignedBooking(false, override?.toISOString() ?? null);
+          return {
+            ...booking,
+            documentId,
+            contact_person: { first_name: firstName, last_name: 'Family', email: 'a@example.test' },
+            time_slots: [],
+            confirmation: {
+              ...booking.confirmation!,
+              assigned_time_slot: { ...slot, start: start.toISOString() },
+              assigned_team: team,
+            },
+          };
+        });
+        const unassigned = assignedBooking(false, null);
+        const secondTeamVisit = {
+          ...assignedBooking(false, null),
+          documentId: 'second-team',
+          confirmation: { ...assignedBooking(false, null).confirmation!, assigned_team: otherTeam },
+        };
+        const input = [unassigned, ...bookings, secondTeamVisit, bookings[0]];
+        const before = structuredClone(input);
+
+        // Act
+        const routes = getSavedTeamRoutes(input);
+
+        // Assert
+        expect([...routes.keys()].sort()).toEqual([team.documentId, otherTeam.documentId]);
+        expect(routes.get(team.documentId)?.map((booking) => booking.documentId)).toEqual([
+          'override-first',
+          'earlier-minute',
+          'a-tie',
+          'b-tie',
+          'z-name',
+          'later-date',
+        ]);
+        expect(routes.get(otherTeam.documentId)).toEqual([secondTeamVisit]);
+        expect(input).toEqual(before);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('GetSavedTeamRoutes_DaylightSavingFold_Expect_LocalMinuteNameTieRatherThanInstantOrder', () => {
+    // Arrange
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    try {
+      const bookings = [
+        ['early-instant', 'Zoe', '2026-10-25T00:30:00.000Z'],
+        ['late-instant', 'Anne', '2026-10-25T01:30:59.999Z'],
+      ].map(([documentId, firstName, override]) => {
+        const booking = assignedBooking(false, override);
+        return {
+          ...booking,
+          documentId,
+          contact_person: { first_name: firstName, last_name: 'Family', email: 'a@example.test' },
+          confirmation: { ...booking.confirmation!, assigned_team: team },
+        };
+      });
+
+      // Act
+      const routes = getSavedTeamRoutes(bookings);
+
+      // Assert
+      expect(routes.get(team.documentId)?.map((booking) => booking.documentId)).toEqual([
+        'late-instant',
+        'early-instant',
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    [team, custom, true],
+    [team, composed, false],
+    [team, null, true],
+    [{ ...team, date: '2026-12-06' }, null, false],
+    [null, custom, false],
+  ] as const)(
+    'TeamDayWarning_Team%jOverride%s_Expect_OnlyCurrentCandidateTeamMismatch%s',
+    (assignedTeam, override, mismatch) => {
+      // Arrange
+      const booking = assignedBooking(false, composed);
+      booking.confirmation!.assigned_team = assignedTeam;
+      const patch = { assigned_time_slot_overwrite: override };
+      const before = structuredClone(booking);
+      // Act
+      const candidate = planningCandidate(booking, patch, [], []);
+      const warning = teamDayWarning(candidate);
+      // Assert
+      if (mismatch) {
+        expect(warning).toContain(`Teamtag ${assignedTeam!.date} (${assignedTeam!.name})`);
+        expect(warning).toContain('Die Teamzugehörigkeit bleibt erhalten');
+        expect(planningDayWarning(booking, candidate)).toBe(warning);
+      } else expect(warning).toBeNull();
+      expect(candidate.confirmation?.assigned_team).toEqual(assignedTeam);
+      expect(candidate.confirmation?.assigned_time_slot).toEqual(slot);
+      expect(candidate.confirmation?.assigned_time_slot_overwrite).toBe(override);
+      expect(booking).toEqual(before);
+    },
+  );
+
+  it.each([
+    [false, null],
+    [false, custom],
+    [true, null],
+    [true, custom],
+  ] as const)(
+    'PlanningCandidate_TeamRemovalSent%sOverride%s_Expect_ConditionalCleanupWithoutChangingIntentOrSlot',
+    (sent, override) => {
+      // Arrange
+      const booking = assignedBooking(sent, override);
+      booking.confirmation!.assigned_team = team;
+      const patch: AssignmentPatch = { assigned_team: null };
+      // Act
+      const candidate = planningCandidate(booking, patch, [slot], [team]);
+      // Assert
+      expect(candidate.confirmation).toMatchObject({
+        assigned_time_slot: slot,
+        assigned_team: null,
+        assigned_time_slot_overwrite: sent ? override : null,
+        confirmation_sent: sent,
+      });
+      expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(!sent && override !== null);
+      expect(patch).toEqual({ assigned_team: null });
+      expect(booking.confirmation!.assigned_time_slot_overwrite).toBe(override);
+    },
+  );
+
+  it.each([
+    [false, null],
+    [false, custom],
+    [true, null],
+    [true, custom],
+  ] as const)(
+    'PlanningAssignmentPatch_Sent%sOverride%s_Expect_CurrentFlagTransitionAndOneAtomicIntent',
+    (sent, override) => {
+      // Arrange
+      const booking = assignedBooking(sent, override);
+      const before = structuredClone(booking);
+      // Act
+      const patch = planningAssignmentPatch(booking, nextSlot, team);
+      // Assert
+      expect(patch).toEqual({
+        assigned_time_slot: nextSlot.documentId,
+        assigned_team: team.documentId,
+        ...(!sent || override === null
+          ? { assigned_time_slot_overwrite: sent ? slot.start : composed }
+          : {}),
+      });
+      expect(booking).toEqual(before);
+    },
+  );
+
+  it.each([false, true])(
+    'PlanningAssignmentPatch_UnchangedRelationsSent%s_Expect_NoCustomTimeReset',
+    (sent) => {
+      // Arrange
+      const booking = assignedBooking(sent, custom);
+      booking.confirmation!.assigned_team = team;
+      // Act
+      const patch = planningAssignmentPatch(booking, slot, team);
+      // Assert
+      expect(patch).toEqual({});
+      expect(booking.confirmation!.assigned_time_slot_overwrite).toBe(custom);
+    },
+  );
+
+  it.each([false, true])(
+    'PlanningAssignmentPatch_SameCalendarTeamSwitchSent%s_Expect_ComposedOverrideIncludedOnlyWhenCleanupWouldLoseIt',
+    (sent) => {
+      // Arrange
+      const booking = assignedBooking(sent, composed);
+      booking.confirmation!.assigned_time_slot = nextSlot;
+      booking.confirmation!.assigned_team = team;
+      // Act
+      const patch = planningAssignmentPatch(booking, nextSlot, otherTeam);
+      // Assert
+      expect(patch).toEqual({
+        assigned_team: otherTeam.documentId,
+        ...(!sent ? { assigned_time_slot_overwrite: composed } : {}),
+      });
+      expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(false);
+    },
+  );
+
+  it('PlanningAssignmentPatch_UnsentWithoutTeam_Expect_NewSlotDateAndClearedCustomTime', () => {
+    // Arrange
+    const booking = assignedBooking(false, custom);
+    const differentDay = { ...nextSlot, start: new Date(2026, 11, 9, 19).toISOString() };
+    // Act
+    const patch = planningAssignmentPatch(booking, differentDay, null);
+    const candidate = planningCandidate(booking, patch, [differentDay], []);
+    // Assert
+    expect(patch).toEqual({
+      assigned_time_slot: nextSlot.documentId,
+      assigned_time_slot_overwrite: null,
+    });
+    expect(candidate.confirmation?.assigned_time_slot).toEqual(differentDay);
+    expect(planningDayWarning(booking, candidate)).toContain('anderen Tag');
+  });
+
+  it('PlanningAssignmentPatch_SentSlotWithSameInstant_Expect_NoOverrideRepresentationChange', () => {
+    // Arrange
+    const booking = assignedBooking(true, null);
+    const sameInstant = { ...slot, documentId: 'slot-same-instant' };
+    // Act
+    const patch = planningAssignmentPatch(booking, sameInstant, null);
+    // Assert
+    expect(patch).toEqual({ assigned_time_slot: sameInstant.documentId });
+    expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(true);
+  });
+
+  it('PlanningAssignmentPatch_SentInvalidAppointment_Expect_NoComposableIntent', () => {
+    // Arrange
+    const booking = assignedBooking(true, 'Invalid stored appointment');
+    // Act
+    const compose = (): AssignmentPatch => planningAssignmentPatch(booking, nextSlot, team);
+    // Assert
+    expect(compose).toThrow('Provide a valid saved appointment.');
+    expect(booking.confirmation?.assigned_time_slot).toEqual(slot);
+  });
+
+  it('PlanningTimeOverride_OriginalClockOnTeamDay_Expect_RetainedEffectiveDateAndVisibleMismatchOnSlotReset', () => {
+    // Arrange
+    const booking = assignedBooking(false, new Date(2026, 11, 7, 20).toISOString());
+    booking.confirmation!.assigned_team = team;
+    // Act
+    const override = planningTimeOverride(booking, '18:00');
+    const candidate = planningCandidate(
+      booking,
+      { assigned_time_slot_overwrite: null },
+      [slot],
+      [team],
+    );
+    // Assert
+    expect(override).toBe(new Date(2026, 11, 7, 18).toISOString());
+    expect(planningDayWarning(booking, candidate)).toContain('Teamtag 2026-12-07');
+    expect(candidate.confirmation?.assigned_team).toEqual(team);
+    expect(candidate.confirmation?.assigned_time_slot).toEqual(slot);
   });
 });

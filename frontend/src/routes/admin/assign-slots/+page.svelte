@@ -8,7 +8,6 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { deserialize } from '$app/forms';
   import { beforeNavigate } from '$app/navigation';
-  import { resolveAppointmentPatch } from '@kjg/booking-completion/appointment';
   import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
   import { createAutoSave } from '$lib/utils/autoSave.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
@@ -21,12 +20,17 @@
   import { getBookingName } from '$lib/utils/bookingName';
   import {
     canAssignToSlot,
+    describeTeamRemoval,
     formatBookingAddress,
     formatPlanningAppointment,
     formatPlanningSlot,
     getSavedSlotAssignments,
+    hasFamilyVisiblePlanningChange,
     isOutsidePreferences,
     localPlanningTime,
+    planningAssignmentPatch,
+    planningCandidate,
+    planningDayWarning,
     planningTimeOverride,
   } from '$lib/utils/bookingPlanning';
   import { trim } from '$lib/utils/string';
@@ -61,6 +65,7 @@
     canAdminAssignSlots(data.config?.route_planning_deadline, clock.timestamp_ms),
   );
   const loadingBookings = new SvelteSet<string>();
+  let disposed = false;
   const schedulingInputs = new SvelteMap<string, AssignmentInput>();
   const error = $derived(
     [...schedulingInputs.values(), ...teamInputs.values()]
@@ -95,6 +100,23 @@
     return () => clearTimeout(timer);
   });
 
+  function acknowledgeAssignment(saved: SavedAssignment): void {
+    const booking = bookings.find((booking) => booking.documentId === saved.bookingId)!;
+    // Saved metadata is authoritative, but the scheduler alone acknowledges edit identities.
+    // The acknowledged team catalog may be newer than this booking response.
+    booking.confirmation = {
+      id: saved.documentId,
+      documentId: saved.documentId,
+      assigned_time_slot: saved.assigned_time_slot,
+      assigned_team:
+        teams?.find((team) => team.documentId === saved.assigned_team?.documentId) ??
+        saved.assigned_team,
+      assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+      additional_hint_text: saved.additional_hint_text,
+      confirmation_sent: saved.confirmationSent,
+    };
+  }
+
   // Create auto-save handler
   const autoSave = createAutoSave(async (bookingId: string, patch: AssignmentPatch) => {
     loadingBookings.add(bookingId);
@@ -104,6 +126,7 @@
       const body = new FormData();
       body.set('bookingId', bookingId);
       if ('assigned_time_slot' in patch) body.set('timeSlotId', patch.assigned_time_slot ?? '');
+      if ('assigned_team' in patch) body.set('teamId', patch.assigned_team ?? '');
       if ('assigned_time_slot_overwrite' in patch) {
         body.set(
           'assigned_time_slot_overwrite',
@@ -121,17 +144,7 @@
         if (result.type === 'failure') message = result.data!.error;
         throw new Error(message);
       }
-      const saved = result.data!.assignment;
-      const booking = bookings.find((booking) => booking.documentId === saved.bookingId)!;
-      // Saved metadata is authoritative, but the scheduler alone acknowledges edit identities.
-      booking.confirmation = {
-        id: saved.documentId,
-        documentId: saved.documentId,
-        assigned_time_slot: saved.assigned_time_slot,
-        assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
-        additional_hint_text: saved.additional_hint_text,
-        confirmation_sent: saved.confirmationSent,
-      };
+      acknowledgeAssignment(result.data!.assignment);
       schedulingInputs.delete(bookingId);
 
       // Show success indicator briefly
@@ -182,6 +195,7 @@
   });
 
   onDestroy(() => {
+    disposed = true;
     unregisterPendingWork();
     // Cleanup
     autoSave.cancel(null);
@@ -194,6 +208,28 @@
     stageAssignment(bookingId, { assigned_time_slot: timeSlotId }, null, undefined);
   }
 
+  function handleAssignTeam(
+    bookingId: string,
+    timeSlotId: string | null,
+    teamId: string | null,
+  ): void {
+    if (!canEdit || schedulingInputs.has(bookingId)) return;
+    if (teamId === null) {
+      const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+      if (booking.confirmation?.assigned_team) {
+        stageAssignment(bookingId, { assigned_team: null }, timeSlotId, undefined);
+      }
+      return;
+    }
+    if (timeSlotId === null) return;
+    stageAssignment(
+      bookingId,
+      { assigned_time_slot: timeSlotId, assigned_team: teamId },
+      timeSlotId,
+      undefined,
+    );
+  }
+
   function stageAssignment(
     bookingId: string,
     patch: AssignmentPatch,
@@ -201,6 +237,52 @@
     timeValue: string | undefined,
   ): void {
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+    const retryRemoval =
+      patch.assigned_team === null && schedulingInputs.get(bookingId)?.phase === 'refreshing';
+    if (
+      patch.assigned_team !== null &&
+      ('assigned_time_slot' in patch || 'assigned_team' in patch)
+    ) {
+      let assignedTeam = booking.confirmation?.assigned_team ?? null;
+      if ('assigned_team' in patch) {
+        const selectedTeam = teams?.find((team) => team.documentId === patch.assigned_team);
+        if (selectedTeam === undefined) {
+          schedulingInputs.set(bookingId, {
+            patch,
+            sourceSlotId,
+            timeValue,
+            phase: 'failed',
+            error:
+              'Das gewählte Team ist nicht mehr verfügbar. Stelle den gespeicherten Wert wieder her und wähle anschließend ein anderes Team.',
+          });
+          return;
+        }
+        assignedTeam = selectedTeam;
+      }
+      try {
+        patch = planningAssignmentPatch(
+          booking,
+          'assigned_time_slot' in patch
+            ? (data.timeSlots.find((slot) => slot.documentId === patch.assigned_time_slot) ?? null)
+            : (booking.confirmation?.assigned_time_slot ?? null),
+          assignedTeam,
+        );
+      } catch {
+        schedulingInputs.set(bookingId, {
+          patch,
+          sourceSlotId,
+          timeValue,
+          phase: 'failed',
+          error:
+            'Der gespeicherte Termin ist ungültig. Stelle den gespeicherten Wert wieder her und korrigiere den Termin im E-Mail-Bereich.',
+        });
+        return;
+      }
+    }
+    if (!Object.keys(patch).length) {
+      schedulingInputs.delete(bookingId);
+      return;
+    }
     const timeSlotId =
       'assigned_time_slot' in patch
         ? patch.assigned_time_slot
@@ -222,11 +304,29 @@
 
     // Check if confirmation has been sent or the selected slot needs exception approval
     if (
-      needsConfirmationWarning(booking) ||
-      ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId))
+      (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) ||
+      ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId)) ||
+      planningDayWarning(booking, planningCandidate(booking, patch, data.timeSlots, teams ?? []))
     ) {
+      // A completed read must not take ownership of another booking's open approval.
+      if (confirmDialogState.open && confirmDialogState.bookingId !== bookingId) {
+        schedulingInputs.set(bookingId, {
+          patch,
+          sourceSlotId,
+          timeValue,
+          phase: 'failed',
+          error:
+            'Für eine andere Buchung ist noch eine Bestätigung offen. Schließe diese zuerst ab und versuche diese Änderung danach erneut.',
+        });
+        return;
+      }
       // Show confirmation dialog
-      schedulingInputs.set(bookingId, { patch, sourceSlotId, timeValue, phase: 'approval' });
+      schedulingInputs.set(bookingId, {
+        patch,
+        sourceSlotId,
+        timeValue,
+        phase: retryRemoval ? 'retry-approval' : 'approval',
+      });
       confirmDialogState = {
         open: true,
         bookingId,
@@ -259,7 +359,17 @@
 
   function handleConfirmCancel(): void {
     const bookingId = confirmDialogState.bookingId;
-    if (bookingId) restoreSaved(bookingId);
+    if (bookingId) {
+      const input = schedulingInputs.get(bookingId)!;
+      if (input.phase === 'retry-approval') {
+        schedulingInputs.set(bookingId, {
+          ...input,
+          phase: 'failed',
+          error:
+            'Die Team-Entfernung wurde nicht gespeichert. Prüfe den aktuellen Stand erneut oder stelle den gespeicherten Wert wieder her.',
+        });
+      } else restoreSaved(bookingId);
+    }
     confirmDialogState = { open: false, bookingId: null };
   }
 
@@ -281,7 +391,12 @@
         `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
       );
     }
-    if (needsConfirmationWarning(booking)) {
+    const dayWarning = planningDayWarning(
+      booking,
+      planningCandidate(booking, patch, data.timeSlots, teams ?? []),
+    );
+    if (dayWarning) warnings.push(dayWarning);
+    if (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) {
       warnings.push(confirmationChangeWarning);
     }
     warnings.push(describeChange(booking, patch));
@@ -290,42 +405,75 @@
 
   function describeChange(booking: AdminBooking, patch: AssignmentPatch): string {
     const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const resolvedPatch = resolveAppointmentPatch(patch);
-    const candidate: AdminBooking = {
-      ...booking,
-      confirmation: {
-        id: booking.confirmation?.id ?? '',
-        confirmation_sent: booking.confirmation?.confirmation_sent ?? false,
-        ...booking.confirmation,
-        ...resolvedPatch,
-        assigned_time_slot:
-          'assigned_time_slot' in patch
-            ? (data.timeSlots.find((slot) => slot.documentId === patch.assigned_time_slot) ?? null)
-            : booking.confirmation?.assigned_time_slot,
-      },
-    };
+    const candidate = planningCandidate(booking, patch, data.timeSlots, teams ?? []);
     const retained =
-      'assigned_time_slot' in patch &&
-      patch.assigned_time_slot !== null &&
-      !!booking.confirmation?.assigned_time_slot_overwrite;
+      patch.assigned_team !== null &&
+      booking.confirmation?.confirmation_sent &&
+      candidate.confirmation?.assigned_time_slot &&
+      ('assigned_time_slot' in patch || 'assigned_team' in patch);
     const original = booking.confirmation?.assigned_time_slot;
     const nextSlot = candidate.confirmation?.assigned_time_slot;
     const references =
       'assigned_time_slot' in patch
         ? `\nBisheriger Zeitslot: ${original ? formatPlanningSlot(original, timeZone) : 'Nicht zugewiesen'}\nZeitslot danach: ${nextSlot ? formatPlanningSlot(nextSlot, timeZone) : 'Nicht zugewiesen'}`
         : '';
-    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}${retained ? '\nDie abweichende Terminzeit bleibt erhalten; nur der ursprüngliche Zeitslot wird geändert.' : ''}`;
+    const team = candidate.confirmation?.assigned_team;
+    const removal = patch.assigned_team === null ? `\n${describeTeamRemoval(booking)}` : '';
+    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}\nTeam danach: ${team ? `${team.name} (${team.date})` : 'Nicht zugewiesen'}${retained ? '\nDer vollständige bisherige Termin bleibt erhalten.' : ''}${removal}`;
+  }
+
+  async function refreshRemoval(bookingId: string, input: AssignmentInput): Promise<void> {
+    showSaveSuccess = false;
+    schedulingInputs.set(bookingId, { ...input, phase: 'refreshing', error: undefined });
+    const fallback =
+      'Aktueller Buchungsstand konnte nicht geladen werden. Versuche es erneut oder stelle den gespeicherten Wert wieder her.';
+    let message = fallback;
+    try {
+      const body = new FormData();
+      body.set('bookingId', bookingId);
+      const response = await fetch('?/refreshAssignment', { method: 'POST', body });
+      const result = deserialize<{ assignment: SavedAssignment | null }, { error: string }>(
+        await response.text(),
+      );
+      if (disposed) return;
+      if (result.type !== 'success') {
+        if (result.type === 'failure') message = result.data?.error ?? fallback;
+        throw new Error(message);
+      }
+      const saved = result.data!.assignment;
+      const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+      if (saved) acknowledgeAssignment(saved);
+      else booking.confirmation = undefined;
+      if (!booking.confirmation?.assigned_team) {
+        schedulingInputs.delete(bookingId);
+        return;
+      }
+      if (!canEdit) {
+        message =
+          'Die Bearbeitung ist derzeit gesperrt. Stelle den gespeicherten Wert wieder her oder lade die Seite neu.';
+        throw new Error(message);
+      }
+      stageAssignment(bookingId, input.patch, input.sourceSlotId, input.timeValue);
+    } catch {
+      if (disposed) return;
+      schedulingInputs.set(bookingId, { ...input, phase: 'failed', error: message });
+    }
   }
 
   function retry(bookingId: string): void {
     const input = schedulingInputs.get(bookingId);
     if (!canEdit || input?.phase !== 'failed') return;
     autoSave.cancel([bookingId]);
+    if (input.patch.assigned_team === null) {
+      void refreshRemoval(bookingId, input);
+      return;
+    }
     stageAssignment(bookingId, input.patch, input.sourceSlotId, input.timeValue);
   }
 
   function restoreSaved(bookingId: string): void {
-    if (loadingBookings.has(bookingId)) return;
+    if (loadingBookings.has(bookingId) || schedulingInputs.get(bookingId)?.phase === 'refreshing')
+      return;
     autoSave.cancel([bookingId]);
     schedulingInputs.delete(bookingId);
   }
@@ -455,6 +603,11 @@
           input.operation === 'create'
             ? [...teams!, saved]
             : teams!.map((team) => (team.documentId === key ? saved : team));
+        for (const booking of bookings) {
+          if (booking.confirmation?.assigned_team?.documentId === saved.documentId) {
+            booking.confirmation.assigned_team = saved;
+          }
+        }
       }
       teamInputs.delete(key);
       showSaveSuccess = true;
@@ -518,6 +671,7 @@
 
     <AutoSaveIndicator
       loading={loadingBookings.size > 0 ||
+        [...schedulingInputs.values()].some((input) => input.phase === 'refreshing') ||
         [...teamInputs.values()].some((input) => input.phase === 'saving')}
       {error}
       success={showSaveSuccess && !hasPending}
@@ -534,7 +688,11 @@
       >
         <p class="font-semibold">
           Nicht gespeichert: {getBookingName(booking)}
-          {input.phase === 'saving' ? ' · Wird gespeichert …' : ''}
+          {input.phase === 'saving'
+            ? ' · Wird gespeichert …'
+            : input.phase === 'refreshing'
+              ? ' · Aktueller Stand wird geladen …'
+              : ''}
         </p>
         {#if input.phase === 'input'}
           <p>Uhrzeit noch nicht abgeschlossen: {input.timeValue || 'Unvollständig'}</p>
@@ -547,7 +705,7 @@
             Erneut versuchen
           </button>
         {/if}
-        {#if input.phase !== 'saving'}
+        {#if input.phase !== 'saving' && input.phase !== 'refreshing'}
           <button type="button" class="underline" onclick={() => restoreSaved(bookingId)}>
             Gespeicherten Wert wiederherstellen
           </button>
@@ -577,6 +735,7 @@
         }}
         onRestoreTeam={restoreTeam}
         onAssign={handleAssign}
+        onAssignTeam={handleAssignTeam}
         onTimeEdit={handleTimeEdit}
         onShowDetails={(bookingId) => (detailsBookingId = bookingId)}
       />

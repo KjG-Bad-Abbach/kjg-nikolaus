@@ -2,7 +2,8 @@
 
 ## Preserve relation and history invariants
 
-`booking-confirmation.assigned_time_slot` and `booking-history.booking` are `manyToOne` relations.
+`booking-confirmation.assigned_time_slot`, `booking-confirmation.assigned_team` and `booking-history.booking` are `manyToOne` relations.
+Both assignment relations are unidirectional and nullable.
 Booking and confirmation remain linked one-to-one.
 
 Use the [assignment service](../src/api/booking-confirmation/services/assignment.ts) for confirmation edits; see the [API contract](../API-DOCUMENTATION.md).
@@ -14,10 +15,13 @@ Keep history serialization in the [booking service](../src/api/booking/services/
 
 `booking-confirmation.assigned_time_slot_overwrite` stores an optional appointment instant.
 Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it.
-Explicit slot unassignment also clears its override in the existing config-locked assignment transaction, with sent-flag reset and history only when resolved values change.
-Combining slot unassignment with a nonnull override is rejected without writes or history.
-Otherwise omitted fields retain saved values, including overrides on slot reassignment; loading or restarting does not repair valid slotless overrides.
-See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax and hint-clearing rules.
+Explicit slot unassignment clears its team and override in the existing config-locked assignment transaction.
+Slot or team relation changes without an explicit appointment preserve the effective instant when the current persisted sent flag is true, materializing an override when a changed slot requires it.
+When that flag is false, relation changes clear the old override and follow the resulting slot start.
+Team-only removal retains the slot and uses that same current flag for override cleanup.
+Unchanged relations do not reset appointments, and loading or restarting does not repair valid slotless overrides.
+Changed slot/override/hint values reset sent status; internal team-only changes are audited without resetting it.
+See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax, explicit-intent rejection, team/slot requirements and timezone ownership.
 
 The [startup migration](migrations/2026.11.27T00.00.00.appointment-timestamps.js) runs before Strapi's automatic schema synchronization, not during application bootstrap.
 It validates existing rows before updating any override, maps missing/empty values to `NULL`, and normalizes valid instants to UTC before the column conversion.
@@ -49,11 +53,12 @@ Confirmation operations reject missing, unlisted or runtime-unsupported values w
 Clients must refresh configuration and preview after a timezone change; browser-local page dates and inputs keep their existing behavior.
 The [persistence tests](../tests/integration/persistence.test.ts) exercise native document/Content Manager validation, public Config exposure, missing-value backfill and valid-value/timestamp preservation across restart.
 
-## Daily teams add an empty native collection
+## Daily teams use nullable confirmation membership
 
 The [team schema](../src/api/team/content-types/team/schema.json) adds a native `teams` collection with document identity, required string `name`, required calendar `date` and `draftAndPublish: false`.
-It adds no relations or membership fields and requires no custom migration for the additive empty collection.
-Existing bookings and confirmations remain unchanged.
+The nullable unidirectional `assigned_team` relation targets this collection from confirmations, matching the slot relation's native shape.
+Schema synchronization adds the relation without a custom migration; existing confirmations start with no team.
+Preserve all prior domain data, identifiers and raw history.
 Dates are fixed calendar labels, not timestamp instants.
 The [team API contract](../API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) owns REST validation, authorization, pagination and GraphQL restrictions.
 
@@ -63,6 +68,8 @@ Verify startup and a second restart preserve team document IDs, names and dates 
 Review the four intentional portal Admin grant additions separately; public/ordinary-role grants and managed token permissions must not expand.
 
 Team writes share the [Config-row lock owner](../src/utils/planningConfig.ts) with confirmation assignment and commit inside a transaction.
+Deletion checks linked-booking membership under that same lock and permits only empty teams; detached confirmations are not active membership.
+Confirmation writes validate resulting slot/team existence and commit relation, appointment, sent status and history changes atomically.
 They fail closed unless the current time is strictly after a valid planning deadline; reads do not require an open planning gate.
 Disposable SQLite coverage cannot establish PostgreSQL row-lock serialization or deployed upgrade safety.
 PostgreSQL schema preservation and concurrent team/assignment locking remain unverified rollout checks.
@@ -91,7 +98,7 @@ Its external-effect guards are application-level checks, not an OS sandbox.
 Set `TMPDIR` to a writable scratch directory if your environment requires one.
 Follow the [testing standards](../../docs/TESTING_STANDARDS.md) when extending coverage.
 
-[Team integration coverage](../tests/integration/teams.test.ts) exercises routed CRUD and native authentication/permissions, fixed-date and trimmed-name validation, paginated reads before the deadline, strict write boundaries, transaction rollback, bounded failures and restart preservation.
+[Team integration coverage](../tests/integration/teams.test.ts) exercises routed CRUD and native authentication/permissions, fixed-date and trimmed-name validation, paginated reads before the deadline, strict write boundaries, empty-team deletion, concurrent assignment/deletion, transaction rollback, bounded failures and nullable-relation startup/restart preservation.
 [GraphQL coverage](../tests/integration/confirmationGraphql.test.ts) exercises the disabled team read/write surface and existing confirmation mutation restrictions despite native grants.
 These describe test behavior, not completed verification or release approval.
 

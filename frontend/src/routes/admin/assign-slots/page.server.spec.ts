@@ -40,6 +40,7 @@ function booking(documentId: string): Record<string, unknown> {
       documentId: `confirmation-${documentId}`,
       confirmation_sent: true,
       assigned_time_slot: slot,
+      assigned_team: null,
     },
   };
 }
@@ -532,6 +533,7 @@ function assignmentResponse(
       documentId: 'persisted-confirmation',
       assigned_time_slot:
         timeSlotId === null ? null : { ...slot, documentId: timeSlotId, jwt: 'private-jwt' },
+      assigned_team: null,
       assigned_time_slot_overwrite: timeSlotId === null ? null : appointmentTimestamp,
       confirmation_sent: confirmationSent,
       additional_hint_text: 'Retained hint',
@@ -545,19 +547,56 @@ function actionRequest(
   token: string | undefined,
   responses: (Response | Error)[],
   fields: Record<string, string | Blob>,
-): Parameters<typeof assignmentPage.actions.saveAssignment>[0] {
+): ReturnType<typeof request> {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
   return {
     ...request(token, responses),
     request: { formData: vi.fn().mockResolvedValue(form) },
-  } as unknown as Parameters<typeof assignmentPage.actions.saveAssignment>[0];
+  } as unknown as ReturnType<typeof request>;
 }
 
 describe('assignment server action', () => {
-  it.each(['missing', 'invalid', 'nonadmin', 'network'])(
-    'SaveAssignment_%sAuthentication_Expect_DirectFailureBeforeParsingOrWriting',
-    async (state) => {
+  it.each([true, false])(
+    'SaveAssignment_RowTeamAndAppointmentMatching%s_Expect_AtomicPatchAndVerifiedMembership',
+    async (matching) => {
+      // Arrange
+      const team = { documentId: 'team-a', name: 'North', date: '2026-12-07' };
+      const response = assignmentResponse(slot.documentId, false);
+      response.data.assigned_team = { ...team, private: 'private-jwt' };
+      const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
+        bookingId: 'booking-document',
+        timeSlotId: slot.documentId,
+        teamId: matching ? `  ${team.documentId}  ` : 'different-team',
+        assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
+      });
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+      // Assert
+      if (matching) expect(result).toMatchObject({ assignment: { assigned_team: team } });
+      else expect(result).toEqual({ status: 502, data: { error: saveError } });
+      expect(vi.mocked(event.fetch).mock.calls[1][1]?.body).toBe(
+        JSON.stringify({
+          data: {
+            booking: 'booking-document',
+            assigned_time_slot: slot.documentId,
+            assigned_team: matching ? team.documentId : 'different-team',
+            assigned_time_slot_overwrite: appointmentTimestamp,
+          },
+        }),
+      );
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(result)).not.toContain('private-jwt');
+    },
+  );
+
+  it.each(
+    (['saveAssignment', 'refreshAssignment'] as const).flatMap((action) =>
+      ['missing', 'invalid', 'nonadmin', 'network'].map((state) => ({ action, state })),
+    ),
+  )(
+    '$action_$state Authentication_Expect_DirectFailureBeforeParsingOrWriting',
+    async ({ action, state }) => {
       // Arrange
       const responses =
         state === 'missing'
@@ -577,7 +616,7 @@ describe('assignment server action', () => {
       event.locals.jwt = 'forged-local-jwt';
       vi.mocked(event.request.formData).mockRejectedValue(new Error('Do not parse'));
       // Act
-      const result = await assignmentPage.actions.saveAssignment(event);
+      const result = await assignmentPage.actions[action](event);
       // Assert
       expect(result).toEqual({
         status: state === 'nonadmin' ? 403 : 401,
@@ -586,6 +625,85 @@ describe('assignment server action', () => {
       expect(event.request.formData).not.toHaveBeenCalled();
       expect(vi.mocked(event.fetch).mock.calls.map(([url]) => String(url))).toEqual(
         state === 'missing' ? [] : [`${origin}/api/users/me?populate=role`],
+      );
+    },
+  );
+
+  const conditionalAssignmentCases: {
+    name: string;
+    fields: Record<string, string>;
+    patch: Record<string, string | null>;
+    confirmationSent: boolean;
+    assignedTeam: typeof team | null;
+    savedOverride: string | null;
+  }[] = [
+    {
+      name: 'sent removal preserves override',
+      fields: { teamId: '' },
+      patch: { assigned_team: null },
+      confirmationSent: true,
+      assignedTeam: null,
+      savedOverride: appointmentTimestamp,
+    },
+    {
+      name: 'unsent removal accepts automatic override clearing',
+      fields: { teamId: '' },
+      patch: { assigned_team: null },
+      confirmationSent: false,
+      assignedTeam: null,
+      savedOverride: null,
+    },
+    {
+      name: 'omitted team retains membership',
+      fields: { assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp) },
+      patch: { assigned_time_slot_overwrite: appointmentTimestamp },
+      confirmationSent: false,
+      assignedTeam: team,
+      savedOverride: appointmentTimestamp,
+    },
+    {
+      name: 'explicit full cleanup',
+      fields: { timeSlotId: '', teamId: '', assigned_time_slot_overwrite: 'null' },
+      patch: {
+        assigned_time_slot: null,
+        assigned_team: null,
+        assigned_time_slot_overwrite: null,
+      },
+      confirmationSent: false,
+      assignedTeam: null,
+      savedOverride: null,
+    },
+  ];
+
+  it.each(conditionalAssignmentCases)(
+    'SaveAssignment_$name_Expect_OnlyExplicitIntentAndCompleteConditionalAcknowledgment',
+    async ({ fields, patch, confirmationSent, assignedTeam, savedOverride }) => {
+      // Arrange
+      const clearedSlot = patch.assigned_time_slot === null;
+      const response = assignmentResponse(clearedSlot ? null : slot.documentId, confirmationSent);
+      response.data.assigned_team = assignedTeam;
+      response.data.assigned_time_slot_overwrite = savedOverride;
+      const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
+        bookingId: assignmentFields.bookingId,
+        ...fields,
+      });
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+      // Assert
+      expect(result).toEqual({
+        assignment: {
+          documentId: 'persisted-confirmation',
+          bookingId: assignmentFields.bookingId,
+          assigned_time_slot: clearedSlot ? null : assignedSlot,
+          assigned_team: assignedTeam,
+          assigned_time_slot_overwrite: savedOverride,
+          additional_hint_text: 'Retained hint',
+          confirmationSent,
+        },
+      });
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(event.fetch).mock.calls[1][1]?.body).toBe(
+        JSON.stringify({ data: { booking: assignmentFields.bookingId, ...patch } }),
       );
     },
   );
@@ -614,6 +732,7 @@ describe('assignment server action', () => {
           documentId: 'persisted-confirmation',
           bookingId: 'booking-document',
           assigned_time_slot: timeSlotId ? assignedSlot : null,
+          assigned_team: null,
           assigned_time_slot_overwrite: timeSlotId ? appointmentTimestamp : null,
           additional_hint_text: 'Retained hint',
           confirmationSent,
@@ -719,6 +838,7 @@ describe('assignment server action', () => {
           bookingId: assignmentFields.bookingId,
           documentId: 'persisted-confirmation',
           assigned_time_slot: savedSlot === null ? null : assignedSlot,
+          assigned_team: null,
           assigned_time_slot_overwrite: savedOverride,
           additional_hint_text: null,
           confirmationSent: false,
@@ -770,6 +890,7 @@ describe('assignment server action', () => {
         documentId: 'persisted-confirmation',
         bookingId: assignmentFields.bookingId,
         assigned_time_slot: assignedSlot,
+        assigned_team: null,
         assigned_time_slot_overwrite: appointmentTimestamp,
         additional_hint_text: 'Retained hint',
         confirmationSent: false,
@@ -818,6 +939,19 @@ describe('assignment server action', () => {
     ['file booking', { ...assignmentFields, bookingId: new Blob(['private-jwt']) }],
     ['missing intent', { bookingId: assignmentFields.bookingId }],
     ['file slot', { ...assignmentFields, timeSlotId: new Blob(['private-jwt']) }],
+    ['file team', { bookingId: assignmentFields.bookingId, teamId: new Blob(['private-jwt']) }],
+    ['blank team', { bookingId: assignmentFields.bookingId, teamId: '  ' }],
+    ...['null', JSON.stringify(appointmentTimestamp)].flatMap((override) =>
+      [undefined, slot.documentId].map((timeSlotId): [string, Record<string, string>] => [
+        `team removal and explicit override ${override} with slot ${timeSlotId}`,
+        {
+          bookingId: assignmentFields.bookingId,
+          teamId: '',
+          ...(timeSlotId === undefined ? {} : { timeSlotId }),
+          assigned_time_slot_overwrite: override,
+        },
+      ]),
+    ),
     ...[
       ['file override', new Blob(['private-jwt'])],
       ['malformed override JSON', '{'],
@@ -921,6 +1055,12 @@ describe('assignment server action', () => {
         ['missing sent status', { confirmation_sent: undefined }],
         ['invalid sent status', { confirmation_sent: 'false' }],
         ['missing slot relation', { assigned_time_slot: undefined }],
+        ['missing team relation', { assigned_team: undefined }],
+        ['missing team identity', { assigned_team: { name: 'North', date: '2026-12-07' } }],
+        [
+          'invalid team date',
+          { assigned_team: { documentId: 'team-a', name: 'North', date: '2026-02-30' } },
+        ],
         [
           'missing slot identity',
           { assigned_time_slot: { ...assignedSlot, documentId: undefined } },
@@ -985,6 +1125,15 @@ describe('assignment server action', () => {
         },
       },
     ],
+    [
+      'retained team',
+      {
+        data: {
+          ...assignmentResponse(null, false).data,
+          assigned_team: { documentId: 'team-a', name: 'North', date: '2026-12-07' },
+        },
+      },
+    ],
   ])('SaveAssignment_ClearSlotAndOverrideWith%s_Expect_NoAcknowledgment', async (_, response) => {
     // Arrange
     const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
@@ -1014,4 +1163,176 @@ describe('assignment server action', () => {
     expect(result).toEqual({ status: 502, data: { error: saveError } });
     expect(event.fetch).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('assignment refresh action', () => {
+  it.each(['team', 'teamless', 'no confirmation'] as const)(
+    'RefreshAssignment_%s_Expect_FilteredProtectedReadAndSanitizedCompleteStateWithoutWrites',
+    async (state) => {
+      // Arrange
+      const assignedTeam = state === 'team' ? team : null;
+      const response = assignmentResponse(slot.documentId, true);
+      response.data.assigned_team = assignedTeam && { ...assignedTeam, private: 'private-jwt' };
+      response.data.assigned_time_slot_overwrite = '2026-12-06T19:30:00+01:00';
+      response.data.additional_hint_text = null;
+      const event = actionRequest(
+        'private-jwt',
+        [
+          Response.json(user),
+          Response.json(
+            page([
+              {
+                ...booking(assignmentFields.bookingId),
+                confirmation: state === 'no confirmation' ? null : response.data,
+                private: 'public-secret',
+              },
+            ]),
+          ),
+        ],
+        { bookingId: `  ${assignmentFields.bookingId}  ` },
+      );
+      // Act
+      const result = await assignmentPage.actions.refreshAssignment(event);
+      // Assert
+      expect(result).toEqual({
+        assignment:
+          state === 'no confirmation'
+            ? null
+            : {
+                bookingId: assignmentFields.bookingId,
+                documentId: 'persisted-confirmation',
+                assigned_time_slot: assignedSlot,
+                assigned_team: assignedTeam,
+                assigned_time_slot_overwrite: appointmentTimestamp,
+                additional_hint_text: null,
+                confirmationSent: true,
+              },
+      });
+      expect(event.parent).not.toHaveBeenCalled();
+      const calls = vi.mocked(event.fetch).mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(String(calls[0][0])).toBe(`${origin}/api/users/me?populate=role`);
+      const url = new URL(String(calls[1][0]));
+      expect(url.origin).toBe(origin);
+      expect(url.pathname).toBe('/api/bookings');
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        'populate[contact_person]': 'true',
+        'populate[location]': 'true',
+        'populate[children]': 'true',
+        'populate[time_slots]': 'true',
+        'populate[confirmation][populate][assigned_time_slot]': 'true',
+        'populate[confirmation][populate][assigned_team]': 'true',
+        sort: 'documentId:asc',
+        'filters[documentId][$eq]': assignmentFields.bookingId,
+        'pagination[page]': '1',
+        'pagination[pageSize]': '100',
+      });
+      for (const [, options] of calls) {
+        expect(options?.method ?? 'GET').toBe('GET');
+        expect(options?.body).toBeUndefined();
+        expect(options).toMatchObject({
+          credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'error',
+        });
+        expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer private-jwt');
+      }
+      expect(JSON.stringify(result)).not.toMatch(
+        /private-jwt|public-secret|available_reservations|contact_person/,
+      );
+    },
+  );
+
+  it.each([
+    ['missing booking', {}],
+    ['blank booking', { bookingId: '  ' }],
+    ['file booking', { bookingId: new Blob(['private-jwt']) }],
+  ] satisfies [string, Record<string, string | Blob>][])(
+    'RefreshAssignment_%s_Expect_InvalidIntentWithoutCollectionRead',
+    async (_, fields) => {
+      // Arrange
+      const event = actionRequest('private-jwt', [Response.json(user)], fields);
+      // Act
+      const result = await assignmentPage.actions.refreshAssignment(event);
+      // Assert
+      expect(result).toMatchObject({ status: 400, data: { error: expect.any(String) } });
+      expect(event.fetch).toHaveBeenCalledTimes(1);
+      expect(event.parent).not.toHaveBeenCalled();
+    },
+  );
+
+  it('RefreshAssignment_MalformedForm_Expect_SafeFailureWithoutCollectionRead', async () => {
+    // Arrange
+    const event = actionRequest('private-jwt', [Response.json(user)], {});
+    vi.mocked(event.request.formData).mockRejectedValue(new Error('private-jwt'));
+    // Act
+    const result = await assignmentPage.actions.refreshAssignment(event);
+    // Assert
+    expect(result).toMatchObject({ status: 400, data: { error: expect.any(String) } });
+    expect(JSON.stringify(result)).not.toContain('private-jwt');
+    expect(event.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['missing booking', Response.json(page([], 1, 0)), 404],
+    ['wrong booking', Response.json(page([booking('different-booking')])), 502],
+    [
+      'unexpected additional booking',
+      Response.json({
+        data: [booking(assignmentFields.bookingId), booking('different-booking')],
+        meta: { pagination: { page: 1, pageSize: 100, pageCount: 1, total: 2 } },
+      }),
+      502,
+    ],
+    ...[401, 403, 503].map((status): [string, Response, number] => [
+      `upstream ${status}`,
+      Response.json({ error: 'private-jwt public-secret' }, { status }),
+      502,
+    ]),
+    ['network', new Error('private-jwt public-secret'), 502],
+    ['malformed JSON', new Response('{private-jwt'), 502],
+    ['malformed pagination', Response.json({ data: [] }), 502],
+    ...(
+      [
+        ['missing confirmation identity', { documentId: undefined }],
+        ['missing team relation', { assigned_team: undefined }],
+        ['missing override', { assigned_time_slot_overwrite: undefined }],
+        ['invalid override', { assigned_time_slot_overwrite: 'private-jwt' }],
+        ['missing hint', { additional_hint_text: undefined }],
+      ] satisfies [string, Record<string, unknown>][]
+    ).map(([label, patch]): [string, Response, number] => [
+      label,
+      Response.json(
+        page([
+          {
+            ...booking(assignmentFields.bookingId),
+            confirmation: {
+              ...assignmentResponse(slot.documentId, false).data,
+              ...patch,
+            },
+          },
+        ]),
+      ),
+      502,
+    ]),
+  ] satisfies [string, Response | Error, number][])(
+    'RefreshAssignment_%s_Expect_SafeFailureWithoutFallbackOrWrites',
+    async (_, response, status) => {
+      // Arrange
+      const event = actionRequest('private-jwt', [Response.json(user), response], {
+        bookingId: assignmentFields.bookingId,
+      });
+      // Act
+      const result = await assignmentPage.actions.refreshAssignment(event);
+      // Assert
+      expect(result).toMatchObject({ status, data: { error: expect.any(String) } });
+      expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+      expect(event.parent).not.toHaveBeenCalled();
+      for (const [, options] of vi.mocked(event.fetch).mock.calls) {
+        expect(options?.method ?? 'GET').toBe('GET');
+        expect(options?.body).toBeUndefined();
+      }
+    },
+  );
 });

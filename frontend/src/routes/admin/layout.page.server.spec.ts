@@ -160,6 +160,7 @@ describe('admin layout server load', () => {
         documentId: 'confirmation-document',
         confirmation_sent: true,
         assigned_time_slot: slot,
+        assigned_team: null,
       },
     };
     const event = request('private-jwt', [
@@ -301,6 +302,7 @@ describe('admin layout server load', () => {
             documentId: 'confirmation',
             confirmation_sent: 'true',
             assigned_time_slot: null,
+            assigned_team: null,
           },
         },
       ]),
@@ -375,6 +377,7 @@ describe('admin layout server load', () => {
         id: 71,
         documentId: 'confirmation',
         assigned_time_slot: null,
+        assigned_team: null,
         confirmation_sent: false,
       },
     };

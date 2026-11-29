@@ -14,12 +14,26 @@ const bookingReadQuery = {
   'populate[children]': 'true',
   'populate[time_slots]': 'true',
   'populate[confirmation][populate][assigned_time_slot]': 'true',
+  'populate[confirmation][populate][assigned_team]': 'true',
   sort: 'documentId:asc',
   'pagination[page]': '1',
   'pagination[pageSize]': '100',
 };
 
 const appointmentTimestamp = '2024-12-06T18:30:00.000Z';
+
+function teamAssignmentScenario(): ReturnType<typeof createAdminScenario> {
+  const scenario = createAdminScenario();
+  scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
+  scenario.teams = Array.from({ length: 3 }, (_, index) => ({
+    id: 1101 + index,
+    documentId: `admin-team-${index + 1}`,
+    name: `Team ${index + 1}`,
+    date: index === 2 ? '2030-12-06' : '2030-12-05',
+  }));
+  scenario.bookings[0].confirmation!.assigned_team = scenario.teams[0];
+  return scenario;
+}
 
 async function nativePost(
   backend: AdminHttpBackend,
@@ -518,6 +532,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
       data: {
         documentId: 'confirmation-admin-booking-grace',
         assigned_time_slot: null,
+        assigned_team: null,
         confirmation_sent: false,
         assigned_time_slot_overwrite: appointmentTimestamp,
         additional_hint_text: 'First line\nSecond line',
@@ -531,6 +546,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.deepEqual((await assigned.json()).data, {
       ...created.data,
       assigned_time_slot: assignedTimeSlot,
+      assigned_time_slot_overwrite: null,
     });
     const cleared = await client.post('', {
       data: { booking: 'admin-booking-grace', additional_hint_text: '' },
@@ -539,11 +555,12 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.deepEqual((await cleared.json()).data, {
       ...created.data,
       assigned_time_slot: assignedTimeSlot,
+      assigned_time_slot_overwrite: null,
       additional_hint_text: '',
     });
     const saved = backend.command({ action: 'snapshot' }).bookings[1].confirmation;
     assert.equal(saved?.assigned_time_slot?.documentId, 'admin-slot-1');
-    assert.equal(saved?.assigned_time_slot_overwrite, appointmentTimestamp);
+    assert.equal(saved?.assigned_time_slot_overwrite, null);
     assert.equal(saved?.additional_hint_text, '');
     // Act
     const resetResponse = await client.post('', {
@@ -625,6 +642,507 @@ test('customization fixture reuses assignment failure and held-response controls
   }
 });
 
+for (const sent of [false, true]) {
+  for (const override of [null, appointmentTimestamp]) {
+    for (const relation of ['slot', 'same-instant slot', 'team', 'removal', 'unchanged'] as const) {
+      test(`Assignment_${relation}_${sent ? 'Sent' : 'Unsent'}_${override ? 'Override' : 'SlotStart'}_Expect_CurrentFlagAppointmentPolicy`, async () => {
+        // Arrange
+        const scenario = teamAssignmentScenario();
+        scenario.timeSlots[2].start = '2030-12-05T19:00:12.345Z';
+        if (relation === 'same-instant slot')
+          scenario.timeSlots[0].start = scenario.timeSlots[2].start;
+        const previous = scenario.bookings[0].confirmation!;
+        previous.confirmation_sent = sent;
+        previous.assigned_time_slot_overwrite = override;
+        const slotChanged = relation === 'slot' || relation === 'same-instant slot';
+        const slot = scenario.timeSlots[slotChanged ? 0 : 2];
+        const team = relation === 'removal' ? null : scenario.teams[relation === 'team' ? 2 : 0];
+        const expectedOverride =
+          relation === 'unchanged'
+            ? override
+            : sent
+              ? (override ?? (relation === 'slot' ? previous.assigned_time_slot!.start : null))
+              : null;
+        const expectedSent = sent && !slotChanged;
+        const backend = await startAdminHttpBackend(scenario, 0);
+        try {
+          const client = await emailClient(backend);
+
+          // Act
+          const response = await client.post('', {
+            data: {
+              booking: 'admin-booking-ada',
+              ...(relation === 'team' || relation === 'removal'
+                ? {}
+                : { assigned_time_slot: slot.documentId }),
+              assigned_team: team?.documentId ?? null,
+            },
+          });
+
+          // Assert
+          assert.equal(response.status, 201);
+          const { data } = await response.json();
+          assert.deepEqual(data, {
+            documentId: previous.documentId,
+            assigned_time_slot: {
+              documentId: slot.documentId,
+              start: slot.start,
+              end: slot.end,
+            },
+            assigned_team: team
+              ? { documentId: team.documentId, name: team.name, date: team.date }
+              : null,
+            assigned_time_slot_overwrite: expectedOverride,
+            additional_hint_text: null,
+            confirmation_sent: expectedSent,
+          });
+          const snapshot = backend.command({ action: 'snapshot' });
+          const saved = snapshot.bookings[0].confirmation!;
+          assert.equal(saved.assigned_team?.documentId ?? null, team?.documentId ?? null);
+          assert.equal(saved.assigned_time_slot?.documentId, slot.documentId);
+          assert.equal(saved.assigned_time_slot_overwrite, expectedOverride);
+          assert.equal(saved.confirmation_sent, expectedSent);
+          assert.deepEqual(snapshot.violations, []);
+        } finally {
+          await backend.close();
+        }
+      });
+    }
+  }
+}
+
+for (const sent of [false, true]) {
+  for (const { name, patch, expectedOverride, expectedSent, teamIndex } of [
+    {
+      name: 'SameCalendarTeamSwitchWithIdenticalOverride',
+      patch: { assigned_team: 'admin-team-2', assigned_time_slot_overwrite: appointmentTimestamp },
+      expectedOverride: appointmentTimestamp,
+      expectedSent: true,
+      teamIndex: 1,
+    },
+    {
+      name: 'TeamSwitchWithEquivalentOffsetOverride',
+      patch: {
+        assigned_team: 'admin-team-2',
+        assigned_time_slot_overwrite: '2024-12-06T19:30:00+01:00',
+      },
+      expectedOverride: appointmentTimestamp,
+      expectedSent: true,
+      teamIndex: 1,
+    },
+    {
+      name: 'CrossDayComposition',
+      patch: {
+        assigned_time_slot: 'admin-slot-1',
+        assigned_team: 'admin-team-3',
+        assigned_time_slot_overwrite: '2030-12-06T18:00:00+01:00',
+      },
+      expectedOverride: '2030-12-06T17:00:00.000Z',
+      expectedSent: false,
+      teamIndex: 2,
+    },
+    {
+      name: 'ExplicitOverrideClearWithTeamSwitch',
+      patch: { assigned_team: 'admin-team-2', assigned_time_slot_overwrite: null },
+      expectedOverride: null,
+      expectedSent: false,
+      teamIndex: 1,
+    },
+    {
+      name: 'CustomizationOnlyRetainsMembership',
+      patch: { additional_hint_text: 'Updated family hint' },
+      expectedOverride: appointmentTimestamp,
+      expectedSent: false,
+      teamIndex: 0,
+    },
+  ]) {
+    test(`Assignment_${name}_${sent ? 'Sent' : 'Unsent'}_Expect_AuthoritativeNormalizedMembershipAcknowledgment`, async () => {
+      // Arrange
+      const scenario = teamAssignmentScenario();
+      scenario.bookings[0].confirmation!.confirmation_sent = sent;
+      scenario.bookings[0].confirmation!.assigned_time_slot_overwrite = appointmentTimestamp;
+      const team = scenario.teams[teamIndex];
+      const expectedTeam = { documentId: team.documentId, name: team.name, date: team.date };
+      const backend = await startAdminHttpBackend(scenario, 0);
+      try {
+        const client = await emailClient(backend);
+
+        // Act
+        const response = await client.post('', {
+          data: { booking: 'admin-booking-ada', ...patch },
+        });
+        const read = await fetch(
+          `${backend.baseUrl}/api/bookings?${new URLSearchParams(bookingReadQuery)}`,
+          { headers: { Authorization: `Bearer ${client.jwt}` } },
+        );
+
+        // Assert
+        assert.equal(response.status, 201);
+        const { data } = await response.json();
+        assert.deepEqual(data.assigned_team, expectedTeam);
+        assert.equal(data.assigned_time_slot_overwrite, expectedOverride);
+        assert.equal(data.confirmation_sent, sent && expectedSent);
+        assert.equal(read.status, 200);
+        const saved = (await read.json()).data[0].confirmation;
+        assert.equal(saved.assigned_team.documentId, team.documentId);
+        assert.equal(saved.assigned_team.name, team.name);
+        assert.equal(saved.assigned_team.date, team.date);
+        assert.equal(saved.assigned_time_slot_overwrite, expectedOverride);
+        assert.equal(saved.confirmation_sent, sent && expectedSent);
+        assert.equal(saved.assigned_time_slot.documentId, data.assigned_time_slot.documentId);
+        assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
+      } finally {
+        await backend.close();
+      }
+    });
+  }
+}
+
+for (const clearing of [false, true]) {
+  test(`Assignment_${clearing ? 'Clear' : 'Set'}EquivalentOverride_Expect_RepresentationChangeResetsSent`, async () => {
+    // Arrange
+    const scenario = teamAssignmentScenario();
+    const slotStart = scenario.bookings[0].confirmation!.assigned_time_slot!.start;
+    scenario.bookings[0].confirmation!.assigned_time_slot_overwrite = clearing ? slotStart : null;
+    const override = clearing ? null : slotStart;
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+
+      // Act
+      const response = await client.post('', {
+        data: { booking: 'admin-booking-ada', assigned_time_slot_overwrite: override },
+      });
+
+      // Assert
+      assert.equal(response.status, 201);
+      const { data } = await response.json();
+      assert.equal(data.assigned_time_slot_overwrite, override);
+      assert.equal(data.assigned_time_slot_overwrite ?? data.assigned_time_slot.start, slotStart);
+      assert.equal(data.assigned_time_slot.documentId, 'admin-slot-3');
+      assert.equal(data.assigned_team.documentId, 'admin-team-1');
+      assert.equal(data.confirmation_sent, false);
+      const snapshot = backend.command({ action: 'snapshot' });
+      assert.equal(snapshot.bookings[0].confirmation?.assigned_time_slot_overwrite, override);
+      assert.equal(snapshot.bookings[0].confirmation?.confirmation_sent, false);
+      assert.deepEqual(snapshot.violations, []);
+    } finally {
+      await backend.close();
+    }
+  });
+}
+
+for (const patch of [
+  { assigned_time_slot: null },
+  { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
+]) {
+  test(`Assignment_${Object.keys(patch).length === 1 ? 'SlotClear' : 'FullClear'}_Expect_AtomicRelationAndOverrideCleanup`, async () => {
+    // Arrange
+    const scenario = teamAssignmentScenario();
+    scenario.bookings[0].confirmation!.assigned_time_slot_overwrite = appointmentTimestamp;
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+
+      // Act
+      const response = await client.post('', {
+        data: { booking: 'admin-booking-ada', ...patch },
+      });
+
+      // Assert
+      assert.equal(response.status, 201);
+      const { data } = await response.json();
+      assert.deepEqual(data, {
+        documentId: scenario.bookings[0].confirmation!.documentId,
+        assigned_time_slot: null,
+        assigned_team: null,
+        assigned_time_slot_overwrite: null,
+        additional_hint_text: null,
+        confirmation_sent: false,
+      });
+      const snapshot = backend.command({ action: 'snapshot' });
+      assert.deepEqual(snapshot.bookings[0].confirmation, {
+        ...scenario.bookings[0].confirmation,
+        ...data,
+      });
+      assert.deepEqual(snapshot.violations, []);
+    } finally {
+      await backend.close();
+    }
+  });
+}
+
+for (const { name, patch, status } of [
+  {
+    name: 'SlotClearWithTeam',
+    patch: { assigned_time_slot: null, assigned_team: 'admin-team-2' },
+    status: 400,
+  },
+  {
+    name: 'SlotClearWithOverride',
+    patch: { assigned_time_slot: null, assigned_time_slot_overwrite: appointmentTimestamp },
+    status: 400,
+  },
+  {
+    name: 'TeamRemovalWithOverride',
+    patch: { assigned_team: null, assigned_time_slot_overwrite: appointmentTimestamp },
+    status: 400,
+  },
+  {
+    name: 'TeamRemovalWithOverrideClear',
+    patch: { assigned_team: null, assigned_time_slot_overwrite: null },
+    status: 400,
+  },
+  {
+    name: 'MissingTeam',
+    patch: { assigned_team: 'missing-team' },
+    status: 404,
+  },
+  {
+    name: 'MissingSlot',
+    patch: { assigned_time_slot: 'missing-slot', assigned_team: 'admin-team-2' },
+    status: 404,
+  },
+  {
+    name: 'SlotlessTeam',
+    patch: { assigned_team: 'admin-team-2' },
+    status: 400,
+  },
+]) {
+  test(`Assignment_${name}_Expect_DomainRejectionWithoutMutationOrContractViolation`, async () => {
+    // Arrange
+    const scenario = teamAssignmentScenario();
+    const booking = scenario.bookings[name === 'SlotlessTeam' ? 1 : 0];
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+
+      // Act
+      const response = await client.post('', { data: { booking: booking.documentId, ...patch } });
+
+      // Assert
+      assert.equal(response.status, status);
+      const result = await response.json();
+      assert.equal(result.error.name, 'AssignmentRejected');
+      const snapshot = backend.command({ action: 'snapshot' });
+      assert.deepEqual(snapshot.bookings, scenario.bookings);
+      assert.deepEqual(snapshot.violations, []);
+    } finally {
+      await backend.close();
+    }
+  });
+}
+
+for (const restriction of ['role', 'deadline', 'capacity', 'invalid capacity'] as const) {
+  test(`Assignment_TeamSelection_${restriction}_Expect_ExistingMutationGate`, async () => {
+    // Arrange
+    const scenario = teamAssignmentScenario();
+    if (restriction === 'role') scenario.role = 'authenticated';
+    if (restriction === 'deadline')
+      scenario.config.route_planning_deadline = '2100-01-01T00:00:00.000Z';
+    if (restriction === 'capacity') scenario.config.max_time_slots = 1;
+    if (restriction === 'invalid capacity') scenario.config.max_time_slots = 0;
+    const backend = await startAdminHttpBackend(scenario, 0);
+    try {
+      const client = await emailClient(backend);
+
+      // Act
+      const response = await client.post('', {
+        data: {
+          booking: 'admin-booking-grace',
+          assigned_time_slot: 'admin-slot-3',
+          assigned_team: 'admin-team-2',
+        },
+      });
+
+      // Assert
+      assert.equal(
+        response.status,
+        restriction === 'capacity' ? 409 : restriction === 'invalid capacity' ? 400 : 403,
+      );
+      const snapshot = backend.command({ action: 'snapshot' });
+      assert.deepEqual(snapshot.bookings, scenario.bookings);
+      assert.deepEqual(snapshot.violations, []);
+    } finally {
+      await backend.close();
+    }
+  });
+}
+
+test('TeamRename_JsonRoundTrippedMembership_Expect_CanonicalBookingPopulationWithoutAppointmentOrSentChanges', async () => {
+  // Arrange
+  // HTTP resets serialize populated memberships independently from the team catalog.
+  const scenario = JSON.parse(JSON.stringify(teamAssignmentScenario())) as ReturnType<
+    typeof createAdminScenario
+  >;
+  const before = structuredClone(scenario.bookings[0].confirmation!);
+  const team = scenario.teams[0];
+  const backend = await startAdminHttpBackend(scenario, 0);
+  try {
+    const client = await emailClient(backend);
+
+    // Act
+    const renamed = await fetch(`${backend.baseUrl}/api/teams/${team.documentId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${client.jwt}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: { name: 'Renamed North' } }),
+    });
+    const bookings = await fetch(
+      `${backend.baseUrl}/api/bookings?${new URLSearchParams(bookingReadQuery)}`,
+      {
+        headers: { Authorization: `Bearer ${client.jwt}` },
+      },
+    );
+
+    // Assert
+    assert.equal(renamed.status, 200);
+    assert.equal(bookings.status, 200);
+    const { data } = await bookings.json();
+    assert.equal(data[0].documentId, scenario.bookings[0].documentId);
+    assert.deepEqual(data[0].confirmation, {
+      ...before,
+      assigned_team: { ...team, name: 'Renamed North' },
+    });
+    assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
+  } finally {
+    await backend.close();
+  }
+});
+
+test('BookingRead_DocumentFilter_Expect_CanonicalMembershipAndFilteredPaginationWithoutMutation', async () => {
+  // Arrange
+  const scenario = teamAssignmentScenario();
+  const target = scenario.bookings[3];
+  target.confirmation = structuredClone(scenario.bookings[0].confirmation);
+  scenario.teams[0].name = 'Current canonical team';
+  const backend = await startAdminHttpBackend(scenario, 0);
+  try {
+    const client = await emailClient(backend);
+    const before = backend.command({ action: 'snapshot' }).bookings;
+    for (const [bookingId, currentPage, expectedCount, total] of [
+      [target.documentId, 1, 1, 1],
+      [target.documentId, 2, 0, 1],
+      ['missing-booking', 1, 0, 0],
+    ] as const) {
+      const query = new URLSearchParams({
+        ...bookingReadQuery,
+        'filters[documentId][$eq]': bookingId,
+        'pagination[page]': String(currentPage),
+      });
+
+      // Act
+      const response = await fetch(`${backend.baseUrl}/api/bookings?${query}`, {
+        headers: { Authorization: `Bearer ${client.jwt}` },
+      });
+
+      // Assert
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.data.length, expectedCount);
+      assert.deepEqual(result.meta.pagination, {
+        page: currentPage,
+        pageSize: 2,
+        pageCount: total,
+        total,
+      });
+      if (expectedCount) {
+        assert.equal(result.data[0].documentId, target.documentId);
+        assert.deepEqual(result.data[0].confirmation, {
+          ...target.confirmation,
+          assigned_team: scenario.teams[0],
+        });
+      }
+    }
+    const snapshot = backend.command({ action: 'snapshot' });
+    assert.deepEqual(snapshot.bookings, before);
+    assert.deepEqual(snapshot.violations, []);
+    assert.deepEqual(
+      snapshot.requests.filter(({ method }) => method !== 'GET').map(({ path }) => path),
+      ['/api/auth/local'],
+    );
+  } finally {
+    await backend.close();
+  }
+});
+
+test('TeamDelete_LinkedBooking_Expect_ConflictUntilSlotCleanupRemovesMembership', async () => {
+  // Arrange
+  const scenario = teamAssignmentScenario();
+  const backend = await startAdminHttpBackend(scenario, 0);
+  try {
+    const client = await emailClient(backend);
+    const remove = () =>
+      fetch(`${backend.baseUrl}/api/teams/admin-team-1`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${client.jwt}` },
+      });
+
+    // Act
+    const occupied = await remove();
+
+    // Assert
+    assert.equal(occupied.status, 409);
+    assert.deepEqual(backend.command({ action: 'snapshot' }).teams, scenario.teams);
+
+    // Act
+    const cleared = await client.post('', {
+      data: { booking: 'admin-booking-ada', assigned_time_slot: null },
+    });
+    const empty = await remove();
+
+    // Assert
+    assert.equal(cleared.status, 201);
+    assert.equal(empty.status, 204);
+    assert.equal(await empty.text(), '');
+    const snapshot = backend.command({ action: 'snapshot' });
+    assert.deepEqual(snapshot.teams, scenario.teams.slice(1));
+    assert.deepEqual(snapshot.violations, []);
+  } finally {
+    await backend.close();
+  }
+});
+
+test('Assignment_NewConfirmation_Expect_AtomicSlotTeamCreationBeforeAcknowledgment', async () => {
+  // Arrange
+  const scenario = teamAssignmentScenario();
+  const backend = await startAdminHttpBackend(scenario, 0);
+  try {
+    const client = await emailClient(backend);
+    backend.command({ action: 'hold-assignment' });
+
+    // Act
+    const pending = client.post('', {
+      data: {
+        booking: 'admin-booking-grace',
+        assigned_time_slot: 'admin-slot-1',
+        assigned_team: 'admin-team-3',
+        assigned_time_slot_overwrite: '2030-12-06T18:00:00+01:00',
+      },
+    });
+    await waitForHeldResponse(backend, 'heldAssignments');
+
+    // Assert
+    const saved = backend.command({ action: 'snapshot' }).bookings[1].confirmation!;
+    assert.equal(saved.assigned_time_slot?.documentId, 'admin-slot-1');
+    assert.equal(saved.assigned_team?.documentId, 'admin-team-3');
+    assert.equal(saved.assigned_time_slot_overwrite, '2030-12-06T17:00:00.000Z');
+    assert.equal(saved.confirmation_sent, false);
+    backend.command({ action: 'release-assignment' });
+    const response = await pending;
+    assert.equal(response.status, 201);
+    const { data } = await response.json();
+    assert.deepEqual(data.assigned_team, {
+      documentId: 'admin-team-3',
+      name: 'Team 3',
+      date: '2030-12-06',
+    });
+    assert.equal(data.assigned_time_slot_overwrite, saved.assigned_time_slot_overwrite);
+    assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
+  } finally {
+    await backend.close();
+  }
+});
+
 test('customization fixture requires a native JWT and rejects malformed patches and unowned fields', async () => {
   // Arrange
   const scenario = createAdminScenario();
@@ -646,6 +1164,9 @@ test('customization fixture requires a native JWT and rejects malformed patches 
       { data: [] },
       { data: { ...data, booking: 802 } },
       { data: { ...data, assigned_time_slot: 301 } },
+      { data: { ...data, assigned_team: 1101 } },
+      { data: { ...data, assigned_team: '' } },
+      { data: { ...data, assigned_team: { documentId: 'admin-team-1' } } },
       { data: { ...data, assigned_time_slot_overwrite: '' } },
       { data: { ...data, assigned_time_slot_overwrite: 'Reviewed slot' } },
       { data: { ...data, additional_hint_text: 3 } },

@@ -23,6 +23,7 @@
    *   {onRestoreTeam}
    *   onAssign={handleAssign}
    *   {onTimeEdit}
+   *   {onAssignTeam}
    *   onShowDetails={handleShowDetails}
    * />
    * ```
@@ -39,10 +40,15 @@
   } from '$lib/types/admin';
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import { compareTimeSlotStarts } from '$lib/utils/bookingInventory';
+  import { getBookingName } from '$lib/utils/bookingName';
   import {
     compareBookingLocations,
+    formatBookingAddress,
+    formatPlanningAppointment,
     getPlanningWork,
+    getSavedTeamRoutes,
     isPreferredSlot,
+    teamDayWarning,
   } from '$lib/utils/bookingPlanning';
   import TimeSlotCell from './TimeSlotCell.svelte';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
@@ -75,6 +81,7 @@
     onRestoreTeam: (key: string) => void;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onAssignTeam: (bookingId: string, timeSlotId: string | null, teamId: string | null) => void;
     onTimeEdit: (
       bookingId: string,
       value: string,
@@ -102,6 +109,7 @@
     onRetryTeam,
     onRestoreTeam,
     onAssign,
+    onAssignTeam,
     onTimeEdit,
     onShowDetails,
   }: Props = $props();
@@ -112,9 +120,14 @@
   let optionalSection = $state<HTMLDetailsElement>();
   const work = $derived(getPlanningWork(bookings, assignments));
   const pendingConfirmations = $derived(bookings.filter(isReadyForConfirmation));
+  const teamRoutes = $derived(getSavedTeamRoutes(bookings));
+  const teamCounts = $derived(
+    new Map([...teamRoutes].map(([teamId, visits]) => [teamId, visits.length])),
+  );
   let assignmentFocus = $state<{
     bookingId: string;
     control: HTMLInputElement | HTMLSelectElement;
+    row: HTMLElement;
   } | null>(null);
   let teamFocus: HTMLInputElement | null = null;
 
@@ -138,7 +151,10 @@
     restoreControlFocus(origin.control, () =>
       origin.control.isConnected
         ? origin.control
-        : revealBooking(origin.bookingId).querySelector<HTMLSelectElement>('select'),
+        : (origin.row.isConnected
+            ? origin.row
+            : revealBooking(origin.bookingId)
+          ).querySelector<HTMLSelectElement>('select'),
     );
   });
 
@@ -248,11 +264,12 @@
   }
 
   function recordAssignmentFocus(bookingId: string, control: Element | null): void {
+    const row = control?.closest<HTMLElement>('[data-booking-id]');
     assignmentFocus =
       (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) &&
       planningGrid.contains(control) &&
-      control.closest<HTMLElement>('[data-booking-id]')?.dataset.bookingId === bookingId
-        ? { bookingId, control }
+      row?.dataset.bookingId === bookingId
+        ? { bookingId, control, row }
         : null;
   }
 
@@ -262,6 +279,15 @@
       (assignments.get(bookingId) ?? null) !== timeSlotId ? document.activeElement : null,
     );
     onAssign(bookingId, timeSlotId);
+  }
+
+  function handleAssignTeam(
+    bookingId: string,
+    timeSlotId: string | null,
+    teamId: string | null,
+  ): void {
+    recordAssignmentFocus(bookingId, document.activeElement);
+    onAssignTeam(bookingId, timeSlotId, teamId);
   }
 
   function handleTimeEdit(
@@ -337,6 +363,7 @@
   {@const input = teamInputs.get(key)}
   {@const creating = saved === null}
   {@const locked = !canEditTeams || (input !== undefined && input.phase !== 'input')}
+  {@const hasVisits = saved !== null && (teamCounts.get(saved.documentId) ?? 0) > 0}
   <form
     class="space-y-2"
     onsubmit={(event) => {
@@ -386,7 +413,7 @@
         <button
           type="button"
           class="underline"
-          disabled={!canEditTeams}
+          disabled={!canEditTeams || (input.operation === 'delete' && hasVisits)}
           onclick={() => onRetryTeam(key)}>Erneut versuchen</button
         >
       {/if}
@@ -406,11 +433,14 @@
           type="button"
           class="text-red-800 underline"
           aria-label={`Team löschen: ${saved.name}`}
-          disabled={!canEditTeams || input !== undefined}
+          disabled={!canEditTeams || input !== undefined || hasVisits}
           onclick={() => onDeleteTeam(saved.documentId)}>Team löschen</button
         >
       {/if}
     </div>
+    {#if hasVisits}
+      <p class="text-xs text-gray-600">Nur leere Teams können gelöscht werden.</p>
+    {/if}
   </form>
 {/snippet}
 
@@ -494,12 +524,46 @@
             data-testid="daily-teams"
           >
             {#each (teams ?? []).filter((team) => team.date === dayGroup.date) as team (team.documentId)}
+              {@const visits = teamRoutes.get(team.documentId) ?? []}
               <section
                 class="min-w-0 rounded border border-gray-200 bg-gray-50 p-3"
                 data-testid="team-card"
                 data-team-id={team.documentId}
               >
                 {@render teamEditor(team.documentId, team)}
+                <details class="mt-3" data-testid="team-route" aria-label={`Route: ${team.name}`}>
+                  <summary class="cursor-pointer text-sm font-medium">
+                    {`Besuche: ${visits.length}`}
+                  </summary>
+                  <ol class="mt-2 space-y-3">
+                    {#each visits as booking (booking.documentId)}
+                      <li
+                        class="text-sm"
+                        data-testid="team-route-visit"
+                        data-route-booking-id={booking.documentId}
+                      >
+                        <p class="font-medium">{getBookingName(booking)}</p>
+                        <p data-testid="route-appointment">
+                          {formatPlanningAppointment(booking, timeZone)}
+                        </p>
+                        {#if teamDayWarning(booking)}
+                          <p class="text-xs font-medium text-amber-800">
+                            Abweichung vom Teamtag {team.date}
+                          </p>
+                        {/if}
+                        <p class="break-words" data-testid="route-address">
+                          {formatBookingAddress(booking.location)}
+                        </p>
+                        <button
+                          type="button"
+                          class="text-blue-700 underline hover:text-blue-900"
+                          aria-label={`Details: ${getBookingName(booking)}`}
+                          onclick={() => onShowDetails(booking.documentId)}>Details</button
+                        >
+                      </li>
+                    {/each}
+                  </ol>
+                </details>
               </section>
             {/each}
             {#if teamInputs.has(`create:${dayGroup.date}`)}
@@ -518,6 +582,8 @@
                 <TimeSlotCell
                   timeSlot={slot}
                   {timeSlots}
+                  {teams}
+                  {teamCounts}
                   {timeZone}
                   bookings={getBookingsForSlot(slot.documentId)}
                   {assignments}
@@ -527,6 +593,7 @@
                   {canEdit}
                   {hoveredBookingId}
                   onAssign={handleAssign}
+                  onAssignTeam={handleAssignTeam}
                   onTimeEdit={handleTimeEdit}
                   {onShowDetails}
                   onHoverChange={handleHoverChange}
@@ -555,6 +622,8 @@
         bookings={[...work.optional].sort(compareBookingLocations)}
         timeSlotId={null}
         {timeSlots}
+        {teams}
+        {teamCounts}
         {timeZone}
         {assignments}
         {schedulingInputs}
@@ -563,6 +632,7 @@
         {canEdit}
         {hoveredBookingId}
         onAssign={handleAssign}
+        onAssignTeam={handleAssignTeam}
         onTimeEdit={handleTimeEdit}
         {onShowDetails}
         onHoverChange={handleHoverChange}

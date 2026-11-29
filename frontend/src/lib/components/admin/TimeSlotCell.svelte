@@ -18,13 +18,16 @@
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
    *   {onTimeEdit}
+   *   {teams}
+   *   {teamCounts}
+   *   {onAssignTeam}
    *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
    */
 
-  import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, DailyTeam, TimeSlot } from '$lib/types/admin';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
 
   interface Props {
@@ -32,6 +35,8 @@
     timeSlot: TimeSlot;
     /** All slots offered by the explicit booking chooser */
     timeSlots: TimeSlot[];
+    teams: DailyTeam[] | null;
+    teamCounts: Map<string, number>;
     /** Browser IANA time zone, resolved by the grid after mounting */
     timeZone: string;
     /** Bookings preferring or currently assigned to this slot */
@@ -49,6 +54,7 @@
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onAssignTeam: (bookingId: string, timeSlotId: string | null, teamId: string | null) => void;
     onTimeEdit: (
       bookingId: string,
       value: string,
@@ -64,6 +70,8 @@
   let {
     timeSlot,
     timeSlots,
+    teams,
+    teamCounts,
     timeZone,
     bookings,
     assignments,
@@ -73,6 +81,7 @@
     canEdit,
     hoveredBookingId = null,
     onAssign,
+    onAssignTeam,
     onTimeEdit,
     onShowDetails,
     onHoverChange,
@@ -109,6 +118,8 @@
     {bookings}
     timeSlotId={timeSlot.documentId}
     {timeSlots}
+    {teams}
+    {teamCounts}
     {timeZone}
     {assignments}
     {schedulingInputs}
@@ -117,6 +128,7 @@
     {canEdit}
     {hoveredBookingId}
     {onAssign}
+    {onAssignTeam}
     {onTimeEdit}
     {onShowDetails}
     {onHoverChange}

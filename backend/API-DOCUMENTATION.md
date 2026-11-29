@@ -29,12 +29,12 @@ Public and ordinary authenticated users cannot read or manage teams, even with n
 [Provisioning](src/provisioning.ts) adds only `api::team.team.find`, `create`, `update`, and `delete` to the portal Admin role's managed grants.
 The managed `Booking frontend` token scope remains unchanged.
 
-| Operation               | Endpoint                        | Result                                                    |
-| ----------------------- | ------------------------------- | --------------------------------------------------------- |
-| List teams              | `GET /api/teams`                | 200 with sanitized `{data:[...],meta:{pagination:{...}}}` |
-| Create a team           | `POST /api/teams`               | 201 with sanitized `{data,meta:{}}`                       |
-| Rename a team           | `PUT /api/teams/:documentId`    | 200 with sanitized `{data,meta:{}}`                       |
-| Delete an existing team | `DELETE /api/teams/:documentId` | 204 with an empty body                                    |
+| Operation            | Endpoint                        | Result                                                    |
+| -------------------- | ------------------------------- | --------------------------------------------------------- |
+| List teams           | `GET /api/teams`                | 200 with sanitized `{data:[...],meta:{pagination:{...}}}` |
+| Create a team        | `POST /api/teams`               | 201 with sanitized `{data,meta:{}}`                       |
+| Rename a team        | `PUT /api/teams/:documentId`    | 200 with sanitized `{data,meta:{}}`                       |
+| Delete an empty team | `DELETE /api/teams/:documentId` | 204 with an empty body                                    |
 
 There is no single-team GET route.
 Use native `documentId` values, not numeric database IDs.
@@ -57,13 +57,16 @@ Rename accepts only `{"data":{"name":"Evening team"}}`.
 Names must be strings and remain nonblank after trimming; saves store the trimmed value.
 Dates must be real calendar dates in exact `YYYY-MM-DD` form, not timestamps, and remain fixed after creation.
 Unknown fields and any update containing `date`, even its current value, return 400.
-Teams have no relations or allocation membership in this bounded phase, and no unique-name, team-count or capacity rule.
+Team membership is the nullable `booking-confirmation.assigned_team` relation; teams store no separate visit list or count.
+There is no unique-name, team-count or team-capacity rule.
 The [native schema](src/api/team/content-types/team/schema.json) uses required string/date fields and `draftAndPublish: false`.
 Calendar labels are not UTC instants and must not be converted between timezones.
 
 The [team mutation owner](src/api/team/services/team.ts) permits create, rename and delete only strictly after a valid `route_planning_deadline`.
 Before or exactly at the deadline, or with missing/invalid deadline configuration, writes fail closed with 403.
 It uses the same [Config-row lock owner](src/utils/planningConfig.ts) as confirmation assignment, inside the write transaction; failures roll back the mutation.
+Deletion checks linked bookings under that lock and returns 409 while any booking belongs to the team.
+Detached confirmations do not count as booking membership.
 Team CRUD does not depend on `max_time_slots`.
 Once the gate permits writes, missing update/delete targets return 404.
 Invalid fields return 400; unexpected failures return a bounded 500 response with reload/retry guidance, without raw database errors or request secrets.
@@ -71,7 +74,7 @@ Authentication failures follow the status rules above and use Strapi's error env
 
 The entire generated team GraphQL `shadowCRUD` is disabled, including single, collection and connection reads and all mutations.
 Use REST for team access; this does not expand the confirmation restriction beyond its existing three disabled mutations.
-See the [database prerequisites and verification limits](database/README.md#daily-teams-add-an-empty-native-collection) before rollout.
+See the [database prerequisites and verification limits](database/README.md#daily-teams-use-nullable-confirmation-membership) before rollout.
 
 ## Create and update share one mutation boundary
 
@@ -81,7 +84,7 @@ See the [database prerequisites and verification limits](database/README.md#dail
 | Update an existing confirmation                  | `PUT /api/booking-confirmations/:documentId` | 200 with sanitized `{data,meta}` |
 
 Wrap mutation fields in `data`.
-Use document IDs, not numeric database IDs, for booking, confirmation, and slot identity.
+Use document IDs, not numeric database IDs, for booking, confirmation, slot and team identity.
 Create requires `booking`; update derives the booking from the confirmation and rejects a replacement `booking` field.
 
 ```json
@@ -89,20 +92,35 @@ Create requires `booking`; update derives the booking from the confirmation and 
   "data": {
     "booking": "booking-1",
     "assigned_time_slot": "slot-1",
+    "assigned_team": "team-1",
     "assigned_time_slot_overwrite": "2026-12-06T18:30:00.000Z",
     "additional_hint_text": "Use the side entrance.\nPlease ring the bell."
   }
 }
 ```
 
-Only `assigned_time_slot`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted besides create's booking identity.
+Only `assigned_time_slot`, `assigned_team`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted besides create's booking identity.
 `assigned_time_slot_overwrite` accepts an ISO timestamp with seconds, an explicit `Z` or numeric UTC offset, and at most millisecond precision, or `null` to clear it.
 Saves normalize timestamps to canonical UTC ISO strings; timezone-less input, empty strings, impossible calendar dates and free text are rejected.
 `additional_hint_text` accepts plain strings, not HTML, blocks, or `null`; `""` clears the hint.
-Omitted fields retain saved values unless `assigned_time_slot: null` explicitly unassigns the slot.
-Slot unassignment clears the saved override in the same transaction, even when the override is omitted.
-Combining slot unassignment with a nonnull override returns 400 with guidance and no confirmation or history writes; an explicit null override is valid.
-Slot reassignment retains an existing override unless the request explicitly changes it.
+The resulting slot and team must exist; a team requires an assigned slot.
+An omitted slot is valid when assigning a team only if the booking already has a slot.
+Slot unassignment clears both team and override in the same transaction.
+Combining slot unassignment with a nonnull team or override returns 400 without writes or history.
+A full-clear patch with all three fields explicitly `null` is valid.
+
+Without an explicit appointment value, a slot or team relation change preserves the effective appointment when the current persisted `confirmation_sent` flag is true.
+Changing the slot materializes an override when the previous slot start would otherwise move.
+When that flag is false, a relation change clears the old override and follows the resulting slot start.
+Historical sends do not affect this rule.
+Re-selecting unchanged relations does not reset an override.
+Independent explicit appointment edits, including `null`, remain supported alongside relation assignment.
+The API validates UTC instants and does not infer a browser timezone or compose an appointment from a team's calendar date.
+
+Submitting `assigned_team: null` without clearing the slot removes only the team.
+It retains the slot and preserves the override only when the current persisted sent flag is true; otherwise it clears the override.
+Combining that team-only removal with any explicit override value, including `null`, returns 400; submit those intents separately.
+Other omitted fields retain saved values.
 Clients cannot set the actor, `confirmation_sent`, `additional_hint_type`, or `additional_hint_rich`.
 
 For example, clear a saved override while retaining assignment and hint:
@@ -128,15 +146,18 @@ To unassign a slot and clear its override together:
 Both endpoints call the [transactional mutation owner](src/api/booking-confirmation/services/assignment.ts).
 It permits writes only strictly after a valid `route_planning_deadline`; at the deadline or with a missing/invalid deadline it fails closed.
 Configuration must also provide a positive integer `max_time_slots`.
-Assignment changes validate slot existence and count linked bookings against that per-slot capacity.
+Assignment changes count linked bookings against that per-slot capacity; team membership does not remove the existing slot cap.
 Create reuses an existing confirmation instead of detaching it through native one-to-one replacement.
 
-A changed assignment or customization, including automatic override cleanup, commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.
+A changed slot, override or family hint, including automatic cleanup, commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.
+Slot identity and override representation remain family-visible because customized templates can use their individual placeholders, even when the effective instant is unchanged.
+Team-only changes with unchanged slot, override and hint are audited without resetting the sent flag.
 A database-write failure rolls back that operation; an unchanged existing confirmation retains its identity and sent flag without a change-history entry.
 Approval for editing an already-sent confirmation belongs to the admin interaction; this API does not accept or verify an approval flag.
 Accepting a dialog or requesting preview does not reset sent status.
 
-Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, and the populated assigned slot's `documentId`, `start` and `end`, or `null`.
+Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, the populated assigned slot's `documentId`, `start` and `end`, and the populated team's `documentId`, `name` and `date`.
+Each absent relation is `null`.
 Changed writes and no-ops return the same authoritative projection, including any override cleanup; use these saved fields rather than reconstructing the result from the submitted patch.
 Do not assume a full populated booking is returned.
 
@@ -153,13 +174,18 @@ For example, a saved assigned confirmation has this response shape (native numer
       "documentId": "slot-1",
       "start": "2026-12-06T18:00:00.000Z",
       "end": "2026-12-06T18:30:00.000Z"
+    },
+    "assigned_team": {
+      "documentId": "team-1",
+      "name": "Team 1",
+      "date": "2026-12-06"
     }
   },
   "meta": {}
 }
 ```
 
-After slot unassignment, both `assigned_time_slot` and `assigned_time_slot_overwrite` are `null` in this response.
+After slot unassignment, `assigned_time_slot`, `assigned_team` and `assigned_time_slot_overwrite` are `null` in this response.
 
 ## Preview returns canonical content without saving or sending
 
@@ -274,8 +300,8 @@ The [Phase 4 plan](../tasks/0005-admin-booking-management.md#phase-4-batch-sendi
 | 400    | Invalid body, fields, identifiers, time zone, or mutation capacity configuration              |
 | 401    | Missing/invalid native user authentication                                                    |
 | 403    | Non-admin identity or mutation before/at a valid deadline, including missing/invalid deadline |
-| 404    | Missing mutation record/slot/booking, or missing preview booking                              |
-| 409    | Changed assignment targets a full slot                                                        |
+| 404    | Missing mutation record/slot/team/booking, or missing preview booking                         |
+| 409    | Changed assignment targets a full slot, or deletion targets a nonempty team                   |
 | 500    | Unexpected operation failure, including unavailable preview configuration                     |
 
 HTTP failures use Strapi's framework error responses, not the per-booking send `results` envelope.

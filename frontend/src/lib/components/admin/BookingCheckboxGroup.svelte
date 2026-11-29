@@ -18,19 +18,23 @@
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
    *   {onTimeEdit}
+   *   {teams}
+   *   {teamCounts}
+   *   {onAssignTeam}
    *   onShowDetails={handleShowDetails}
    *   onHoverChange={handleHover}
    * />
    * ```
    */
 
-  import type { AdminBooking, AssignmentInput, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, AssignmentInput, DailyTeam, TimeSlot } from '$lib/types/admin';
   import { resolve } from '$app/paths';
   import { getBookingName } from '$lib/utils/bookingName';
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import {
     canAssignToSlot,
     countSlotAssignments,
+    describeTeamRemoval,
     formatBookingAddress,
     formatPlanningAppointment,
     formatPlanningSlot,
@@ -48,6 +52,8 @@
     timeSlotId: string | null;
     /** All slots offered by the explicit booking chooser */
     timeSlots: TimeSlot[];
+    teams: DailyTeam[] | null;
+    teamCounts: Map<string, number>;
     /** Browser IANA time zone, resolved by the grid after mounting */
     timeZone: string;
     /** Current assignments (booking ID -> time slot ID) */
@@ -63,6 +69,7 @@
     hoveredBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
+    onAssignTeam: (bookingId: string, timeSlotId: string | null, teamId: string | null) => void;
     onTimeEdit: (
       bookingId: string,
       value: string,
@@ -79,6 +86,8 @@
     bookings,
     timeSlotId,
     timeSlots,
+    teams,
+    teamCounts,
     timeZone,
     assignments,
     schedulingInputs,
@@ -87,10 +96,13 @@
     canEdit,
     hoveredBookingId = null,
     onAssign,
+    onAssignTeam,
     onTimeEdit,
     onShowDetails,
     onHoverChange,
   }: Props = $props();
+
+  const teamDays = $derived([...new Set((teams ?? []).map((team) => team.date))].sort());
 
   // Count how many bookings are assigned to this slot
   let assignedCount = $derived(
@@ -130,6 +142,34 @@
     } else {
       onAssign(bookingId, null);
     }
+  }
+
+  function teamSelectValue(booking: AdminBooking): string {
+    return timeSlotId === null || isAssignedToThisSlot(booking.documentId)
+      ? (booking.confirmation?.assigned_team?.documentId ?? '')
+      : '';
+  }
+
+  function isTeamSelectDisabled(booking: AdminBooking): boolean {
+    if (!canEdit || schedulingInputs.has(booking.documentId)) return true;
+    return (
+      !booking.confirmation?.assigned_team &&
+      (isCheckboxDisabled(booking.documentId) || teams === null || teams.length === 0)
+    );
+  }
+
+  function handleTeamChange(booking: AdminBooking, select: HTMLSelectElement): void {
+    const removing = select.selectedOptions[0]?.hasAttribute('data-remove-team') === true;
+    const teamId = select.value;
+    // Like the slot chooser, the native control shows saved state until acknowledgment.
+    select.value = teamSelectValue(booking);
+    if (isTeamSelectDisabled(booking)) return;
+    if (removing) {
+      if (booking.confirmation?.assigned_team) onAssignTeam(booking.documentId, timeSlotId, null);
+      return;
+    }
+    if (!timeSlotId || !teamId || isCheckboxDisabled(booking.documentId) || teams === null) return;
+    onAssignTeam(booking.documentId, timeSlotId, teamId);
   }
 </script>
 
@@ -206,6 +246,9 @@
         </p>
         <p class="mt-1 text-xs text-gray-800" data-testid="effective-appointment">
           Termin: {formatPlanningAppointment(booking, timeZone)}
+          {#if confirmation?.assigned_team}
+            · Team: {confirmation.assigned_team.name} ({confirmation.assigned_team.date})
+          {/if}
         </p>
         <p class="mt-1 text-xs font-medium text-gray-800" data-testid="confirmation-status">
           {#if isReadyForConfirmation(booking)}
@@ -243,21 +286,60 @@
           canEdit={canEdit && !input}
           {onAssign}
         />
-        <label class="mt-2 block text-xs text-gray-700">
-          Geplante Uhrzeit
-          <input
-            type="time"
-            step="60"
-            aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
-            class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
-            value={input?.timeValue ?? localPlanningTime(booking)}
-            disabled={!canEdit ||
-              !original ||
-              (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId))}
-            oninput={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false)}
-            onchange={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, true)}
-          />
-        </label>
+        <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label class="block text-xs text-gray-700">
+            Geplante Uhrzeit
+            <input
+              type="time"
+              step="60"
+              aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
+              class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
+              value={input?.timeValue ?? localPlanningTime(booking)}
+              disabled={!canEdit ||
+                !original ||
+                (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId))}
+              oninput={(event) =>
+                onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false)}
+              onchange={(event) =>
+                onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, true)}
+            />
+          </label>
+          {#if timeSlotId !== null || confirmation?.assigned_team}
+            <label class="block text-xs text-gray-700">
+              Team
+              <select
+                aria-label={`Team: ${getBookingName(booking)}`}
+                class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
+                value={teamSelectValue(booking)}
+                disabled={isTeamSelectDisabled(booking)}
+                onchange={(event) => handleTeamChange(booking, event.currentTarget)}
+              >
+                {#if timeSlotId !== null}
+                  <option value=""
+                    >{teams === null ? 'Teams nicht geladen' : 'Team zuweisen …'}</option
+                  >
+                {/if}
+                {#if confirmation?.assigned_team}
+                  {#if timeSlotId === null || !teams?.some((team) => team.documentId === confirmation.assigned_team!.documentId)}
+                    <option value={confirmation.assigned_team.documentId} disabled>
+                      {confirmation.assigned_team.name} · Aktuelles Team
+                    </option>
+                  {/if}
+                  <option value={null} data-remove-team>{describeTeamRemoval(booking)}</option>
+                {/if}
+                {#each timeSlotId === null ? [] : teamDays as date (date)}
+                  <optgroup label={date}>
+                    {#each (teams ?? []).filter((team) => team.date === date) as team (team.documentId)}
+                      <option value={team.documentId} disabled={isDisabled}>
+                        {`${team.name} · Besuche: ${teamCounts.get(team.documentId) ?? 0}${confirmation?.assigned_team?.documentId === team.documentId ? ' · Aktuelles Team' : ''}`}
+                      </option>
+                    {/each}
+                  </optgroup>
+                {/each}
+              </select>
+            </label>
+          {/if}
+        </div>
         <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
           {#if isFilled(booking.additional_notes)}
             <span class="text-xs font-medium text-amber-800" data-testid="booking-notes-cue">

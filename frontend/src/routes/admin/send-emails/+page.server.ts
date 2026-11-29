@@ -163,7 +163,7 @@ export const actions = {
     }
     try {
       const context = await createAdminReadContext(event);
-      const bookings = await readAdminBookings(context);
+      const bookings = await readAdminBookings(context, null);
       return {
         sentStatuses: Object.fromEntries(
           bookings

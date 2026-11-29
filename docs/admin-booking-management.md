@@ -151,7 +151,7 @@ The authenticated layout owns one paginated booking collection and one whitelist
 Child loaders authorize independently before awaiting parent data; the overview and assignment loaders retain their separate time-slot reads.
 The email loader reuses the parent collection and configuration without a competing read.
 Assignment inventory includes every slot page, uses document identifiers, and retains raw timestamps for browser-local presentation.
-Assignment interaction state belongs to the page instance; its protected action forwards only the booking/slot intent using server-owned credentials.
+Assignment interaction state belongs to the page instance; its protected action forwards booking, slot, team and appointment intent using server-owned credentials.
 
 ## Shared data drives deadline cards and work hints
 
@@ -274,43 +274,92 @@ Assigned bookings also appear in their assigned slot, without duplication inside
 Unique-booking counts distinguish remaining preferred-slot work, optional totals/unassigned bookings and out-of-preference assignments, with reveal actions.
 These cues are derived from the existing assignment owner, not stored as another booking status.
 
+Each slot row also has a labelled native team select beside its planned-time input.
+Selecting a team supplies the booking, row slot and team together; no checkbox selection is needed first.
+Chronological `optgroup` labels use teams' fixed calendar dates, and option counts include unique saved bookings, including assigned bookings without preferences.
+The assigned row shows its current team value; other copies show an assignment prompt so choosing the same team can assign a different row's slot.
+Every copy's appointment summary includes the saved team and its calendar day.
+Where membership exists, the select offers removal separately from its assignment prompt.
+Supplementary copies offer only their current team and removal, not another assignment flow.
+
 The assignment owner is the page's acknowledged booking confirmations; slot membership, summaries and work counts change only after a successful save response.
 Unfinished, approval-pending and failed scheduling input stays separate and explicitly unsaved.
-Completed slot/time edits submit partial patches immediately through the existing per-booking serializer.
+Completed slot/team/time edits submit one atomic partial patch immediately through the existing per-booking serializer.
 Their scheduling group locks across repeated rows, while unrelated bookings remain editable; retry reevaluates the candidate and restore discards only that booking's unsaved work.
+If a requested team is no longer available, retry retains the failed intent with restore/reselect guidance instead of saving only its slot.
 The time-only editor retains the effective browser-local day; returning to the original slot's local date/minute clears the override and restores its exact timestamp.
+
+`planningAssignmentPatch` composes relation changes against the acknowledged confirmation and current browser-local slot clock.
+With the current sent flag set, it preserves the full effective instant and materializes an override when a different slot would move it.
+Otherwise, it discards the custom time and uses the selected slot's clock on the team's fixed calendar day, or the slot's own date without a team.
+Unchanged relations do not reset a custom appointment.
+The browser sends a required composed override even when its value is unchanged if omission would trigger backend relation-change cleanup.
+Team calendar labels are never interpreted as UTC instants for this composition.
+Day changes and team-day mismatches use the existing accessible approval dialog alongside preference and sent-change warnings.
 
 Confirmation cues and the unique pending count reuse `isReadyForConfirmation` against saved confirmations.
 Slotless rows explain that confirmation needs an assigned slot; optional bookings remain optional.
 The saved sent flag proves neither delivery nor whether pending work is a first send or resend.
 Sent-change approval in both editors shares one family-visible consequence message; cancellation and failed writes leave the saved flag unchanged.
+An internal team-only change with unchanged slot and override needs no sent-change warning or new confirmation-pending cue.
+Slot identity and override representation still count as family-visible because customized templates can render them separately.
 
 The page and banner share one context-owned clock sample, so enabled controls, status text, and countdown cross the deadline together.
 The clock is unavailable during SSR, updates once per second after mount, and is disposed by its owning component.
 A standalone admin banner owns its own clock; no mutable time is shared across requests or route instances.
 
+### Team removal retains one conditional intent
+
+Removal is available only when that booking has no unfinished, queued, running or failed scheduling work.
+Its option explains the acknowledged sent-flag rule: keep the slot and override when currently sent, otherwise keep the slot and clear the override.
+The full saved appointment remains visible.
+Removal bypasses relation composition and sends only `assigned_team: null`; the backend applies conditional cleanup atomically.
+Candidate feedback includes that cleanup, so a resulting day change still requires the existing approval.
+An internal removal that changes no family-visible field needs no sent-change warning or reset.
+
+The existing booking scheduling group stays locked through approval, saving and failure; other bookings and team controls remain independent.
+The assignment page has no hint editor and does not coordinate edits on another page.
+Failed removal retains its own null-team patch rather than merging a later appointment edit.
+Explicit retry first uses the protected `refreshAssignment` action to read only that booking through the existing populated collection owner.
+`readAdminBookings` accepts a required document-ID filter or `null` for the existing complete collection reads; both paths share normalization and pagination checks.
+The refresh action reuses the saved-confirmation projection and never writes.
+
+Retry adopts the refreshed confirmation and reevaluates the explanation and approval against its current sent flag.
+Read failure retains the operation with retry/restore guidance and performs no write.
+Cancelling retry approval retains the failed removal; restoring clears it without reverting the newly acknowledged state.
+If the read finds membership already absent, it retires that removal without another mutation, history entry or new-save success claim.
+A read finishing after page destruction cannot start a removal write.
+
 ## Relation declarations match shared targets
 
-Confirmations reference slots through `manyToOne`; history records reference bookings through `manyToOne`.
+Confirmations reference slots and daily teams through unidirectional `manyToOne` relations; history records reference bookings through `manyToOne`.
 Booking and confirmation retain their one-to-one link.
-The representative SQLite transition preserves existing records and links across restarts, with identical old/new generated schema metadata and no custom SQL migration required in that test.
-The official installed generator updated exactly the two corresponding TypeScript relation declarations.
-See [database transition and recovery instructions](../backend/database/README.md) for rehearsal prerequisites and native duplicate-create behavior.
+Use the [database transition and recovery instructions](../backend/database/README.md) for preservation rehearsals, generated types and native duplicate-create behavior.
+The route-planning plan owns verification status; SQLite results do not establish PostgreSQL rollout behavior.
 
 ## Confirmation edits share one transaction
 
 ```mermaid
 flowchart TB
     subgraph Browser
-        View[Instance-owned input]
+        View["Row slot, team and clock<br>Instance-owned input"]
+        Email["Email date/time edit<br>Fresh, retry or recovery"]
         Saved[Saved confirmations]
         Clock[Scoped deadline clock]
+        Compose["Browser-local composition<br>Current sent-flag rules"]
+        Review["Current candidate review<br>Team day and sent consequences"]
         Queue[Per-booking pending patches]
-        Allocation[Grid and work counts]
+        Allocation[Grid, counts and team routes]
         Clock --> View
         Saved --> View
         Saved --> Allocation
-        View -->|Approved intent| Queue
+        View -->|Assignment or clock edit| Compose
+        View -->|Conditional removal| Queue
+        Saved --> Compose
+        Compose -->|Approved atomic intent| Queue
+        Saved --> Review
+        Email --> Review
+        Review -->|Approved field patch| Queue
     end
     Action[Protected SvelteKit action]
     Entry[Native admin create/upsert]
@@ -323,7 +372,7 @@ flowchart TB
     subgraph Transaction
         Lock[Lock singleton config row]
         Check[Deadline, ownership, capacity]
-        Save[Confirmation and sent reset]
+        Save["Confirmation and applicable<br>sent-flag reset"]
         History[Existing history writer]
         Lock --> Check
         Check -->|Changed fields| Save
@@ -340,27 +389,34 @@ flowchart TB
 Existing create/update controller actions call the focused assignment service.
 Application registration disables generated confirmation GraphQL writes so those resolvers cannot call Document Service around the transactional owner.
 Confirmation queries and unrelated GraphQL operations remain available under their existing grants; the [API reference](../backend/API-DOCUMENTATION.md#protected-operations-require-a-verified-admin-user) names the unavailable mutations and client migration requirement.
-The service reuses an existing booking confirmation, counts linked bookings rather than detached confirmations, and commits changed assignment/customization, sent-flag reset, and actor/before/after history together.
+The service reuses an existing booking confirmation, counts linked bookings rather than detached confirmations, and commits changed assignment/customization, applicable sent-flag reset, and actor/before/after history together.
 Any database-write failure rolls back the transaction.
 Unchanged confirmation fields retain their sent flag and identity without a change-history entry.
 The public booking history path remains unchanged; confirmation content rendering now follows the shared pipeline described above.
 
-Explicit slot unassignment resolves the appointment override to `null` inside that same transaction.
-A combined clear-slot/nonempty-override patch is rejected without writes or history; omitted fields otherwise retain their saved values, and slot reassignment retains an explicit override.
+Explicit slot unassignment resolves both team and appointment override to `null` inside that same transaction.
+A combined clear-slot/nonempty-team-or-override patch is rejected without writes or history.
+Without an explicit appointment, a changed slot or team preserves the full effective instant when currently sent and otherwise clears the override.
+The backend persists browser-composed UTC values without inferring the device or mail timezone; unchanged relations preserve saved custom times.
 Change detection and history use the resolved cleanup fields, so successful cleanup cannot leave an orphaned override or omit its audit effect.
 
 The [API reference](../backend/API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) defines wrapped assignment/customization patches and omitted-versus-null override semantics.
 The controller derives the actor from authenticated native user state; callers cannot supply actor, sent flag, rich-hint fields, or a replacement booking through this operation.
-Native mutation responses use Strapi's sanitized `{data,meta}` envelope with confirmation identity, resolved slot identity/start/end, override, hint and sent status.
+Native mutation responses use Strapi's sanitized `{data,meta}` envelope with confirmation identity, resolved slot identity/start/end, team identity/name/date, override, hint and sent status.
 Missing authentication, non-admin access, invalid input/configuration, missing records, capacity rejection, and unexpected failures have distinct safe responses.
 
 Tests execute actual controllers/services against disposable SQLite with supplied authenticated state, including rollback and native registration after restart.
 HTTP/JWT middleware, body-parser ordering, runtime grants, and PostgreSQL row-lock behavior remain unverified.
-The browser submits `bookingId` with changed `timeSlotId` and/or JSON `assigned_time_slot_overwrite` fields to `?/saveAssignment`; an empty slot represents unassignment, and omitted fields retain saved values.
+The browser submits `bookingId` with changed `timeSlotId`, `teamId` and/or JSON `assigned_time_slot_overwrite` fields to `?/saveAssignment`; an explicit empty slot or team represents removal of that relation.
+The assignment prompt itself never submits an empty team value.
+Relation IDs and any required composed appointment travel in one request; unrelated fields are omitted.
 The action authenticates before parsing, invokes the transactional create/upsert operation, and returns the resolved confirmation or a fixed safe failure.
-Both save actions reuse one saved-confirmation validator for identity, slot dates, override, hint and sent status.
+Both save actions reuse one saved-confirmation validator for identity, slot dates, team membership, override, hint and sent status.
+It reuses `normalizeTeam` and verifies explicit fields plus authoritative slot-unassignment cleanup before acknowledging a save.
 Mutation-time 401/403 responses retain their authentication/permission status with fixed guidance; the action neither forwards upstream bodies nor automatically replays writes.
 The browser decodes SvelteKit's action result with `deserialize`, never reads token cookies, and does not choose a confirmation ID or perform a separate sent-flag reset.
+Assignment acknowledgments resolve team metadata by the returned document ID against the current acknowledged team catalog, falling back to response metadata when that entry is unavailable.
+This keeps an older booking response from undoing a team rename while retaining authoritative relation identity and other confirmation fields.
 
 Dialog approval stages intent only; cancellation restores the controls, failed saves retain unsaved intent and sent status, and successful acknowledgments replace the saved confirmation.
 The superseded optimistic assignment store is retired; pending input never acts as a second allocation source.
@@ -375,12 +431,24 @@ Completed changes save immediately through `EmailWizard`'s existing per-booking 
 The action compares the page's captured `expectedOwnerId` with the authenticated user before forwarding a write; a mismatch returns 409 without revoking the current session.
 Per-field edit identities prevent an older acknowledgment from clearing newer input or replaying an already-acknowledged sibling field.
 The selection context retains only unsynced customization fields; the page's canonical booking array owns acknowledged fields and sent status through its wizard binding.
-Acknowledgments replace the full saved confirmation, including its slot, without replacing unfinished or queued independent input.
+Acknowledgments replace the full saved confirmation, including its slot and team membership, without replacing unfinished or queued independent input.
+Hint and appointment saves therefore retain the backend's current membership rather than dropping it or copying stale page membership.
 Scheduling and hint fields lock independently through approval, saving and failure; the other field and other bookings remain editable.
 The datetime editor requires an assigned slot and uses the same original-local-minute reset comparison as assignment.
 Failed fields remain unsaved until explicit retry or restore and are excluded from later independent patches.
-Retry validates current saved data and sent-change approval; restore retires only that field's edit and draft identity.
+Retry reevaluates current saved data and required approval; restore retires only that field's edit and draft identity.
 Preview/send barriers wait for queued and in-flight writes but do not retry failed fields or complete unfinished input.
+
+Email appointment review uses the same pure candidate and team-day comparison as assignment.
+A UTC timestamp outside the current team's browser-local calendar day requires approval even when unsent.
+Explicit `null` restores the original slot's appointment and compares that date with the current team day.
+Approval retains membership; cancellation leaves the saved appointment and team unchanged.
+Same-day edits and edits without a team gain no generic day-change approval.
+The configured mail zone remains a notice, not an editing constraint.
+
+Fresh edits, failed-field retries and recovered drafts evaluate the acknowledged booking, not a stored confirmation snapshot.
+Currently sent, family-visible changes also show the existing sent-status consequences in that same dialog; unsent day exceptions do not claim a sent-status reset.
+An independent hint save uses its own field patch and cannot replay an unapproved appointment.
 
 ## Draft recovery is scoped to the verified account
 
@@ -392,7 +460,10 @@ Initialization discovers foreign-account records even after an interrupted purge
 
 Recovery reuses the existing field-edit owner and scheduler.
 Fresh and recovered appointments share current-data validation.
-Missing slots, invalid timestamps, unavailable bookings, closed deadlines and sent-change approval defer affected recovered fields; unrelated editing and dispatch remain usable.
+Missing slots, invalid timestamps, unavailable bookings, closed deadlines and required sent-change or team-day approval defer affected recovered fields; unrelated editing and dispatch remain usable.
+Recovery separates ready hints from deferred appointments before staging.
+Recovered day exceptions wait for explicit review against current booking/team data; preview, send and backup retries cannot approve or replay them.
+Cancelling review retains the field's backed-up value and version for another explicit recovery attempt.
 A successful server acknowledgment retires matching in-memory edits independently of browser cleanup.
 Failed version-matched cleanup has its own retry and never resends acknowledged network fields.
 
@@ -440,12 +511,29 @@ The [team API reference](../backend/API-DOCUMENTATION.md#daily-teams-use-protect
 
 The assignment page owns acknowledged teams and separate per-team input, saving and failure state; it does not use the booking serializer for team CRUD.
 Creation suggests an available numbered name for that day; completed names save immediately, and only the affected team's conflicting controls lock.
+Team acknowledgments also refresh matching saved-membership metadata, so renamed teams appear consistently in booking summaries without a confirmation write or sent-status change.
 Cancelling creation returns to that day's creation button; acknowledged name edits restore their control only if focus has not moved elsewhere.
 Retry retains failed intent, while cancel or restore discards unsaved input; dirty, running and failed operations participate in existing navigation, unload and logout checks.
 Team and slot reads report failures independently and preserve healthy results.
 Displayed days combine browser-local slot dates with stored team labels, including team-only dates after a device-zone change.
 One shared desktop team row keeps later slot rows aligned; mobile retains day-major ordering.
 The shared `isCalendarDate` predicate validates backend team input and frontend reads/actions without converting calendar labels between zones.
+
+### Team routes show acknowledged visits
+
+Each saved team card has an initially collapsed native visit schedule; several schedules can stay open together.
+Schedules and counts derive from unique acknowledged booking document IDs and their saved team membership, including assigned bookings without preferences.
+Pending or failed edits do not change these lists or counts.
+A successful acknowledgment reorders the saved visits; reload reproduces that order.
+
+Visits use the override appointment or the assigned slot's start, ordered by browser-local date and minute, then display name and document ID.
+Seconds and milliseconds do not break same-minute ties.
+Each visit shows its full effective date/time, family and address, and opens the existing page-owned booking details.
+A visit outside its team's day stays under that team with its actual appointment and a team-day cue; the mail-zone notice remains non-blocking.
+Routes contain no scheduling controls.
+
+Teams with saved visits have a disabled delete button and a visible explanation.
+The backend's empty-team check remains authoritative when another administrator changes membership; existing failure and retry controls handle that race.
 
 ## Delivery recovery never automatically resends
 

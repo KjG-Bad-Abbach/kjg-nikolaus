@@ -31,6 +31,7 @@ const booking = {
     documentId: 'confirmation-a',
     confirmation_sent: false,
     assigned_time_slot: slot,
+    assigned_team: null,
   },
 };
 const config = {
@@ -80,6 +81,50 @@ afterEach(() => {
 });
 
 describe('readAdminBookings', () => {
+  it.each([null, booking.documentId])(
+    'ReadAdminBookings_BookingFilter%s_Expect_NormalizedFixedCalendarMembership',
+    async (bookingId) => {
+      // Arrange
+      const team = { documentId: 'team-current', name: 'North', date: '2026-12-07' };
+      const readContext = context([
+        Response.json(
+          page(
+            [
+              {
+                ...booking,
+                confirmation: {
+                  ...booking.confirmation,
+                  assigned_team: { ...team, id: 7, private: 'secret' },
+                },
+              },
+            ],
+            1,
+            100,
+            1,
+          ),
+        ),
+      ]);
+      // Act
+      const result = await readAdminBookings(readContext, bookingId);
+      // Assert
+      expect(result[0].confirmation?.assigned_team).toEqual(team);
+      expect(
+        new URL(String(readContext.fetch.mock.calls[0][0])).searchParams.get(
+          'populate[confirmation][populate][assigned_team]',
+        ),
+      ).toBe('true');
+      expect(
+        new URL(String(readContext.fetch.mock.calls[0][0])).searchParams.get(
+          'filters[documentId][$eq]',
+        ),
+      ).toBe(bookingId);
+      expect(readContext.fetch).toHaveBeenCalledExactlyOnceWith(
+        expect.any(String),
+        readContext.options,
+      );
+    },
+  );
+
   it('ReadAdminBookings_PopulatedPages_Expect_NormalizedReadOnlyCollectionWithoutConfiguration', async () => {
     // Arrange
     const sparseBooking = {
@@ -100,7 +145,7 @@ describe('readAdminBookings', () => {
       Response.json(page([unassignedBooking], 2, 2, 3)),
     ]);
     // Act
-    const result = await readAdminBookings(readContext);
+    const result = await readAdminBookings(readContext, null);
     // Assert
     expect(result).toEqual([
       {
@@ -128,6 +173,7 @@ describe('readAdminBookings', () => {
       expect(url.pathname).toBe('/api/bookings');
       expect(Object.fromEntries(url.searchParams)).toEqual({
         'populate[contact_person]': 'true',
+        'populate[confirmation][populate][assigned_team]': 'true',
         'populate[location]': 'true',
         'populate[children]': 'true',
         'populate[time_slots]': 'true',
@@ -149,7 +195,7 @@ describe('readAdminBookings', () => {
     // Arrange
     const readContext = context([Response.json(page([], 1, 100, 0))]);
     // Act
-    const result = await readAdminBookings(readContext);
+    const result = await readAdminBookings(readContext, null);
     // Assert
     expect(result).toEqual([]);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -196,6 +242,24 @@ describe('readAdminBookings', () => {
       { ...booking, confirmation: { ...booking.confirmation, assigned_time_slot: undefined } },
       'Invalid admin response',
     ],
+    ...[
+      ['missing team', undefined, 'Invalid admin response'],
+      ['missing team identity', { name: 'North', date: '2026-12-07' }, 'Missing document identity'],
+      [
+        'blank team name',
+        { documentId: 'team-a', name: ' ', date: '2026-12-07' },
+        'Invalid daily team',
+      ],
+      [
+        'invalid team date',
+        { documentId: 'team-a', name: 'North', date: '2026-02-30' },
+        'Invalid daily team',
+      ],
+    ].map<[string, unknown, string]>(([name, assigned_team, message]) => [
+      String(name),
+      { ...booking, confirmation: { ...booking.confirmation, assigned_team } },
+      String(message),
+    ]),
     [
       'slot without identity',
       { ...booking, time_slots: [{ ...slot, documentId: '' }] },
@@ -211,7 +275,7 @@ describe('readAdminBookings', () => {
     // Arrange
     const readContext = context([Response.json(page([value], 1, 100, 1))]);
     // Act
-    const result = readAdminBookings(readContext);
+    const result = readAdminBookings(readContext, null);
     // Assert
     await expect(result).rejects.toThrow(message);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -242,7 +306,7 @@ describe('readAdminBookings', () => {
     // Arrange
     const readContext = context([Response.json(payload)]);
     // Act
-    const result = readAdminBookings(readContext);
+    const result = readAdminBookings(readContext, null);
     // Assert
     await expect(result).rejects.toThrow(/Invalid admin (response|pagination)/);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -258,7 +322,7 @@ describe('readAdminBookings', () => {
       // Arrange
       const readContext = context([Response.json(firstPage), Response.json(secondPage)]);
       // Act
-      const result = readAdminBookings(readContext);
+      const result = readAdminBookings(readContext, null);
       // Assert
       await expect(result).rejects.toThrow('Admin pagination changed');
       expect(readContext.fetch).toHaveBeenCalledTimes(2);
@@ -275,7 +339,7 @@ describe('readAdminBookings', () => {
       Response.json(page(secondPage, 2, 2, 3)),
     ]);
     // Act
-    const result = readAdminBookings(readContext);
+    const result = readAdminBookings(readContext, null);
     // Assert
     await expect(result).rejects.toThrow('Incomplete admin collection');
     expect(readContext.fetch).toHaveBeenCalledTimes(2);
@@ -287,7 +351,7 @@ describe('readAdminBookings', () => {
       // Arrange
       const readContext = context([Response.json({}, { status })]);
       // Act
-      const result = readAdminBookings(readContext);
+      const result = readAdminBookings(readContext, null);
       // Assert
       await expect(result).rejects.toThrow('Failed to load admin collection');
       expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -300,7 +364,7 @@ describe('readAdminBookings', () => {
     const failure = new Error('Network unavailable');
     readContext.fetch.mockRejectedValueOnce(failure);
     // Act
-    const result = readAdminBookings(readContext);
+    const result = readAdminBookings(readContext, null);
     // Assert
     await expect(result).rejects.toBe(failure);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -310,7 +374,7 @@ describe('readAdminBookings', () => {
     // Arrange
     const readContext = context([new Response('invalid-json')]);
     // Act
-    const result = readAdminBookings(readContext);
+    const result = readAdminBookings(readContext, null);
     // Assert
     await expect(result).rejects.toBeInstanceOf(SyntaxError);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);

@@ -3,9 +3,39 @@ import {
   formatAppointmentTimestamp,
   isAppointmentTimestamp,
   normalizeAppointmentTimestamp,
+  resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 
 describe('Shared appointment timestamps', () => {
+  it.each([
+    { assigned_time_slot: null },
+    { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
+  ])('ResolveAppointmentPatch_ClearSlot_%j_Expect_AllAllocationFieldsCleared', (patch) => {
+    // Arrange
+    const original = structuredClone(patch);
+    // Act
+    const resolved = resolveAppointmentPatch(patch);
+    // Assert
+    expect(resolved).toEqual({
+      assigned_time_slot: null,
+      assigned_team: null,
+      assigned_time_slot_overwrite: null,
+    });
+    expect(patch).toEqual(original);
+  });
+
+  it.each([
+    { assigned_time_slot: null, assigned_team: 'team' },
+    { assigned_team: null, assigned_time_slot_overwrite: null },
+    { assigned_team: null, assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z' },
+  ])('ResolveAppointmentPatch_ConflictingIntent_%j_Expect_RejectionWithoutMutation', (patch) => {
+    // Arrange
+    const original = structuredClone(patch);
+    // Act / Assert
+    expect(() => resolveAppointmentPatch(patch)).toThrow(TypeError);
+    expect(patch).toEqual(original);
+  });
+
   it.each([
     ['2028-02-29T19:30:00.123+01:00', '2028-02-29T18:30:00.123Z'],
     ['2026-12-06T18:30:00Z', '2026-12-06T18:30:00.000Z'],
