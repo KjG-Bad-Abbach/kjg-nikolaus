@@ -10,6 +10,10 @@ import { trim } from './string';
 const textOrder = new Intl.Collator('de', { sensitivity: 'base' });
 const houseNumberOrder = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 
+export function compareTeamNames(a: DailyTeam, b: DailyTeam): number {
+  return textOrder.compare(a.name, b.name) || a.documentId.localeCompare(b.documentId);
+}
+
 export function formatBookingAddress(location: AdminBooking['location']): string {
   return `${trim(location?.street) || 'Straße fehlt'} ${trim(location?.house_number) || 'Hausnummer fehlt'}, ${trim(location?.zip_code) || 'PLZ fehlt'} ${trim(location?.place) || 'Ort fehlt'}`;
 }
@@ -199,15 +203,14 @@ export function hasFamilyVisiblePlanningChange(
   );
 }
 
-function planningDate(booking: AdminBooking): string | null {
-  const timestamp = getPlanningAppointment(booking);
+function planningDate(timestamp: string | undefined): string | null {
   if (!isAppointmentTimestamp(timestamp)) return null;
   const date = new Date(timestamp);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export function teamDayWarning(candidate: AdminBooking): string | null {
-  const after = planningDate(candidate);
+  const after = planningDate(getPlanningAppointment(candidate));
   const team = candidate.confirmation?.assigned_team;
   if (team && after !== team.date) {
     return `Der Termin liegt nicht am Teamtag ${team.date} (${team.name}). Die Teamzugehörigkeit bleibt erhalten. Möchtest du diese Abweichung zuweisen?`;
@@ -215,13 +218,22 @@ export function teamDayWarning(candidate: AdminBooking): string | null {
   return null;
 }
 
-export function planningDayWarning(booking: AdminBooking, candidate: AdminBooking): string | null {
+export function planningDayWarning(
+  booking: AdminBooking,
+  candidate: AdminBooking,
+  sourceSlot?: TimeSlot,
+): string | null {
   const teamWarning = teamDayWarning(candidate);
   if (teamWarning) return teamWarning;
-  const before = planningDate(booking);
-  const after = planningDate(candidate);
+  const before = planningDate(getPlanningAppointment(booking));
+  const after = planningDate(getPlanningAppointment(candidate));
   if (before && after && before !== after) {
     return 'Der Termin wechselt auf einen anderen Tag. Möchtest du diese Abweichung zuweisen?';
+  }
+  const team = candidate.confirmation?.assigned_team;
+  // A different slot-card day still needs approval when the effective appointment is unchanged.
+  if (sourceSlot && team && planningDate(sourceSlot.start) !== team.date) {
+    return `Das Team ${team.name} gehört zum Teamtag ${team.date}, nicht zum Tag des gewählten Zeitslots. Möchtest du diese Abweichung zuweisen?`;
   }
   return null;
 }
@@ -271,8 +283,8 @@ export function getSavedSlotAssignments(bookings: AdminBooking[]): Map<string, s
 
 function comparePlanningAppointments(a: AdminBooking, b: AdminBooking): number {
   return (
-    `${planningDate(a)}T${localPlanningTime(a)}`.localeCompare(
-      `${planningDate(b)}T${localPlanningTime(b)}`,
+    `${planningDate(getPlanningAppointment(a))}T${localPlanningTime(a)}`.localeCompare(
+      `${planningDate(getPlanningAppointment(b))}T${localPlanningTime(b)}`,
     ) ||
     textOrder.compare(getBookingName(a), getBookingName(b)) ||
     a.documentId.localeCompare(b.documentId)

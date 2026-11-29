@@ -36,3 +36,12 @@
 - Subsequent portal login rejected the whole session listing despite successful authentication and a valid current session; logout confirmation also failed validation.
 - Align validation with the native nullable field while preserving current-session, identity, expiry and revocation checks.
 - Cover a null-device sibling session during portal login and logout without weakening authorization.
+
+## B005: Verify observable cell forwarding behavior
+
+- Status: open; pre-existing, separate from task 0016.
+- Source: task 0016 independent release review, finding O001.
+- Location: `frontend/src/lib/components/admin/TimeSlotCell.svelte.spec.ts`, the two prop-forwarding cases.
+- Both cases assert only child-group presence, so missing assignment, loading/hover or callback forwarding would not fail them.
+- Retain both cases and strengthen their assertions with visible assignment/loading/hover outcomes and an `onAssign` call carrying the document slot ID.
+- Existing grid/page coverage protects important forwarding behavior; this is not an introduced release blocker.

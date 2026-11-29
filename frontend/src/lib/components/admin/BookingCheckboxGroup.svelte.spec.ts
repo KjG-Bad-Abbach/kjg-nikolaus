@@ -1,5 +1,5 @@
 import { page } from 'vitest/browser';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { userEvent } from '@vitest/browser/context';
 import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
@@ -23,13 +23,23 @@ const createMockBooking = (id: string, firstName: string, lastName: string): Adm
   },
 });
 
-const timeSlots = ['slot-1', 'slot-2'].map((documentId) => ({
-  documentId,
+const timeSlot = {
+  documentId: 'slot-1',
   start: '2026-12-06T17:00:00Z',
   end: '2026-12-06T17:30:00Z',
-}));
+};
 
 describe('BookingCheckboxGroup', () => {
+  let viewport: { width_px: number; height_px: number };
+
+  beforeEach(() => {
+    viewport = { width_px: window.innerWidth, height_px: window.innerHeight };
+  });
+
+  afterEach(async () => {
+    await page.viewport(viewport.width_px, viewport.height_px);
+  });
+
   it.each([
     [null, true, true],
     ['slot-2', true, true],
@@ -45,18 +55,17 @@ describe('BookingCheckboxGroup', () => {
       const booking = createMockBooking('1', 'Alice', 'Smith');
       booking.confirmation = {
         id: 'confirmation-1',
-        assigned_time_slot: timeSlots[0],
+        assigned_time_slot: timeSlot,
         assigned_team: team,
         assigned_time_slot_overwrite: '2026-12-07T18:45:00.000Z',
         confirmation_sent: true,
       };
       const onAssignTeam = vi.fn();
+      const onShowDetails = vi.fn();
       render(BookingCheckboxGroup, {
         ...schedulingProps,
         bookings: [booking],
         timeSlotId: sourceSlotId,
-        timeSlots,
-        timeZone: 'UTC',
         teams: catalogAvailable ? [team] : null,
         teamCounts: new Map([['team-a', 1]]),
         assignments: new Map([
@@ -68,9 +77,13 @@ describe('BookingCheckboxGroup', () => {
         canEdit,
         onAssign: vi.fn(),
         onAssignTeam,
-        onShowDetails: vi.fn(),
+        onShowDetails,
         onHoverChange: vi.fn(),
       });
+      // Act
+      if (sourceSlotId !== null) {
+        await page.getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
+      }
       const select = page.getByRole('combobox', { name: 'Team: Alice Smith', exact: true });
       const element = select.element() as HTMLSelectElement;
       const remove = element.querySelector<HTMLOptionElement>('option[data-remove-team]')!;
@@ -79,9 +92,6 @@ describe('BookingCheckboxGroup', () => {
       expect(remove.textContent).toContain('Termin und Zeitslot bleiben erhalten');
       if (canEdit) await expect.element(select).toBeEnabled();
       else await expect.element(select).toBeDisabled();
-      await expect
-        .element(page.getByTestId('effective-appointment'))
-        .toHaveTextContent('07.12.2026 um 18:45');
       if (sourceSlotId === null) {
         expect(element.options).toHaveLength(2);
         await expect.element(select).toHaveValue(team.documentId);
@@ -94,17 +104,17 @@ describe('BookingCheckboxGroup', () => {
       expect(
         element.querySelector<HTMLOptionElement>(`option[value="${team.documentId}"]`)!.disabled,
       ).toBe(true);
-      await expect
-        .element(page.getByTestId('effective-appointment'))
-        .toHaveTextContent('Team: North');
+      await expect.element(select).toHaveValue(sourceSlotId === null ? team.documentId : '');
 
       // Act
       element.selectedIndex = remove.index;
       element.dispatchEvent(new Event('change', { bubbles: true }));
+      await page.getByRole('button', { name: 'Details: Alice Smith', exact: true }).click();
 
       // Assert
       if (canEdit) expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('1', sourceSlotId, null);
       else expect(onAssignTeam).not.toHaveBeenCalled();
+      expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('1');
     },
   );
 
@@ -118,17 +128,9 @@ describe('BookingCheckboxGroup', () => {
     ['input', 'slot-2', true, false],
     ['saving', 'slot-1', false, false],
   ] as const)(
-    'BookingCheckboxGroup_%sFrom%sWithSavedOverride%s_Expect_BookingScopedLocksAndSavedAppointment',
+    'BookingCheckboxGroup_%sFrom%sWithSavedOverride%s_Expect_BookingScopedLocksAndRetainedInput',
     async (phase, sourceSlotId, savedOverride, timeEditable) => {
       // Arrange
-      const slots = [
-        timeSlots[0],
-        {
-          ...timeSlots[1],
-          start: '2026-12-08T20:00:00Z',
-          end: '2026-12-08T20:30:00Z',
-        },
-      ];
       const bookings: AdminBooking[] = [
         createMockBooking('1', 'Alice', 'Smith'),
         createMockBooking('2', 'Bob', 'Jones'),
@@ -137,7 +139,7 @@ describe('BookingCheckboxGroup', () => {
         confirmation: {
           id: `confirmation-${booking.documentId}`,
           confirmation_sent: false,
-          assigned_time_slot: slots[0],
+          assigned_time_slot: timeSlot,
           assigned_team: { documentId: 'team-a', name: 'North', date: '2026-12-06' },
           assigned_time_slot_overwrite:
             savedOverride && booking.documentId === '1' ? '2026-12-07T18:45:00Z' : null,
@@ -149,8 +151,6 @@ describe('BookingCheckboxGroup', () => {
 
       // Act
       render(BookingCheckboxGroup, {
-        timeSlots: slots,
-        timeZone: 'UTC',
         bookings,
         timeSlotId: 'slot-1',
         assignments: new Map([
@@ -179,14 +179,18 @@ describe('BookingCheckboxGroup', () => {
         onShowDetails: vi.fn(),
         onHoverChange: vi.fn(),
       });
+      await page.getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
 
       // Assert
       const alice = page.getByRole('group', { name: 'Alice Smith', exact: true });
       const checkbox = alice.getByRole('checkbox');
-      const chooser = alice.getByRole('combobox', { name: 'Zeitslot: Alice Smith', exact: true });
       const time = alice.getByLabelText('Geplante Uhrzeit: Alice Smith', { exact: true });
       await expect.element(checkbox).toBeDisabled();
-      await expect.element(chooser).toBeDisabled();
+      expect(
+        alice.getByRole('combobox', { name: 'Zeitslot: Alice Smith', exact: true }).all(),
+      ).toHaveLength(0);
+      expect(alice.getByTestId('effective-appointment').all()).toHaveLength(0);
+      expect(alice.getByTestId('original-slot-reference').all()).toHaveLength(0);
       await expect
         .element(alice.getByRole('combobox', { name: 'Team: Alice Smith', exact: true }))
         .toBeDisabled();
@@ -196,27 +200,13 @@ describe('BookingCheckboxGroup', () => {
       } else {
         await expect.element(time).toBeDisabled();
       }
-      await expect
-        .element(alice.getByTestId('effective-appointment'))
-        .toHaveTextContent(
-          savedOverride
-            ? 'Termin: Montag 07.12.2026 um 18:45 Uhr'
-            : 'Termin: Sonntag 06.12.2026 um 17:00 Uhr',
-        );
-      if (savedOverride) {
-        await expect
-          .element(alice.getByTestId('original-slot-reference'))
-          .toHaveTextContent(/Ursprünglicher Zeitslot:.*06\.12\.2026.*17:00/);
-      } else {
-        expect(alice.getByTestId('original-slot-reference').all()).toHaveLength(0);
-      }
       expect(alice.getByText('Nicht gespeichert', { exact: true }).all()).toHaveLength(
         phase === 'approval' ? 0 : 1,
       );
       const bob = page.getByRole('group', { name: 'Bob Jones', exact: true });
       await expect.element(bob.getByRole('checkbox')).not.toBeDisabled();
       await expect
-        .element(bob.getByRole('combobox', { name: 'Zeitslot: Bob Jones', exact: true }))
+        .element(bob.getByRole('combobox', { name: 'Team: Bob Jones', exact: true }))
         .not.toBeDisabled();
       await expect
         .element(bob.getByLabelText('Geplante Uhrzeit: Bob Jones', { exact: true }))
@@ -226,9 +216,6 @@ describe('BookingCheckboxGroup', () => {
       const checkboxElement = checkbox.element() as HTMLInputElement;
       checkboxElement.checked = true;
       checkboxElement.dispatchEvent(new Event('change', { bubbles: true }));
-      const chooserElement = chooser.element() as HTMLSelectElement;
-      chooserElement.value = 'slot-1';
-      chooserElement.dispatchEvent(new Event('change', { bubbles: true }));
       const teamSelect = alice
         .getByRole('combobox', { name: 'Team: Alice Smith', exact: true })
         .element() as HTMLSelectElement;
@@ -243,7 +230,6 @@ describe('BookingCheckboxGroup', () => {
       expect(onAssign).not.toHaveBeenCalled();
       expect(onAssignTeam).not.toHaveBeenCalled();
       await expect.element(checkbox).not.toBeChecked();
-      await expect.element(chooser).toHaveValue('slot-2');
 
       // Act
       await bob.getByRole('checkbox').click();
@@ -297,8 +283,6 @@ describe('BookingCheckboxGroup', () => {
       // Act
       render(BookingCheckboxGroup, {
         ...schedulingProps,
-        timeSlots,
-        timeZone: 'UTC',
         bookings: [booking],
         timeSlotId: 'slot-1',
         assignments: new Map(),
@@ -325,8 +309,6 @@ describe('BookingCheckboxGroup', () => {
   it('shows "No bookings" message when bookings array is empty', async () => {
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings: [],
@@ -343,15 +325,15 @@ describe('BookingCheckboxGroup', () => {
   });
 
   it('renders checkbox items for each booking', async () => {
+    // Arrange
     const bookings = [
       createMockBooking('1', 'Alice', 'Smith'),
       createMockBooking('2', 'Bob', 'Jones'),
     ];
 
+    // Act
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -363,10 +345,22 @@ describe('BookingCheckboxGroup', () => {
       onHoverChange: vi.fn(),
     });
 
+    // Assert
     const items = page.getByTestId('booking-checkbox-item').all();
     expect(items).toHaveLength(2);
     await expect.element(page.getByText('Alice Smith')).toBeInTheDocument();
     await expect.element(page.getByText('Bob Jones')).toBeInTheDocument();
+    const name = page.getByText('Alice Smith', { exact: true }).element().getBoundingClientRect();
+    const address = items[0].getByTestId('booking-address').element().getBoundingClientRect();
+    expect(address.left).toBeGreaterThanOrEqual(name.right);
+    expect(address.top).toBeLessThan(name.bottom);
+    expect(address.bottom).toBeGreaterThan(name.top);
+    const separators = page.getByRole('separator').all();
+    expect(separators).toHaveLength(1);
+    const separator = separators[0].element().getBoundingClientRect();
+    const group = page.getByTestId('booking-checkbox-group').element().getBoundingClientRect();
+    expect(separator.width).toBeCloseTo(group.width * 0.75, 0);
+    expect(separator.left + separator.width / 2).toBeCloseTo(group.left + group.width / 2, 0);
   });
 
   it('checks checkbox when booking is assigned to this slot', async () => {
@@ -375,8 +369,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -393,29 +385,84 @@ describe('BookingCheckboxGroup', () => {
     expect(checkbox).toBeChecked();
   });
 
-  it('does not check checkbox when booking is assigned to different slot', async () => {
-    const bookings = [createMockBooking('1', 'Alice', 'Smith')];
-    const assignments = new Map([['1', 'slot-2']]);
+  it.each([1280, 390])(
+    'BookingCheckboxGroup_ElsewhereAssignedAt%ipx_Expect_KeyboardDisclosureAndUncheckedReassignment',
+    async (width_px) => {
+      // Arrange
+      await page.viewport(width_px, 900);
+      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+      const assignments = new Map([['1', 'slot-2']]);
+      const onAssign = vi.fn();
 
-    render(BookingCheckboxGroup, {
-      ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
-      canEdit: true,
-      onShowDetails: vi.fn(),
-      bookings,
-      timeSlotId: 'slot-1',
-      assignments,
-      loadingBookings: new Set<string>(),
-      maxBookings: 3,
-      onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
-    });
+      // Act
+      render(BookingCheckboxGroup, {
+        ...schedulingProps,
+        canEdit: true,
+        onShowDetails: vi.fn(),
+        bookings,
+        timeSlotId: 'slot-1',
+        assignments,
+        loadingBookings: new Set<string>(),
+        maxBookings: 3,
+        onAssign,
+        onHoverChange: vi.fn(),
+      });
 
-    const checkbox = page.getByTestId('booking-checkbox');
-    await expect.element(checkbox).toBeInTheDocument();
-    expect(checkbox).not.toBeChecked();
-  });
+      // Assert
+      const row = page.getByRole('group', { name: 'Alice Smith', exact: true });
+      const disclosure = row.getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true });
+      await expect.element(disclosure).toHaveAttribute('aria-expanded', 'false');
+      await expect.element(row.getByTestId('booking-address')).toBeVisible();
+      expect(row.getByRole('checkbox').all()).toHaveLength(0);
+      expect(row.getByRole('combobox').all()).toHaveLength(0);
+      expect(
+        row.getByRole('button', { name: 'Details: Alice Smith', exact: true }).all(),
+      ).toHaveLength(0);
+      expect(row.element().querySelector('input[type="time"]')).toBeNull();
+      const bounds = row.element().getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width_px);
+      expect(row.element().scrollWidth).toBeLessThanOrEqual(row.element().clientWidth);
+      expect(onAssign).not.toHaveBeenCalled();
+
+      // Act
+      (disclosure.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard('{Enter}');
+
+      // Assert
+      await expect
+        .element(row.getByRole('button', { name: 'Einklappen: Alice Smith', exact: true }))
+        .toHaveAttribute('aria-expanded', 'true');
+      const checkbox = page.getByTestId('booking-checkbox');
+      await expect.element(checkbox).toBeInTheDocument();
+      expect(checkbox).not.toBeChecked();
+      await expect.element(checkbox).toBeEnabled();
+      await expect
+        .element(row.getByRole('button', { name: 'Details: Alice Smith', exact: true }))
+        .toBeVisible();
+
+      // Act
+      await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+
+      // Assert
+      await expect.element(checkbox).toHaveFocus();
+
+      // Act
+      await userEvent.keyboard(' ');
+
+      // Assert
+      expect(onAssign).toHaveBeenCalledExactlyOnceWith('1', 'slot-1');
+      await expect.element(checkbox).not.toBeChecked();
+
+      // Act
+      await userEvent.keyboard('{Tab}');
+      await userEvent.keyboard(' ');
+
+      // Assert
+      await expect.element(disclosure).toHaveAttribute('aria-expanded', 'false');
+      expect(row.getByRole('checkbox').all()).toHaveLength(0);
+    },
+  );
 
   it('grays out bookings assigned to different slots', async () => {
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
@@ -423,8 +470,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -459,8 +504,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -491,8 +534,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -516,8 +557,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -540,8 +579,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -566,8 +603,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -591,8 +626,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -616,8 +649,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -640,8 +671,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -664,8 +693,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -690,8 +717,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
@@ -721,8 +746,6 @@ describe('BookingCheckboxGroup', () => {
 
     render(BookingCheckboxGroup, {
       ...schedulingProps,
-      timeSlots,
-      timeZone: 'UTC',
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings: [booking],

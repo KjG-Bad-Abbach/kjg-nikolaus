@@ -43,6 +43,7 @@
   import { getBookingName } from '$lib/utils/bookingName';
   import {
     compareBookingLocations,
+    compareTeamNames,
     formatBookingAddress,
     formatPlanningAppointment,
     getPlanningWork,
@@ -88,7 +89,7 @@
       sourceSlotId: string | null,
       complete: boolean,
     ) => void;
-    /** Open the page-owned read-only booking details */
+    /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;
   }
 
@@ -149,12 +150,14 @@
     if (!origin || schedulingInputs.has(origin.bookingId)) return;
     assignmentFocus = null;
     restoreControlFocus(origin.control, () =>
-      origin.control.isConnected
+      origin.control.isConnected && !origin.control.disabled
         ? origin.control
         : (origin.row.isConnected
             ? origin.row
             : revealBooking(origin.bookingId)
-          ).querySelector<HTMLSelectElement>('select'),
+          ).querySelector<HTMLElement>(
+            'input:not(:disabled), select:not(:disabled), button:not(:disabled)',
+          ),
     );
   });
 
@@ -485,7 +488,7 @@
     </p>
   {/if}
   <div
-    class="grid gap-8 xl:grid-cols-[repeat(var(--day-count),minmax(0,1fr))] xl:gap-4"
+    class="grid grid-cols-1 gap-8 xl:grid-cols-[repeat(var(--day-count),minmax(0,1fr))] xl:gap-4"
     style:--day-count={dayGroups.length}
     data-testid="time-slot-grid"
   >
@@ -523,7 +526,9 @@
             class="mb-4 space-y-2 xl:col-start-[var(--day-column)] xl:row-start-2 xl:mb-0"
             data-testid="daily-teams"
           >
-            {#each (teams ?? []).filter((team) => team.date === dayGroup.date) as team (team.documentId)}
+            {#each (teams ?? [])
+              .filter((team) => team.date === dayGroup.date)
+              .sort(compareTeamNames) as team (team.documentId)}
               {@const visits = teamRoutes.get(team.documentId) ?? []}
               <section
                 class="min-w-0 rounded border border-gray-200 bg-gray-50 p-3"
@@ -573,7 +578,7 @@
             {/if}
           </div>
 
-          <div class="grid gap-4 xl:contents" data-testid="slots-grid">
+          <div class="grid grid-cols-1 gap-4 xl:contents" data-testid="slots-grid">
             {#each dayGroup.slots as slot, slotIndex (slot.documentId)}
               <div
                 class="xl:col-start-[var(--day-column)] xl:row-start-[var(--slot-row)]"
@@ -581,7 +586,7 @@
               >
                 <TimeSlotCell
                   timeSlot={slot}
-                  {timeSlots}
+                  slotDate={dayGroup.date}
                   {teams}
                   {teamCounts}
                   {timeZone}
@@ -621,10 +626,8 @@
       <BookingCheckboxGroup
         bookings={[...work.optional].sort(compareBookingLocations)}
         timeSlotId={null}
-        {timeSlots}
         {teams}
         {teamCounts}
-        {timeZone}
         {assignments}
         {schedulingInputs}
         {loadingBookings}

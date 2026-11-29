@@ -4,11 +4,15 @@
    * Interactive grid for assigning bookings to final time slots
    */
 
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { deserialize } from '$app/forms';
   import { beforeNavigate } from '$app/navigation';
-  import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
+  import { resolve } from '$app/paths';
+  import {
+    canAdminAssignSlots,
+    isReadyForConfirmation,
+  } from '$lib/stores/derivedBookingStores.svelte';
   import { createAutoSave } from '$lib/utils/autoSave.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { registerBeforeUnload } from '$lib/utils/beforeUnloadWarning.svelte';
@@ -38,6 +42,7 @@
   import AutoSaveIndicator from '$lib/components/admin/AutoSaveIndicator.svelte';
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
+  import BookingSlotChooser from '$lib/components/admin/BookingSlotChooser.svelte';
   import type {
     AdminBooking,
     AssignmentInput,
@@ -76,6 +81,15 @@
   // State
   let showSaveSuccess = $state(false);
   let detailsBookingId = $state<string | null>(null);
+  let pageHeading: HTMLHeadingElement;
+  let detailsOrigin: {
+    row: HTMLElement | null;
+    summary: HTMLElement | null;
+  } | null = null;
+  let detailsSelectFocus = $state<{
+    bookingId: string;
+    control: HTMLSelectElement;
+  } | null>(null);
   const detailsBooking = $derived(
     bookings.find((booking) => booking.documentId === detailsBookingId),
   );
@@ -98,6 +112,34 @@
       showSaveSuccess = false;
     }, successDuration_ms);
     return () => clearTimeout(timer);
+  });
+
+  function hasVisibleFocus(): boolean {
+    const active = document.activeElement;
+    // Native close can leave focus on a hidden dialog button before the browser blurs it.
+    return active !== null && active !== document.body && active.getClientRects().length > 0;
+  }
+
+  // Native approval close cannot restore a select while saving keeps it disabled.
+  $effect.pre(() => {
+    const origin = detailsSelectFocus;
+    if (!origin || schedulingInputs.has(origin.bookingId) || confirmDialogState.open) return;
+    const popupOrigin = detailsOrigin;
+    detailsSelectFocus = null;
+    void tick().then(() => {
+      if (
+        disposed ||
+        detailsBookingId !== origin.bookingId ||
+        detailsOrigin !== popupOrigin ||
+        schedulingInputs.has(origin.bookingId) ||
+        confirmDialogState.open ||
+        !origin.control.isConnected ||
+        origin.control.disabled ||
+        hasVisibleFocus()
+      )
+        return;
+      origin.control.focus();
+    });
   });
 
   function acknowledgeAssignment(saved: SavedAssignment): void {
@@ -196,6 +238,7 @@
 
   onDestroy(() => {
     disposed = true;
+    detailsSelectFocus = null;
     unregisterPendingWork();
     // Cleanup
     autoSave.cancel(null);
@@ -227,6 +270,24 @@
       { assigned_time_slot: timeSlotId, assigned_team: teamId },
       timeSlotId,
       undefined,
+    );
+  }
+
+  function assignmentDayWarning(
+    booking: AdminBooking,
+    patch: AssignmentPatch,
+    sourceSlotId: string | null,
+  ): string | null {
+    const sourceSlot =
+      sourceSlotId !== null &&
+      patch.assigned_team !== null &&
+      ('assigned_time_slot' in patch || 'assigned_team' in patch)
+        ? data.timeSlots.find((slot) => slot.documentId === sourceSlotId)
+        : undefined;
+    return planningDayWarning(
+      booking,
+      planningCandidate(booking, patch, data.timeSlots, teams ?? []),
+      sourceSlot,
     );
   }
 
@@ -306,7 +367,7 @@
     if (
       (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) ||
       ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId)) ||
-      planningDayWarning(booking, planningCandidate(booking, patch, data.timeSlots, teams ?? []))
+      assignmentDayWarning(booking, patch, sourceSlotId)
     ) {
       // A completed read must not take ownership of another booking's open approval.
       if (confirmDialogState.open && confirmDialogState.bookingId !== bookingId) {
@@ -378,7 +439,8 @@
     const { bookingId } = confirmDialogState;
     const booking = bookings.find((booking) => booking.documentId === bookingId);
     if (!booking) return '';
-    const patch = schedulingInputs.get(booking.documentId)!.patch;
+    const input = schedulingInputs.get(booking.documentId)!;
+    const patch = input.patch;
 
     const name = getBookingName(booking);
     const email = booking.contact_person.email || 'Keine E-Mail';
@@ -391,10 +453,7 @@
         `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
       );
     }
-    const dayWarning = planningDayWarning(
-      booking,
-      planningCandidate(booking, patch, data.timeSlots, teams ?? []),
-    );
+    const dayWarning = assignmentDayWarning(booking, patch, input.sourceSlotId);
     if (dayWarning) warnings.push(dayWarning);
     if (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) {
       warnings.push(confirmationChangeWarning);
@@ -517,8 +576,39 @@
     stageAssignment(bookingId, { assigned_time_slot_overwrite: override }, sourceSlotId, timeValue);
   }
 
+  function recordDetailsSelectFocus(event: Event): void {
+    if (event.target instanceof HTMLSelectElement && detailsBookingId !== null) {
+      detailsSelectFocus = { bookingId: detailsBookingId, control: event.target };
+    }
+  }
+
+  function openDetails(bookingId: string): void {
+    const origin = document.activeElement;
+    detailsOrigin =
+      origin instanceof HTMLElement
+        ? {
+            row: origin.closest<HTMLElement>('[data-booking-id]'),
+            summary:
+              origin.closest('details')?.querySelector<HTMLElement>(':scope > summary') ?? null,
+          }
+        : null;
+    detailsBookingId = bookingId;
+  }
+
   function closeDetails(): void {
+    const origin = detailsOrigin;
+    detailsOrigin = null;
+    detailsSelectFocus = null;
     detailsBookingId = null;
+    // Native close restores focus first; only replace a lost return target.
+    void tick().then(() => {
+      if (disposed || detailsBookingId !== null || !pageHeading?.isConnected || hasVisibleFocus())
+        return;
+      const target = [origin?.row, origin?.summary, pageHeading].find(
+        (element) => element?.isConnected && element.getClientRects().length > 0,
+      );
+      target?.focus();
+    });
   }
 
   function createTeam(date: string): void {
@@ -630,13 +720,51 @@
   </div>
 {/snippet}
 
+{#snippet pendingFeedback(booking: AdminBooking, input: AssignmentInput)}
+  {@const bookingId = booking.documentId}
+  {#if input.phase !== 'approval'}
+    <section
+      role="group"
+      aria-label={`Nicht gespeichert: ${getBookingName(booking)}`}
+      class="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+    >
+      <p class="font-semibold">
+        Nicht gespeichert: {getBookingName(booking)}
+        {input.phase === 'saving'
+          ? ' · Wird gespeichert …'
+          : input.phase === 'refreshing'
+            ? ' · Aktueller Stand wird geladen …'
+            : ''}
+      </p>
+      {#if input.phase === 'input'}
+        <p>Uhrzeit noch nicht abgeschlossen: {input.timeValue || 'Unvollständig'}</p>
+      {:else}
+        <p class="whitespace-pre-line">{describeChange(booking, input.patch)}</p>
+      {/if}
+      {#if input.error}<p role="alert">{input.error}</p>{/if}
+      {#if input.phase === 'failed'}
+        <button type="button" class="mr-3 underline" onclick={() => retry(bookingId)}>
+          Erneut versuchen
+        </button>
+      {/if}
+      {#if input.phase !== 'saving' && input.phase !== 'refreshing'}
+        <button type="button" class="underline" onclick={() => restoreSaved(bookingId)}>
+          Gespeicherten Wert wiederherstellen
+        </button>
+      {/if}
+    </section>
+  {/if}
+{/snippet}
+
 <svelte:head>
   <title>Zeitslot-Zuweisung - Admin</title>
 </svelte:head>
 
 <div class="container mx-auto px-4 py-8">
   <div class="mb-6">
-    <h1 class="text-3xl font-bold text-gray-900">Zeitslot-Zuweisung</h1>
+    <h1 bind:this={pageHeading} tabindex="-1" class="text-3xl font-bold text-gray-900">
+      Zeitslot-Zuweisung
+    </h1>
     {#if maxBookings !== undefined}
       <p class="mt-2 text-gray-600">
         Weise Buchungen mit Wunschzeiten einen endgültigen Zeitslot zu. Buchungen ohne Wunschzeit
@@ -680,38 +808,7 @@
 
   {#each [...schedulingInputs] as [bookingId, input] (bookingId)}
     {@const booking = bookings.find((booking) => booking.documentId === bookingId)!}
-    {#if input.phase !== 'approval'}
-      <section
-        role="group"
-        aria-label={`Nicht gespeichert: ${getBookingName(booking)}`}
-        class="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
-      >
-        <p class="font-semibold">
-          Nicht gespeichert: {getBookingName(booking)}
-          {input.phase === 'saving'
-            ? ' · Wird gespeichert …'
-            : input.phase === 'refreshing'
-              ? ' · Aktueller Stand wird geladen …'
-              : ''}
-        </p>
-        {#if input.phase === 'input'}
-          <p>Uhrzeit noch nicht abgeschlossen: {input.timeValue || 'Unvollständig'}</p>
-        {:else}
-          <p class="whitespace-pre-line">{describeChange(booking, input.patch)}</p>
-        {/if}
-        {#if input.error}<p role="alert">{input.error}</p>{/if}
-        {#if input.phase === 'failed'}
-          <button type="button" class="mr-3 underline" onclick={() => retry(bookingId)}>
-            Erneut versuchen
-          </button>
-        {/if}
-        {#if input.phase !== 'saving' && input.phase !== 'refreshing'}
-          <button type="button" class="underline" onclick={() => restoreSaved(bookingId)}>
-            Gespeicherten Wert wiederherstellen
-          </button>
-        {/if}
-      </section>
-    {/if}
+    {@render pendingFeedback(booking, input)}
   {/each}
 
   {#if maxBookings !== undefined}
@@ -737,7 +834,7 @@
         onAssign={handleAssign}
         onAssignTeam={handleAssignTeam}
         onTimeEdit={handleTimeEdit}
-        onShowDetails={(bookingId) => (detailsBookingId = bookingId)}
+        onShowDetails={openDetails}
       />
     </DeadlineGate>
   {/if}
@@ -752,14 +849,64 @@
 >
   {#snippet content(titleId)}
     <section
-      class="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl"
+      class="max-h-[90dvh] w-full max-w-xl min-w-0 overflow-y-auto rounded-lg bg-white p-6 break-words shadow-xl"
       data-testid="booking-details"
+      onchange={recordDetailsSelectFocus}
     >
       {#if detailsBooking}
+        {@const bookingId = detailsBooking.documentId}
+        {@const confirmation = detailsBooking.confirmation}
+        {@const original = confirmation?.assigned_time_slot}
+        {@const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone}
+        {@const input = schedulingInputs.get(bookingId)}
         <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
           Buchungsdetails: {getBookingName(detailsBooking)}
         </h2>
-        <dl class="space-y-3 text-sm break-words text-gray-700">
+        <p class="text-sm text-gray-800" data-testid="effective-appointment">
+          Termin: {formatPlanningAppointment(detailsBooking, timeZone)}
+          {#if confirmation?.assigned_team}
+            · Team: {confirmation.assigned_team.name} ({confirmation.assigned_team.date})
+          {/if}
+        </p>
+        <p class="mt-1 text-sm font-medium text-gray-800" data-testid="confirmation-status">
+          {#if isReadyForConfirmation(detailsBooking)}
+            Bestätigung ausstehend
+          {:else if confirmation?.confirmation_sent === true}
+            Als gesendet markiert
+          {:else}
+            Vor einer Bestätigung ist ein Zeitslot nötig
+          {/if}
+        </p>
+        {#if isReadyForConfirmation(detailsBooking)}
+          <a
+            href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(bookingId)}`)}
+            class="mt-1 inline-block text-sm text-blue-700 underline hover:text-blue-900"
+            >Bestätigung vorbereiten</a
+          >
+        {/if}
+        {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
+          <p class="mt-1 text-sm" data-testid="original-slot-reference">
+            Ursprünglicher Zeitslot: {formatPlanningSlot(original, timeZone)}
+          </p>
+        {/if}
+        {#if input}
+          {@render pendingFeedback(detailsBooking, input)}
+        {/if}
+        {#if maxBookings !== undefined}
+          <BookingSlotChooser
+            booking={detailsBooking}
+            timeSlots={data.timeSlots}
+            {timeZone}
+            {assignments}
+            {maxBookings}
+            canEdit={canEdit &&
+              !data.bookingsError &&
+              !data.error &&
+              !schedulingInputs.has(bookingId)}
+            onAssign={handleAssign}
+          />
+        {/if}
+        <dl class="mt-4 space-y-3 text-sm break-words text-gray-700">
           <div>
             <dt class="font-semibold">Gewählte Zeitfenster</dt>
             <dd>

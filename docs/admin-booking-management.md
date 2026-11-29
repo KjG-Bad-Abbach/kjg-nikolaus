@@ -268,10 +268,14 @@ Public-booking formatting and reservation credits remain unchanged.
 
 Grid rows reuse the loaded `AdminBooking` collection for full addresses and notes cues; missing address parts stay explicit.
 `bookingPlanning.ts` owns address presentation and village/street/natural-house-number ordering, with stable name/document-ID ties.
-Every row opens the same page-owned read-only details dialog, including preferred slots, contact details, gift location, children and parent notes.
+Compact rows place the address beside the name and use centered separators between bookings within a slot.
+Copies assigned elsewhere initially show only name, address and an accessible expansion button; expansion restores their inline reassignment, clock/team controls and details action.
+Rows and team visits open the same page-owned details popup, which owns the saved appointment/team summary (including the team day), confirmation status/action and explicit slot chooser alongside preferred slots, contact details, gift location, children and parent notes.
 The deadline warning remains visible before editing opens; individual assignment controls stay disabled while details remain accessible.
 
-The native per-booking slot chooser lists all slots and marks family preferences.
+The popup's native per-booking slot chooser lists all slots chronologically, marks family preferences and disables full alternatives while retaining the current assignment and unassignment.
+It reuses the page's deadline, capacity and booking-scoped scheduling locks, approval owner, saved acknowledgments and retry/restore feedback rather than creating another editor.
+Cancellation makes no write and restores the saved selection; stacked approval and popup closure retain native dialog focus handling, with guarded focus recovery when saving temporarily disables the chooser.
 Choosing outside a nonempty preference set requires approval before staging; already-sent consequences share that approval.
 Families without preferences remain optional, need no preference-exception approval and appear in an initially collapsed supplementary section.
 Assigned bookings also appear in their assigned slot, without duplication inside a slot.
@@ -280,9 +284,12 @@ These cues are derived from the existing assignment owner, not stored as another
 
 Each slot row also has a labelled native team select beside its planned-time input.
 Selecting a team supplies the booking, row slot and team together; no checkbox selection is needed first.
-Chronological `optgroup` labels use teams' fixed calendar dates, and option counts include unique saved bookings, including assigned bookings without preferences.
+Chronological `optgroup` labels use teams' fixed calendar dates; dropdowns and the team overview share `compareTeamNames` for alphabetical names within each day, with document-ID ties.
+Option visit counts include unique saved bookings, including assigned bookings without preferences.
+The saved current team is marked explicitly; other options show occupied/free hints from another acknowledged booking with that exact assigned slot and team, excluding the current booking and including assigned bookings without preferences.
+These hints neither detect appointment overlaps nor restrict selection.
+Teams outside the row's displayed browser-local day use the `Anderer Tag: ` prefix, not a comparison with the booking's appointment day.
 The assigned row shows its current team value; other copies show an assignment prompt so choosing the same team can assign a different row's slot.
-Every copy's appointment summary includes the saved team and its calendar day.
 Where membership exists, the select offers removal separately from its assignment prompt.
 Supplementary copies offer only their current team and removal, not another assignment flow.
 
@@ -300,9 +307,11 @@ Unchanged relations do not reset a custom appointment.
 The browser sends a required composed override even when its value is unchanged if omission would trigger backend relation-change cleanup.
 Team calendar labels are never interpreted as UTC instants for this composition.
 Day changes and team-day mismatches use the existing accessible approval dialog alongside preference and sent-change warnings.
+Changed cross-day team selections always require that approval against the source row slot, including first assignments, preserved sent appointments already on the team day and same-team moves from another row.
+Staging, retry and dialog wording share the same candidate/source-slot check; no-op selections, clock-only edits, team removal and source-null popup slot changes retain their existing approval rules.
 
 Confirmation cues and the unique pending count reuse `isReadyForConfirmation` against saved confirmations.
-Slotless rows explain that confirmation needs an assigned slot; optional bookings remain optional.
+The details popup explains that confirmation needs an assigned slot; optional bookings remain optional.
 The saved sent flag proves neither delivery nor whether pending work is a first send or resend.
 Sent-change approval in both editors shares one family-visible consequence message; cancellation and failed writes leave the saved flag unchanged.
 An internal team-only change with unchanged slot and override needs no sent-change warning or new confirmation-pending cue.
@@ -346,7 +355,8 @@ The route-planning plan owns verification status; SQLite results do not establis
 ```mermaid
 flowchart TB
     subgraph Browser
-        View["Row slot, team and clock<br>Instance-owned input"]
+        View["Inline checkbox, team and clock<br>Disclosed row input"]
+        Details["Details popup<br>Appointment/team and status<br>Confirmation link, slot chooser"]
         Email["Email date/time edit<br>Fresh, retry or recovery"]
         Saved[Saved confirmations]
         Clock[Scoped deadline clock]
@@ -355,9 +365,12 @@ flowchart TB
         Queue[Per-booking pending patches]
         Allocation[Grid, counts and team routes]
         Clock --> View
+        Clock --> Details
         Saved --> View
+        Saved --> Details
         Saved --> Allocation
         View -->|Assignment or clock edit| Compose
+        Details -->|Slot edit| Compose
         View -->|Conditional removal| Queue
         Saved --> Compose
         Compose -->|Approved atomic intent| Queue

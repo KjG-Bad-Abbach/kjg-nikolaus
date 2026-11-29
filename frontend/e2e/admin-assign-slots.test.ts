@@ -92,6 +92,62 @@ function bookingCopies(page: Page, bookingId: string): Locator {
   return page.locator(`[data-booking-id="${bookingId}"]`);
 }
 
+async function expandBookingCopies(page: Page, bookingId: string): Promise<void> {
+  const copies = bookingCopies(page, bookingId);
+  await expect(copies).not.toHaveCount(0);
+  for (const copy of await copies.all()) {
+    const expand = copy.getByRole('button', { name: /^Aufklappen:/ });
+    if (await expand.count()) await expand.click();
+    await expect(copy.locator('input[type="time"]')).toHaveCount(1);
+    if ((await copy.getAttribute('data-testid')) === 'booking-checkbox-item') {
+      await expect(copy.getByTestId('booking-checkbox')).toHaveCount(1);
+      await expect(copy.getByRole('combobox', { includeHidden: true })).toHaveCount(1);
+    }
+  }
+}
+
+async function expandSchedulingRows(page: Page): Promise<void> {
+  const rows = page.getByTestId('booking-checkbox-item');
+  await expect(rows).not.toHaveCount(0);
+  const bookingIds = await rows.evaluateAll((items) => [
+    ...new Set(items.map((item) => item.getAttribute('data-booking-id')!)),
+  ]);
+  for (const bookingId of bookingIds) await expandBookingCopies(page, bookingId);
+}
+
+async function openBookingDetails(page: Page, bookingId: string): Promise<Locator> {
+  await expandBookingCopies(page, bookingId);
+  await bookingCopies(page, bookingId)
+    .getByRole('button', { name: /^Details:/ })
+    .first()
+    .click();
+  const details = page.getByTestId('booking-details');
+  await expect(details).toBeVisible();
+  return details;
+}
+
+async function closeBookingDetails(page: Page): Promise<void> {
+  await page
+    .getByTestId('booking-details')
+    .getByRole('button', { name: 'Schließen', exact: true })
+    .click();
+  await expect(page.getByTestId('booking-details')).toBeHidden();
+}
+
+async function expectAppointmentCopies(
+  page: Page,
+  bookingId: string,
+  appointment: string,
+): Promise<void> {
+  await expect(bookingCopies(page, bookingId).getByTestId('effective-appointment')).toHaveCount(0);
+  const alreadyOpen = await page.getByTestId('booking-details').isVisible();
+  const details = alreadyOpen
+    ? page.getByTestId('booking-details')
+    : await openBookingDetails(page, bookingId);
+  await expect(details.getByTestId('effective-appointment')).toHaveText(`Termin: ${appointment}`);
+  if (!alreadyOpen) await closeBookingDetails(page);
+}
+
 function graceTime(page: Page): Locator {
   return slotCell(page, 'admin-slot-1').getByLabel('Geplante Uhrzeit: Grace Bravo', {
     exact: true,
@@ -129,21 +185,15 @@ async function expectTimeAction(page: Page, override: string | null): Promise<vo
 async function expectSchedulingLocked(page: Page, bookingId: string): Promise<void> {
   const copies = bookingCopies(page, bookingId);
   await expect(copies).not.toHaveCount(0);
-  for (const control of await copies.locator('input, select').all())
-    await expect(control).toBeDisabled();
-}
-
-async function expectAppointmentCopies(
-  page: Page,
-  bookingId: string,
-  appointment: string,
-): Promise<void> {
-  const copies = bookingCopies(page, bookingId);
-  await expect(copies).not.toHaveCount(0);
-  const summaries = copies.getByTestId('effective-appointment');
-  await expect(summaries).toHaveCount(await copies.count());
-  for (const summary of await summaries.all())
-    await expect(summary).toHaveText(`Termin: ${appointment}`);
+  const controls = copies.locator('input, select');
+  await expect(controls).not.toHaveCount(0);
+  for (const control of await controls.all()) await expect(control).toBeDisabled();
+  const details = page.getByTestId('booking-details');
+  if (await details.isVisible()) {
+    const chooser = details.locator('select');
+    await expect(chooser).toHaveCount(1);
+    await expect(chooser).toBeDisabled();
+  }
 }
 
 async function hasUnsavedWarning(page: Page): Promise<boolean> {
@@ -159,6 +209,12 @@ async function openAssignment(page: Page): Promise<void> {
   await page.goto('/admin/assign-slots');
   await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
   await page.clock.pauseAt(new Date('2030-11-16T18:01:00.000Z'));
+  await expandSchedulingRows(page);
+}
+
+async function reloadAssignment(page: Page): Promise<void> {
+  await page.reload();
+  await expandSchedulingRows(page);
 }
 
 async function followInternalLink(page: Page, link: Locator): Promise<void> {
@@ -264,7 +320,7 @@ adminTest.describe('Persistent daily teams', () => {
       await expectTeamNames(['Evening team', 'Team 2', 'Evening team']);
       await expect(day.getByTestId('team-card')).toHaveCount(3);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(day.getByTestId('team-card')).toHaveCount(3);
       await expect(firstCard.getByLabel('Teamname: Evening team', { exact: true })).toHaveValue(
@@ -284,7 +340,7 @@ adminTest.describe('Persistent daily teams', () => {
       await expectTeamNames(['Evening team', 'Evening team']);
       await expect(teamCard(page, second.documentId)).toHaveCount(0);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(day.getByTestId('team-card')).toHaveCount(2);
       expect(
@@ -354,7 +410,7 @@ adminTest.describe('Persistent daily teams', () => {
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeFocused();
       expect(await hasUnsavedWarning(page)).toBe(false);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(first.getByRole('textbox')).toHaveValue('First saved');
       await expect(second.getByRole('textbox')).toHaveValue('Second saved');
@@ -416,7 +472,7 @@ adminTest.describe('Persistent daily teams', () => {
           recovery === 'retry' ? 2 : 1,
         );
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(card.getByRole('textbox')).toHaveValue(name);
       },
@@ -607,6 +663,208 @@ adminTest.describe('Persistent daily teams', () => {
 adminTest.describe('Persistent assignment', () => {
   adminTest.use({ timezoneId: 'Europe/Berlin' });
 
+  for (const width_px of [1440, 375]) {
+    adminTest(
+      `compact ${width_px}px rows retain aligned identity, centered separators and keyboard reassignment`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await adminBackend({ action: 'reset', scenario: assignedGraceScenario() });
+        await page.setViewportSize({ width: width_px, height: 900 });
+        await loginAdmin(page);
+        await page.goto('/admin/assign-slots');
+        await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
+        await page.clock.pauseAt(new Date('2030-11-16T18:01:00.000Z'));
+        const row = slotCell(page, 'admin-slot-2').getByRole('group', {
+          name: 'Grace Bravo',
+          exact: true,
+        });
+        const expand = row.getByRole('button', { name: 'Aufklappen: Grace Bravo', exact: true });
+        const address = row.getByTestId('booking-address');
+        // Assert
+        await expect(expand).toHaveAttribute('aria-expanded', 'false');
+        await expect(row.locator('input, select')).toHaveCount(0);
+        await expect(
+          row.getByRole('button', { name: 'Details: Grace Bravo', exact: true }),
+        ).toHaveCount(0);
+        await expect(address).toHaveText('Main Street 1, 93077 Bad Abbach');
+        const nameBounds = (await row.getByText('Grace Bravo', { exact: true }).boundingBox())!;
+        const addressBounds = (await address.boundingBox())!;
+        expect(nameBounds.x + nameBounds.width).toBeLessThanOrEqual(addressBounds.x);
+        expect(Math.max(nameBounds.y, addressBounds.y)).toBeLessThan(
+          Math.min(nameBounds.y + nameBounds.height, addressBounds.y + addressBounds.height),
+        );
+        const group = slotCell(page, 'admin-slot-2').getByTestId('booking-checkbox-group');
+        const separators = group.getByRole('separator');
+        await expect(separators).toHaveCount(2);
+        const groupBounds = (await group.boundingBox())!;
+        const alignmentTolerance_px = 1;
+        for (const separator of await separators.all()) {
+          const bounds = (await separator.boundingBox())!;
+          expect(
+            Math.abs(bounds.x + bounds.width / 2 - groupBounds.x - groupBounds.width / 2),
+          ).toBeLessThanOrEqual(alignmentTolerance_px);
+        }
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+        // Act
+        await expand.focus();
+        await page.keyboard.press('Enter');
+        // Assert
+        const collapse = row.getByRole('button', { name: 'Einklappen: Grace Bravo', exact: true });
+        await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+        await expect(collapse).toBeFocused();
+        await expect(
+          row.getByLabel('Geplante Uhrzeit: Grace Bravo', { exact: true }),
+        ).toBeEditable();
+        // Act
+        await page.keyboard.press('Shift+Tab');
+        // Assert
+        const checkbox = bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace');
+        await expect(checkbox).toBeFocused();
+        // Act
+        await page.keyboard.press('Space');
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 1);
+        await expect(checkbox).toBeChecked();
+        await expect(checkbox).toBeFocused();
+        const oldRow = slotCell(page, 'admin-slot-1').getByRole('group', {
+          name: 'Grace Bravo',
+          exact: true,
+        });
+        await expect(
+          oldRow.getByRole('button', { name: 'Aufklappen: Grace Bravo', exact: true }),
+        ).toHaveAttribute('aria-expanded', 'false');
+        await expect(oldRow.locator('input, select')).toHaveCount(0);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+      },
+    );
+  }
+
+  for (const recovery of ['retry', 'restore'] as const) {
+    adminTest(
+      `popup slot editing retains capacity, stacked approval and saved state through failed save ${recovery}`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        const scenario = assignedGraceScenario();
+        scenario.config.max_time_slots = 1;
+        await adminBackend({ action: 'reset', scenario });
+        await openAssignment(page);
+        const origin = slotCell(page, 'admin-slot-3').getByRole('group', {
+          name: 'Ada Alpha',
+          exact: true,
+        });
+        await origin.getByRole('button', { name: 'Details: Ada Alpha', exact: true }).click();
+        const details = page.getByTestId('booking-details');
+        const chooser = details.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true });
+        const approval = page.getByRole('dialog', {
+          name: 'Bestätigung erforderlich',
+          exact: true,
+        });
+        const unsaved = details.getByRole('group', {
+          name: 'Nicht gespeichert: Ada Alpha',
+          exact: true,
+        });
+        // Assert
+        await expect(chooser).toHaveValue('admin-slot-3');
+        await expect(chooser.locator('option[value="admin-slot-1"]')).toHaveJSProperty(
+          'disabled',
+          true,
+        );
+        await expect(chooser.locator('option[value="admin-slot-1"]')).toContainText('Voll');
+        await expect(chooser.locator('option[value="admin-slot-2"]')).toHaveJSProperty(
+          'disabled',
+          false,
+        );
+        // Act
+        await chooser.focus();
+        // Assert
+        await expect(chooser).toBeFocused();
+        // Act
+        await chooser.selectOption('admin-slot-2');
+        // Assert
+        await expect(approval).toContainText('Bestätigung als gesendet markiert');
+        await expect(chooser).toHaveValue('admin-slot-3');
+        // Act
+        await page.keyboard.press('Escape');
+        // Assert
+        await expect(approval).toHaveCount(0);
+        await expect(details).toBeVisible();
+        await expect(chooser).toBeFocused();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+        // Act
+        await adminBackend({
+          action: 'fail',
+          failure: { stage: 'assignment', outcome: 503, once: true },
+        });
+        await chooser.selectOption('admin-slot-2');
+        await page.getByTestId('confirm-dialog-confirm').press('Enter');
+        await startImmediateSave(page);
+        // Assert
+        await expect(
+          unsaved.getByRole('button', { name: 'Erneut versuchen', exact: true }),
+        ).toBeVisible();
+        await expect(chooser).toBeDisabled();
+        await expect(chooser).toHaveValue('admin-slot-3');
+        await expect(details.getByTestId('confirmation-status')).toHaveText(
+          'Als gesendet markiert',
+        );
+        await expectAppointmentCopies(
+          page,
+          'admin-booking-ada',
+          'Donnerstag 05.12.2030 um 20:00 Uhr',
+        );
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
+        // Act
+        await unsaved
+          .getByRole('button', {
+            name: recovery === 'retry' ? 'Erneut versuchen' : 'Gespeicherten Wert wiederherstellen',
+            exact: true,
+          })
+          .click();
+        if (recovery === 'retry') {
+          // Assert
+          await expect(approval).toContainText('Bestätigung als gesendet markiert');
+          expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
+          // Act
+          await page.getByTestId('confirm-dialog-confirm').press('Enter');
+          await startImmediateSave(page);
+        }
+        // Assert
+        const savedSlotId = recovery === 'retry' ? 'admin-slot-2' : 'admin-slot-3';
+        await expectSavedAssignment('admin-booking-ada', savedSlotId, recovery === 'retry' ? 2 : 1);
+        await expect(chooser).toHaveValue(savedSlotId);
+        await expect(chooser).toBeEnabled();
+        await expect(details.getByTestId('confirmation-status')).toHaveText(
+          recovery === 'retry' ? 'Bestätigung ausstehend' : 'Als gesendet markiert',
+        );
+        expect(await hasUnsavedWarning(page)).toBe(false);
+        // Act
+        await page.keyboard.press('Escape');
+        // Assert
+        await expect(details).toBeHidden();
+        if (recovery === 'retry') await expect(origin).toBeFocused();
+        else
+          await expect(
+            origin.getByRole('button', { name: 'Details: Ada Alpha', exact: true }),
+          ).toBeFocused();
+        // Act
+        await reloadAssignment(page);
+        const reloaded = await openBookingDetails(page, 'admin-booking-ada');
+        // Assert
+        await expect(
+          reloaded.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true }),
+        ).toHaveValue(savedSlotId);
+        expect(
+          (await adminBackend({ action: 'snapshot' })).bookings[0].confirmation?.confirmation_sent,
+        ).toBe(recovery !== 'retry');
+      },
+    );
+  }
+
   adminTest(
     'saved routes independently disclose unique visits, local minute order, full addresses and mismatched optional details through reload',
     async ({ page, adminBackend, isMobile }) => {
@@ -659,7 +917,7 @@ adminTest.describe('Persistent assignment', () => {
       const order = ['admin-booking-ada', 'admin-booking-grace', 'admin-booking-linus'];
       for (const reload of [false, true]) {
         // Act
-        if (reload) await page.reload();
+        if (reload) await reloadAssignment(page);
         // Assert
         for (const route of [todayRoute, tomorrowRoute])
           await expect(route).not.toHaveAttribute('open');
@@ -723,7 +981,10 @@ adminTest.describe('Persistent assignment', () => {
         await expect(details).toContainText('Keine Zeitfenster gewählt');
         await expect(details).toContainText('Long Village Street 12a');
         await expect(details).toContainText('Very helpful');
-        await expect(details.locator('input, select, textarea')).toHaveCount(0);
+        await expect(details.locator('input, textarea')).toHaveCount(0);
+        await expect(
+          details.getByRole('combobox', { name: 'Zeitslot: Linus Charlie', exact: true }),
+        ).toBeEnabled();
         // Act
         await details.getByRole('button', { name: 'Schließen', exact: true }).click();
         // Assert
@@ -826,7 +1087,7 @@ adminTest.describe('Persistent assignment', () => {
           .getByTestId('route-appointment'),
       ).toHaveText('Donnerstag 05.12.2030 um 21:00 Uhr');
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       await todayRoute.locator('summary').click();
       // Assert
       await expectRouteOrder(todayRoute, savedOrder);
@@ -839,7 +1100,7 @@ adminTest.describe('Persistent assignment', () => {
       await expectRouteOrder(todayRoute, ['admin-booking-linus', 'admin-booking-ada']);
       await expectRouteOrder(tomorrowRoute, ['admin-booking-grace']);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(todayRoute.locator('summary')).toHaveText('Besuche: 2');
       await expect(tomorrowRoute.locator('summary')).toHaveText('Besuche: 1');
@@ -856,12 +1117,17 @@ adminTest.describe('Persistent assignment', () => {
       const scenario = teamAssignmentScenario();
       scenario.bookings[1].confirmation = null;
       scenario.bookings[0].confirmation!.assigned_team = scenario.teams[1];
+      scenario.timeSlots[2].start = scenario.timeSlots[1].start;
+      scenario.timeSlots[2].end = scenario.timeSlots[1].end;
       scenario.bookings[2].confirmation = {
         ...scenario.bookings[0].confirmation!,
         id: 903,
         documentId: 'admin-confirmation-linus',
+        assigned_time_slot: scenario.timeSlots[0],
+        assigned_time_slot_overwrite: scenario.timeSlots[1].start,
         confirmation_sent: false,
       };
+      scenario.teams.reverse();
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
       const select = graceTeam(page, 'admin-slot-2');
@@ -872,12 +1138,32 @@ adminTest.describe('Persistent assignment', () => {
           .locator('optgroup')
           .evaluateAll((groups) => groups.map((group) => group.getAttribute('label'))),
       ).toEqual(['2030-12-05', '2030-12-07']);
-      await expect(select.locator('option[value="team-today"]')).toHaveText('Today · Besuche: 2');
-      await expect(select.locator('option[value="team-tomorrow"]')).toHaveText(
-        'Tomorrow · Besuche: 0',
-      );
+      await expect(select.locator('optgroup option')).toHaveText([
+        'Today · Besuche: 2 · Frei in diesem Zeitslot',
+        'Anderer Tag: Later · Besuche: 0 · Frei in diesem Zeitslot',
+        'Anderer Tag: Tomorrow · Besuche: 0 · Frei in diesem Zeitslot',
+      ]);
+      expect(
+        await dayGroup(page, '2030-12-07')
+          .getByTestId('team-card')
+          .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-team-id'))),
+      ).toEqual(['team-later', 'team-tomorrow']);
+      await expect(
+        slotCell(page, 'admin-slot-3')
+          .getByRole('combobox', { name: 'Team: Zoe Delta', exact: true })
+          .locator('option[value="team-today"]'),
+      ).toHaveText('Today · Besuche: 2 · Belegt in diesem Zeitslot');
+      await expect(
+        slotCell(page, 'admin-slot-1')
+          .getByRole('combobox', { name: 'Team: Zoe Delta', exact: true })
+          .locator('option[value="team-today"]'),
+      ).toHaveText('Today · Besuche: 2 · Belegt in diesem Zeitslot');
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).not.toBeChecked();
       await adminBackend({ action: 'hold-assignment' });
+      const independentTeam = slotCell(page, 'admin-slot-1').getByRole('combobox', {
+        name: 'Team: Zoe Delta',
+        exact: true,
+      });
       // Act
       await select.focus();
       await select.selectOption('team-today');
@@ -888,18 +1174,15 @@ adminTest.describe('Persistent assignment', () => {
       try {
         // Assert
         await expect(select).toHaveValue('');
-        await expect(select.locator('option[value="team-today"]')).toHaveText('Today · Besuche: 2');
+        await expect(select.locator('option[value="team-today"]')).toHaveText(
+          'Today · Besuche: 2 · Frei in diesem Zeitslot',
+        );
         await expectSchedulingLocked(page, 'admin-booking-grace');
         await expect(
           bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace'),
         ).not.toBeChecked();
         await expectAppointmentCopies(page, 'admin-booking-grace', 'Kein Termin zugewiesen');
-        await expect(
-          slotCell(page, 'admin-slot-1').getByRole('combobox', {
-            name: 'Team: Zoe Delta',
-            exact: true,
-          }),
-        ).toBeEnabled();
+        await expect(independentTeam).toBeEnabled();
         expect(await hasUnsavedWarning(page)).toBe(true);
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))[0].body).toEqual({
           data: {
@@ -908,26 +1191,34 @@ adminTest.describe('Persistent assignment', () => {
             assigned_team: 'team-today',
           },
         });
+        // Inspecting the popup deliberately left the saving control; acknowledgment must not steal focus back.
+        await independentTeam.focus();
+        await expect(independentTeam).toBeFocused();
       } finally {
         await adminBackend({ action: 'release-assignment' });
       }
       // Assert
       await expect(select).toHaveValue('team-today');
-      await expect(select).toBeFocused();
+      await expect(independentTeam).toBeFocused();
+      await expect(select).not.toBeFocused();
+      await expandBookingCopies(page, 'admin-booking-grace');
       await expect(graceTeam(page, 'admin-slot-1')).toHaveValue('');
       await expect(select.locator('option[value="team-today"]')).toHaveText(
         'Today · Besuche: 3 · Aktuelles Team',
       );
-      for (const summary of await bookingCopies(page, 'admin-booking-grace')
-        .getByTestId('effective-appointment')
-        .all()) {
-        await expect(summary).toHaveText(
-          'Termin: Donnerstag 05.12.2030 um 19:00 Uhr · Team: Today (2030-12-05)',
-        );
-      }
+      await expect(
+        slotCell(page, 'admin-slot-2')
+          .getByRole('combobox', { name: 'Team: Zoe Delta', exact: true })
+          .locator('option[value="team-today"]'),
+      ).toHaveText('Today · Besuche: 3 · Belegt in diesem Zeitslot');
+      await expectAppointmentCopies(
+        page,
+        'admin-booking-grace',
+        'Donnerstag 05.12.2030 um 19:00 Uhr · Team: Today (2030-12-05)',
+      );
       expect(await hasUnsavedWarning(page)).toBe(false);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(select).toHaveValue('team-today');
       await expect(select.locator('option[value="team-today"]')).toHaveText(
@@ -1001,13 +1292,12 @@ adminTest.describe('Persistent assignment', () => {
           confirmation_sent: false,
         });
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(select).toHaveValue('team-tomorrow');
         await expect(graceTeam(page, 'admin-slot-1')).toHaveValue('');
-        const summary = bookingCopies(page, 'admin-booking-grace')
-          .getByTestId('effective-appointment')
-          .first();
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        const summary = details.getByTestId('effective-appointment');
         await expect(summary).toContainText(
           override === null ? '05.12.2030 um 18:00' : '08.12.2030 um 21:45',
         );
@@ -1048,16 +1338,17 @@ adminTest.describe('Persistent assignment', () => {
           ...scenario.bookings[1].confirmation,
           assigned_team: scenario.teams[0],
         });
-        for (const status of await bookingCopies(page, 'admin-booking-grace')
-          .getByTestId('confirmation-status')
-          .all())
-          await expect(status).toHaveText('Als gesendet markiert');
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        await expect(details.getByTestId('confirmation-status')).toHaveText(
+          'Als gesendet markiert',
+        );
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(select).toHaveValue('team-later');
+        await openBookingDetails(page, 'admin-booking-grace');
         await expect(
-          bookingCopies(page, 'admin-booking-grace').getByTestId('effective-appointment').first(),
+          page.getByTestId('booking-details').getByTestId('effective-appointment'),
         ).toContainText('Team: Later (2030-12-05)');
       },
     );
@@ -1086,9 +1377,13 @@ adminTest.describe('Persistent assignment', () => {
           name: 'Bestätigung erforderlich',
           exact: true,
         });
-        for (const copy of await bookingCopies(page, 'admin-booking-grace')
-          .getByRole('combobox', { name: 'Team: Grace Bravo', exact: true })
-          .all())
+        const copies = bookingCopies(page, 'admin-booking-grace');
+        const teamSelects = copies.getByRole('combobox', {
+          name: 'Team: Grace Bravo',
+          exact: true,
+        });
+        await expect(teamSelects).toHaveCount(await copies.count());
+        for (const copy of await teamSelects.all())
           await expect(copy.locator('option[data-remove-team]')).toHaveText(removalLabel);
         // Act
         await graceTeam(page, 'admin-slot-2').selectOption('');
@@ -1171,7 +1466,7 @@ adminTest.describe('Persistent assignment', () => {
         expect(assignmentRequests(saved)).toHaveLength(1);
         expect(await hasUnsavedWarning(page)).toBe(false);
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
         await expect(select).toHaveValue('');
@@ -1224,10 +1519,12 @@ adminTest.describe('Persistent assignment', () => {
       // Assert
       await expect(select).toHaveCount(0);
       await expect(
-        row.getByRole('combobox', { name: 'Zeitslot: Linus Charlie', exact: true }),
+        row.getByLabel('Geplante Uhrzeit: Linus Charlie', { exact: true }),
       ).toBeFocused();
-      await expect(row.getByTestId('effective-appointment')).toHaveText(
-        'Termin: Donnerstag 05.12.2030 um 19:15 Uhr',
+      await expectAppointmentCopies(
+        page,
+        'admin-booking-linus',
+        'Donnerstag 05.12.2030 um 19:15 Uhr',
       );
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-linus')).toBeChecked();
       const saved = await adminBackend({ action: 'snapshot' });
@@ -1386,7 +1683,7 @@ adminTest.describe('Persistent assignment', () => {
       });
       expect(await hasUnsavedWarning(page)).toBe(false);
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
       await expect(select).toHaveValue('');
@@ -1406,8 +1703,11 @@ adminTest.describe('Persistent assignment', () => {
       scenario.bookings[1].confirmation!.confirmation_sent = true;
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
-      const status = bookingCopies(page, 'admin-booking-grace').getByTestId('confirmation-status');
-      const pending = page.getByRole('button', { name: /Bestätigung ausstehend:/ });
+      const status = page.getByTestId('booking-details').getByTestId('confirmation-status');
+      const pending = page.getByRole('button', {
+        name: /Bestätigung ausstehend:/,
+        includeHidden: true,
+      });
       await expect(pending).toContainText(': 0');
       // Act
       await graceTime(page).fill('19:15');
@@ -1416,7 +1716,9 @@ adminTest.describe('Persistent assignment', () => {
       // Act
       await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
       // Assert
-      for (const cue of await status.all()) await expect(cue).toHaveText('Als gesendet markiert');
+      await openBookingDetails(page, 'admin-booking-grace');
+      await expect(status).toHaveText('Als gesendet markiert');
+      await closeBookingDetails(page);
       expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(0);
       // Act
       await graceTime(page).fill('19:15');
@@ -1428,25 +1730,25 @@ adminTest.describe('Persistent assignment', () => {
         .toBe(1);
       try {
         // Assert
-        for (const cue of await status.all()) await expect(cue).toHaveText('Als gesendet markiert');
+        await openBookingDetails(page, 'admin-booking-grace');
+        await expect(status).toHaveText('Als gesendet markiert');
         await expect(pending).toContainText(': 0');
       } finally {
         await adminBackend({ action: 'release-assignment' });
       }
       // Assert
       await expect(pending).toContainText(': 1');
-      for (const cue of await status.all()) await expect(cue).toHaveText('Bestätigung ausstehend');
+      await expect(status).toHaveText('Bestätigung ausstehend');
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(pending).toContainText(': 1');
-      for (const cue of await status.all()) await expect(cue).toHaveText('Bestätigung ausstehend');
+      await openBookingDetails(page, 'admin-booking-grace');
+      await expect(status).toHaveText('Bestätigung ausstehend');
       // Act
       await followInternalLink(
         page,
-        bookingCopies(page, 'admin-booking-grace')
-          .getByRole('link', { name: 'Bestätigung vorbereiten' })
-          .first(),
+        page.getByTestId('booking-details').getByRole('link', { name: 'Bestätigung vorbereiten' }),
       );
       // Assert
       await expect(page).toHaveURL(/\/admin\/send-emails\?bookingId=admin-booking-grace$/);
@@ -1472,7 +1774,8 @@ adminTest.describe('Persistent assignment', () => {
       scenario.bookings[1].time_slots = [scenario.timeSlots[0]];
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
-      const graceChooser = slotCell(page, 'admin-slot-1').getByRole('combobox', {
+      const details = await openBookingDetails(page, 'admin-booking-grace');
+      const graceChooser = details.getByRole('combobox', {
         name: 'Zeitslot: Grace Bravo',
         exact: true,
       });
@@ -1503,28 +1806,38 @@ adminTest.describe('Persistent assignment', () => {
         ).not.toBeChecked();
         await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toHaveCount(0);
         await expect(
-          page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ }),
+          page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/, includeHidden: true }),
         ).toContainText(': 0');
         await expectSchedulingLocked(page, 'admin-booking-grace');
       } finally {
         await adminBackend({ action: 'release-assignment' });
       }
       await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
+      await expect(graceChooser).toHaveValue('admin-slot-3');
+      await closeBookingDetails(page);
+      await expandBookingCopies(page, 'admin-booking-grace');
       for (const slotId of ['admin-slot-1', 'admin-slot-3']) {
+        await slotCell(page, slotId)
+          .getByRole('button', { name: 'Details: Grace Bravo', exact: true })
+          .click();
         await expect(
-          slotCell(page, slotId).getByRole('combobox', {
+          page.getByTestId('booking-details').getByRole('combobox', {
             name: 'Zeitslot: Grace Bravo',
             exact: true,
           }),
         ).toHaveValue('admin-slot-3');
+        await closeBookingDetails(page);
       }
       await expect(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ })).toContainText(
         ': 1',
       );
       // Act
-      await page.reload();
+      await reloadAssignment(page);
       await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
-      const optionalChooser = supplementary.getByRole('combobox', {
+      await supplementary
+        .getByRole('button', { name: 'Details: Linus Charlie', exact: true })
+        .click();
+      const optionalChooser = page.getByTestId('booking-details').getByRole('combobox', {
         name: 'Zeitslot: Linus Charlie',
         exact: true,
       });
@@ -1532,25 +1845,26 @@ adminTest.describe('Persistent assignment', () => {
       await startImmediateSave(page);
       // Assert
       await expectSavedAssignment('admin-booking-linus', 'admin-slot-2', 2);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(
-        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }),
+        page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/, includeHidden: true }),
       ).toContainText('1 · davon unzugewiesen: 0');
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toBeChecked();
-      // Act
-      await supplementary
-        .getByRole('button', { name: 'Details: Linus Charlie', exact: true })
-        .click();
       // Assert
       await expect(page.getByRole('dialog')).toContainText('Keine Zeitfenster gewählt');
       // Act
       await page.getByRole('button', { name: 'Schließen', exact: true }).click();
-      await page.reload();
+      await reloadAssignment(page);
       // Assert
       await expect(supplementary).not.toHaveAttribute('open');
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toBeChecked();
       // Act
       await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
+      await supplementary
+        .getByRole('button', { name: 'Details: Linus Charlie', exact: true })
+        .click();
       await adminBackend({ action: 'hold-assignment' });
       await optionalChooser.selectOption('');
       await startImmediateSave(page);
@@ -1562,20 +1876,21 @@ adminTest.describe('Persistent assignment', () => {
         await expect(optionalChooser).toHaveValue('admin-slot-2');
         await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toBeChecked();
         await expect(
-          page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }),
+          page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/, includeHidden: true }),
         ).toContainText('1 · davon unzugewiesen: 0');
         await expectSchedulingLocked(page, 'admin-booking-linus');
       } finally {
         await adminBackend({ action: 'release-assignment' });
       }
       await expectSavedAssignment('admin-booking-linus', null, 3);
+      await expect(optionalChooser).toHaveValue('');
       await expect(
-        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }),
+        page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/, includeHidden: true }),
       ).toContainText('1 · davon unzugewiesen: 1');
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-linus')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ })).toContainText(
-        ': 1',
-      );
+      await expect(
+        page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/, includeHidden: true }),
+      ).toContainText(': 1');
     },
   );
 
@@ -1613,11 +1928,10 @@ adminTest.describe('Persistent assignment', () => {
             .toBe(1);
           await expectSchedulingLocked(page, 'admin-booking-grace');
         }
+        if (control === 'followup') await openBookingDetails(page, 'admin-booking-ada');
         const exitLink =
           control === 'followup'
-            ? bookingCopies(page, 'admin-booking-ada')
-                .getByRole('link', { name: linkName, exact: true })
-                .first()
+            ? page.getByTestId('booking-details').getByRole('link', { name: linkName, exact: true })
             : page.getByRole('link', { name: linkName, exact: true });
         const dialogs: string[] = [];
         let approveExit = false;
@@ -1641,14 +1955,20 @@ adminTest.describe('Persistent assignment', () => {
             await expect(graceTime(page)).toHaveValue('');
           } else await savedSelection.not.toBeChecked();
           await expect(
-            page.getByRole('group', { name: 'Nicht gespeichert: Grace Bravo', exact: true }),
+            page.getByRole('group', {
+              name: 'Nicht gespeichert: Grace Bravo',
+              exact: true,
+              includeHidden: true,
+            }),
           ).toBeVisible();
           expect(await hasUnsavedWarning(page)).toBe(true);
           expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(
             state === 'unfinished' ? 0 : 1,
           );
           if (state === 'failed')
-            await expect(page.getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+            await expect(
+              page.getByRole('button', { name: 'Erneut versuchen', includeHidden: true }),
+            ).toBeVisible();
           // Act
           approveExit = true;
           await followInternalLink(page, exitLink);
@@ -1898,9 +2218,12 @@ adminTest.describe('Persistent assignment', () => {
         '[data-booking-id="admin-booking-ada"]',
       );
       await expect(adaElsewhere).toHaveClass(/text-gray-400/);
-      await expect(adaElsewhere.locator('label > span')).toHaveClass(/line-through/);
+      await expect(adaElsewhere.getByText('Ada Alpha', { exact: true })).toHaveClass(
+        /line-through/,
+      );
       if (!isMobile) {
         await adaElsewhere.hover();
+        await expect(bookingCopies(page, 'admin-booking-ada')).toHaveCount(3);
         for (const item of await page.locator('[data-booking-id="admin-booking-ada"]').all())
           await expect(item).toHaveClass(/bg-blue-50/);
       }
@@ -1977,7 +2300,7 @@ adminTest.describe('Persistent assignment', () => {
       expect(await page.content()).not.toContain(jwt);
       expect(await page.evaluate(() => document.cookie)).not.toContain(jwt);
       expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(jwt);
-      await page.reload();
+      await reloadAssignment(page);
       await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
     },
@@ -2013,9 +2336,11 @@ adminTest.describe('Persistent assignment', () => {
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeDisabled();
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeEnabled();
       await expect(page.getByTestId('autosave-success')).toBeVisible();
+      await expandBookingCopies(page, 'admin-booking-grace');
       await bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace').click();
       await startImmediateSave(page);
       await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expandBookingCopies(page, 'admin-booking-grace');
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeEnabled();
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-zoe')).toBeDisabled();
@@ -2027,7 +2352,7 @@ adminTest.describe('Persistent assignment', () => {
       expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))[2].body).toEqual({
         data: { booking: 'admin-booking-grace', assigned_time_slot: null },
       });
-      await page.reload();
+      await reloadAssignment(page);
       for (const slotId of ['admin-slot-1', 'admin-slot-2', 'admin-slot-3'])
         await expect(bookingCheckbox(page, slotId, 'admin-booking-grace')).not.toBeChecked();
     },
@@ -2083,7 +2408,7 @@ adminTest.describe('Persistent assignment', () => {
           outcome === 'approve' ? 'admin-slot-1' : 'admin-slot-3',
         );
         if (outcome !== 'failure') {
-          await page.reload();
+          await reloadAssignment(page);
           await expect(
             bookingCheckbox(
               page,
@@ -2127,7 +2452,9 @@ adminTest.describe('Persistent assignment', () => {
         await expect(unsaved).toContainText('Team danach: Today');
         await expectSchedulingLocked(page, 'admin-booking-grace');
         await expect(select).toHaveValue('');
-        await expect(select.locator('option[value="team-today"]')).toHaveText('Today · Besuche: 0');
+        await expect(select.locator('option[value="team-today"]')).toHaveText(
+          'Today · Besuche: 0 · Frei in diesem Zeitslot',
+        );
         expect((await adminBackend({ action: 'snapshot' })).bookings[1].confirmation).toBeNull();
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
         expect(await hasUnsavedWarning(page)).toBe(true);
@@ -2148,7 +2475,9 @@ adminTest.describe('Persistent assignment', () => {
         await expect(select).toHaveValue(recovery === 'retry' ? 'team-today' : '');
         await expect(select).toBeEnabled();
         await expect(select.locator('option[value="team-today"]')).toHaveText(
-          recovery === 'retry' ? 'Today · Besuche: 1 · Aktuelles Team' : 'Today · Besuche: 0',
+          recovery === 'retry'
+            ? 'Today · Besuche: 1 · Aktuelles Team'
+            : 'Today · Besuche: 0 · Frei in diesem Zeitslot',
         );
         if (recovery === 'retry') await expect(page.getByTestId('autosave-success')).toBeVisible();
         await expect(page.getByTestId('autosave-error')).toBeHidden();
@@ -2166,7 +2495,7 @@ adminTest.describe('Persistent assignment', () => {
             },
           });
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(select).toHaveValue(recovery === 'retry' ? 'team-today' : '');
         const checkbox = expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace'));
@@ -2260,7 +2589,7 @@ adminTest.describe('Persistent assignment', () => {
           recovery !== 'retry approve',
         );
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(input).toHaveValue(recovery === 'retry approve' ? '21:15' : '20:00');
       },
@@ -2290,10 +2619,11 @@ adminTest.describe('Persistent assignment', () => {
         await expect(
           bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace'),
         ).not.toBeChecked();
-        for (const chooser of await bookingCopies(page, 'admin-booking-grace')
-          .getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true })
-          .all())
-          await expect(chooser).toHaveValue('admin-slot-1');
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        await expect(
+          details.getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true }),
+        ).toHaveValue('admin-slot-1');
+        await closeBookingDetails(page);
         await expectAppointmentCopies(
           page,
           'admin-booking-grace',
@@ -2308,9 +2638,11 @@ adminTest.describe('Persistent assignment', () => {
         await expect(unsaved).toContainText('18:00');
         await expect(unsaved).toContainText('19:00');
         await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeEnabled();
+        const zoeDetails = await openBookingDetails(page, 'admin-booking-zoe');
         await expect(
-          slotCell(page, 'admin-slot-1').getByRole('combobox', { name: 'Zeitslot: Zoe Delta' }),
+          zoeDetails.getByRole('combobox', { name: 'Zeitslot: Zoe Delta' }),
         ).toBeEnabled();
+        await closeBookingDetails(page);
         // Act
         await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe').click();
         await startImmediateSave(page);
@@ -2323,6 +2655,7 @@ adminTest.describe('Persistent assignment', () => {
         await adminBackend({ action: 'release-assignment' });
       }
       await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expandBookingCopies(page, 'admin-booking-grace');
       await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
       await expect(graceTime(page)).toBeEditable();
       // Act
@@ -2346,11 +2679,12 @@ adminTest.describe('Persistent assignment', () => {
         await adminBackend({ action: 'release-assignment' });
       }
       await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 3);
+      await expandBookingCopies(page, 'admin-booking-grace');
       await expect(page.getByTestId('autosave-success')).toBeVisible();
       expect(await hasUnsavedWarning(page)).toBe(false);
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
       await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
-      await page.reload();
+      await reloadAssignment(page);
       await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
     },
   );
@@ -2370,6 +2704,7 @@ adminTest.describe('Persistent assignment', () => {
       // Assert
       await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
       await expect(page.getByTestId('deadline-gate-warning')).toBeVisible();
+      await expandSchedulingRows(page);
       const team = teamCard(page, 'team-first');
       await expect(team.getByLabel('Teamname: Read-only team', { exact: true })).toHaveValue(
         'Read-only team',
@@ -2381,8 +2716,20 @@ adminTest.describe('Persistent assignment', () => {
       await expect(
         page.getByRole('button', { name: 'Team erstellen: 2030-12-05', exact: true }),
       ).toBeDisabled();
+      await expect(page.getByTestId('booking-checkbox')).toHaveCount(9);
       for (const checkbox of await page.getByTestId('booking-checkbox').all())
         await expect(checkbox).toBeDisabled();
+      const optionalClock = page.getByTestId('optional-bookings').locator('input[type="time"]');
+      await expect(optionalClock).toHaveCount(1);
+      await expect(optionalClock).toBeDisabled();
+      const preferredCopyCount = scenario.bookings.reduce(
+        (count, booking) => count + booking.time_slots.length,
+        0,
+      );
+      const controlsPerPreferredCopy = 2;
+      await expect(page.locator('[data-booking-id] select, input[type="time"]')).toHaveCount(
+        preferredCopyCount * controlsPerPreferredCopy + (await optionalClock.count()),
+      );
       for (const control of await page
         .locator('[data-booking-id] select, input[type="time"]')
         .all())
@@ -2418,7 +2765,10 @@ adminTest.describe('Persistent assignment', () => {
       ]) {
         await expect(details).toContainText(field);
       }
-      await expect(details.locator('input, select, textarea')).toHaveCount(0);
+      await expect(details.locator('input, textarea')).toHaveCount(0);
+      await expect(
+        details.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true }),
+      ).toBeDisabled();
       // Act
       await page.getByRole('button', { name: 'Schließen', exact: true }).click();
       // Assert
@@ -2464,7 +2814,7 @@ adminTest.describe('Persistent assignment', () => {
           200,
           outcome === 'disconnect' ? 0 : 503,
         ]);
-        await page.reload();
+        await reloadAssignment(page);
         await expect(page.getByTestId('time-slot-cell')).toHaveCount(3);
         await expect(page.getByTestId('booking-checkbox-item')).toHaveCount(9);
       },
@@ -2498,7 +2848,7 @@ adminTest.describe('Persistent assignment', () => {
         await startImmediateSave(page);
         await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
         await expect(page.getByTestId('autosave-success')).toBeVisible();
-        await page.reload();
+        await reloadAssignment(page);
         await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace')).toBeChecked();
       },
     );
@@ -2603,6 +2953,7 @@ for (const zone of [
         // Assert
         await expect(select).toHaveValue('team-tomorrow');
         await expect(select).toBeFocused();
+        await expandBookingCopies(page, 'admin-booking-grace');
         await expect(graceTeam(page, 'admin-slot-1')).toHaveValue('');
         await expect(input).toHaveValue(zone.teamRowTime);
         const assigned = await adminBackend({ action: 'snapshot' });
@@ -2651,6 +3002,19 @@ for (const zone of [
         // Act
         await select.focus();
         await select.selectOption('team-later');
+        // Assert
+        await expect(approval).toContainText('Teamtag 2030-12-07');
+        await expect(approval).toContainText('nicht zum Tag des gewählten Zeitslots');
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(3);
+        // Act
+        await page.keyboard.press('Escape');
+        // Assert
+        await expect(select).toHaveValue('team-tomorrow');
+        await expect(select).toBeFocused();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(3);
+        // Act
+        await select.selectOption('team-later');
+        await page.getByTestId('confirm-dialog-confirm').press('Enter');
         await startImmediateSave(page);
         // Assert
         await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2668,22 +3032,36 @@ for (const zone of [
           zone.composedTeamTimestamp,
         );
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(select).toHaveValue('team-later');
         await expect(input).toHaveValue(zone.teamRowTime);
         await expect(select.locator('option[value="team-later"]')).toHaveText(
-          'Later · Besuche: 1 · Aktuelles Team',
+          'Anderer Tag: Later · Besuche: 1 · Aktuelles Team',
         );
         const otherRow = graceTeam(page, 'admin-slot-1');
         await expect(otherRow).toHaveValue('');
         // Act
         await otherRow.focus();
         await otherRow.selectOption('team-later');
+        // Assert
+        await expect(approval).toContainText('Teamtag 2030-12-07');
+        await expect(approval).toContainText('nicht zum Tag des gewählten Zeitslots');
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(4);
+        // Act
+        await page.keyboard.press('Escape');
+        // Assert
+        await expect(otherRow).toHaveValue('');
+        await expect(otherRow).toBeFocused();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(4);
+        // Act
+        await otherRow.selectOption('team-later');
+        await page.getByTestId('confirm-dialog-confirm').press('Enter');
         await startImmediateSave(page);
         // Assert
         await expect(otherRow).toHaveValue('team-later');
         await expect(otherRow).toBeFocused();
+        await expandBookingCopies(page, 'admin-booking-grace');
         await expect(select).toHaveValue('');
         await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
         await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2700,16 +3078,15 @@ for (const zone of [
           assigned_time_slot_overwrite: zone.otherRowTeamTimestamp,
         });
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         // Assert
         await expect(otherRow).toHaveValue('team-later');
         await expect(select).toHaveValue('');
-        for (const summary of await bookingCopies(page, 'admin-booking-grace')
-          .getByTestId('effective-appointment')
-          .all())
-          await expect(summary).toHaveText(
-            `Termin: Samstag 07.12.2030 um ${zone.otherRowTeamTime} Uhr · Team: Later (2030-12-07)`,
-          );
+        await expectAppointmentCopies(
+          page,
+          'admin-booking-grace',
+          `Samstag 07.12.2030 um ${zone.otherRowTeamTime} Uhr · Team: Later (2030-12-07)`,
+        );
       },
     );
 
@@ -2745,11 +3122,12 @@ for (const zone of [
         await expect(input).toHaveValue(zone.overrideTime);
         await expect(copies).toHaveCount(2);
         await expectAppointmentCopies(page, 'admin-booking-grace', zone.overrideAppointment);
-        await expect(copies.getByTestId('original-slot-reference')).toHaveCount(2);
-        for (const reference of await copies.getByTestId('original-slot-reference').all()) {
-          await expect(reference).toContainText(zone.originalDate);
-          await expect(reference).toContainText(zone.originalTime);
-        }
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        const reference = details.getByTestId('original-slot-reference');
+        await expect(reference).toHaveCount(1);
+        await expect(reference).toContainText(zone.originalDate);
+        await expect(reference).toContainText(zone.originalTime);
+        await closeBookingDetails(page);
         await expect(
           slotCell(page, 'admin-slot-1').getByLabel('Geplante Uhrzeit: Zoe Delta', { exact: true }),
         ).toBeDisabled();
@@ -2783,7 +3161,9 @@ for (const zone of [
         await expect(unsaved).toHaveCount(0);
         await expectAppointmentCopies(page, 'admin-booking-grace', zone.editedAppointment);
         // Act
-        await slotCell(page, 'admin-slot-1')
+        await openBookingDetails(page, 'admin-booking-grace');
+        await page
+          .getByTestId('booking-details')
           .getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true })
           .selectOption('admin-slot-2');
         // Assert
@@ -2807,6 +3187,7 @@ for (const zone of [
         await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
         await expect(copies).toHaveCount(3);
         await expectAppointmentCopies(page, 'admin-booking-grace', zone.reassignedAppointment);
+        await closeBookingDetails(page);
         const snapshot = await adminBackend({ action: 'snapshot' });
         expect(assignmentRequests(snapshot)[1].body).toEqual({
           data: {
@@ -2817,7 +3198,7 @@ for (const zone of [
         });
         expect(snapshot.bookings[1].confirmation?.assigned_time_slot_overwrite).toBeNull();
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         await input.focus();
         await input.blur();
         await startImmediateSave(page);
@@ -2826,7 +3207,9 @@ for (const zone of [
         await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(2);
         // Act
-        await slotCell(page, 'admin-slot-2')
+        await openBookingDetails(page, 'admin-booking-grace');
+        await page
+          .getByTestId('booking-details')
           .getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true })
           .selectOption('');
         await startImmediateSave(page);
@@ -2835,7 +3218,7 @@ for (const zone of [
         await expect(copies).toHaveCount(2);
         await expectAppointmentCopies(page, 'admin-booking-grace', 'Kein Termin zugewiesen');
         await expect(input).toBeDisabled();
-        await expect(copies.getByTestId('original-slot-reference')).toHaveCount(0);
+        await expect(reference).toHaveCount(0);
         await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toHaveCount(0);
         const cleared = await adminBackend({ action: 'snapshot' });
         expect(cleared.bookings[1].confirmation?.assigned_time_slot_overwrite).toBeNull();
@@ -2872,8 +3255,10 @@ for (const zone of [
         await expect(input).toBeEditable();
         await expect(input).toHaveValue('');
         await expect(unsaved).toContainText('Uhrzeit noch nicht abgeschlossen');
+        await expect(copies).toHaveCount(3);
         for (const copy of await copies.all()) {
           await expect(copy.getByTestId('booking-checkbox')).toBeDisabled();
+          await expect(copy.getByRole('combobox')).toHaveCount(1);
           for (const chooser of await copy.getByRole('combobox').all())
             await expect(chooser).toBeDisabled();
         }
@@ -2914,12 +3299,14 @@ for (const zone of [
         }
         await expect(unsaved).toHaveCount(0);
         await expectAppointmentCopies(page, 'admin-booking-grace', zone.originalAppointment);
-        await expect(copies.getByTestId('original-slot-reference')).toHaveCount(0);
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        await expect(details.getByTestId('original-slot-reference')).toHaveCount(0);
+        await closeBookingDetails(page);
         const saved = (await adminBackend({ action: 'snapshot' })).bookings[1].confirmation;
         expect(saved?.assigned_time_slot_overwrite).toBeNull();
         expect(saved?.assigned_time_slot?.start).toBe(originalTimestamp);
         // Act
-        await page.reload();
+        await reloadAssignment(page);
         await input.focus();
         await input.blur();
         await input.fill(zone.originalTime);
