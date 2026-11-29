@@ -1,4 +1,10 @@
-import type { AdminBooking, AssignmentPatch, DailyTeam, TimeSlot } from '$lib/types/admin';
+import type {
+  AdminBooking,
+  AssignmentPatch,
+  DailyTeam,
+  PlanningTimeSlot,
+  TimeSlot,
+} from '$lib/types/admin';
 import {
   formatAppointmentTimestamp,
   isAppointmentTimestamp,
@@ -50,22 +56,23 @@ export function countSlotAssignments(assignments: Map<string, string>, slotId: s
 
 export function isSlotAtCapacity(
   assignments: Map<string, string>,
-  slotId: string,
-  maxBookings: number,
+  slot: PlanningTimeSlot,
 ): boolean {
-  return countSlotAssignments(assignments, slotId) >= maxBookings;
+  return countSlotAssignments(assignments, slot.documentId) >= slot.max_bookings;
 }
 
 export function canAssignToSlot(
   bookingId: string,
-  slotId: string | null,
+  slot: PlanningTimeSlot | null | undefined,
   assignments: Map<string, string>,
-  maxBookings: number,
+  allowCapacityOverride: boolean,
 ): boolean {
   // Can always uncheck
-  if (slotId === null || assignments.get(bookingId) === slotId) return true;
+  if (slot === null) return true;
+  if (!slot) return false;
+  if (assignments.get(bookingId) === slot.documentId) return true;
   // Cannot check if at capacity
-  if (isSlotAtCapacity(assignments, slotId, maxBookings)) return false;
+  if (!allowCapacityOverride && isSlotAtCapacity(assignments, slot)) return false;
   // Can check otherwise
   return true;
 }

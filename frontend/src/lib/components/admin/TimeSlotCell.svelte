@@ -12,7 +12,8 @@
    *   {assignments}
    *   {schedulingInputs}
    *   {loadingBookings}
-   *   maxBookings={3}
+   *   {allowCapacityOverride}
+   *   {onCapacityOverride}
    *   {canEdit}
    *   hoveredBookingId={hoveredId}
    *   onAssign={handleAssign}
@@ -26,12 +27,17 @@
    * ```
    */
 
-  import type { AdminBooking, AssignmentInput, DailyTeam, TimeSlot } from '$lib/types/admin';
+  import type {
+    AdminBooking,
+    AssignmentInput,
+    DailyTeam,
+    PlanningTimeSlot,
+  } from '$lib/types/admin';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
 
   interface Props {
     /** Time slot data */
-    timeSlot: TimeSlot;
+    timeSlot: PlanningTimeSlot;
     slotDate?: string;
     teams: DailyTeam[] | null;
     teamCounts: Map<string, number>;
@@ -44,8 +50,8 @@
     schedulingInputs: Map<string, AssignmentInput>;
     /** Set of booking IDs currently being saved */
     loadingBookings: Set<string>;
-    /** Maximum bookings allowed for this slot */
-    maxBookings: number;
+    allowCapacityOverride: boolean;
+    onCapacityOverride: (slotId: string, enabled: boolean) => void;
     /** Whether assignment controls are enabled */
     canEdit: boolean;
     /** Currently hovered booking ID */
@@ -75,7 +81,8 @@
     assignments,
     schedulingInputs,
     loadingBookings,
-    maxBookings,
+    allowCapacityOverride,
+    onCapacityOverride,
     canEdit,
     hoveredBookingId = null,
     onAssign,
@@ -86,7 +93,7 @@
   }: Props = $props();
 
   // Format time slot label
-  function formatTimeSlot(slot: TimeSlot): string {
+  function formatTimeSlot(slot: PlanningTimeSlot): string {
     if (slot.label) {
       return slot.label;
     }
@@ -114,14 +121,15 @@
 
   <BookingCheckboxGroup
     {bookings}
-    timeSlotId={timeSlot.documentId}
+    {timeSlot}
     {slotDate}
     {teams}
     {teamCounts}
     {assignments}
     {schedulingInputs}
     {loadingBookings}
-    {maxBookings}
+    {allowCapacityOverride}
+    {onCapacityOverride}
     {canEdit}
     {hoveredBookingId}
     {onAssign}

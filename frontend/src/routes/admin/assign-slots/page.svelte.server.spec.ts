@@ -5,13 +5,19 @@ import BookingCheckboxGroup from '$lib/components/admin/BookingCheckboxGroup.sve
 import type { AssignmentInput } from '$lib/types/admin';
 import LayoutEditorHarness from '../__mocks__/LayoutEditorHarness.svelte';
 
+const { pageOverrides } = vi.hoisted(() => ({ pageOverrides: [] as Set<string>[] }));
+
 vi.mock('$app/state', () => ({
   navigating: { to: null },
   page: { route: { id: '/admin/assign-slots' } },
 }));
 
 // Grid rendering has its own browser suite; this boundary isolates page SSR state ownership.
-vi.mock('$lib/components/admin/TimeSlotGrid.svelte', () => ({ default: (): void => {} }));
+vi.mock('$lib/components/admin/TimeSlotGrid.svelte', () => ({
+  default: (_internals: unknown, props: { capacityOverrides: Set<string> }): void => {
+    pageOverrides.push(props.capacityOverrides);
+  },
+}));
 
 describe('AssignmentPage SSR', () => {
   it('AssignmentPage_IndependentSSRRequests_Expect_IsolatedImmutablePropsWithoutBrowserTimezoneGuess', () => {
@@ -60,11 +66,13 @@ describe('AssignmentPage SSR', () => {
     };
     const snapshot = structuredClone(firstData);
     const secondSnapshot = structuredClone(secondData);
+    pageOverrides.length = 0;
 
     // Act
-    const first = render(LayoutEditorHarness, {
+    const { body: firstBody } = render(LayoutEditorHarness, {
       props: { data: firstData, wizardProps: null, assignmentProps: { data: firstData } },
     });
+    pageOverrides[0].add('slot-a');
     const second = render(LayoutEditorHarness, {
       props: { data: secondData, wizardProps: null, assignmentProps: { data: secondData } },
     });
@@ -73,19 +81,25 @@ describe('AssignmentPage SSR', () => {
     });
 
     // Assert
-    expect(first.body).toContain('Maximal 1 Buchungen');
-    expect(second.body).toContain('Maximal 2 Buchungen');
-    expect(first.body).toContain('data-testid="planning-deadline-card"');
-    expect(first.body).toContain('data-testid="final-deadline-card"');
-    expect(first.body).toContain('Zeit wird geladen');
-    expect(first.body).not.toContain('abgelaufen');
-    expect(first.body).toContain('Nur-Ansicht-Modus');
-    expect(first.body).toContain('data-testid="deadline-gate-content"');
-    expect(first.body).not.toContain('data-testid="deadline-gate-editable"');
-    expect(first.body).not.toContain('16.11.2026');
+    expect(firstBody).toContain('sind optional.');
+    expect(second.body).toContain('sind optional.');
+    expect(firstBody).not.toContain('Maximal 1 Buchungen');
+    expect(second.body).not.toContain('Maximal 2 Buchungen');
+    expect(firstBody).toContain('data-testid="planning-deadline-card"');
+    expect(firstBody).toContain('data-testid="final-deadline-card"');
+    expect(firstBody).toContain('Zeit wird geladen');
+    expect(firstBody).not.toContain('abgelaufen');
+    expect(firstBody).toContain('Nur-Ansicht-Modus');
+    expect(firstBody).toContain('data-testid="deadline-gate-content"');
+    expect(firstBody).not.toContain('data-testid="deadline-gate-editable"');
+    expect(firstBody).not.toContain('16.11.2026');
     expect(firstData).toEqual(snapshot);
     expect(secondData).toEqual(secondSnapshot);
-    expect(firstAgain.body).toBe(first.body);
+    expect(firstAgain.body).toBe(firstBody);
+    expect(pageOverrides[1].size).toBe(0);
+    expect(pageOverrides[2].size).toBe(0);
+    expect(pageOverrides[1]).not.toBe(pageOverrides[0]);
+    expect(pageOverrides[2]).not.toBe(pageOverrides[1]);
   });
 
   it('BookingCheckboxGroup_IndependentSSRSelections_Expect_OnlyRequestAssignmentsAndCapacityRendered', () => {
@@ -103,17 +117,23 @@ describe('AssignmentPage SSR', () => {
       canEdit: true,
       onShowDetails: (): void => {},
       bookings: [booking],
-      timeSlotId: 'slot-a',
+      timeSlot: {
+        documentId: 'slot-a',
+        start: '2026-12-06T17:00:00Z',
+        end: '2026-12-06T17:30:00Z',
+        max_bookings: 1,
+      },
       assignments: new Map([['booking-a', 'slot-a']]),
       schedulingInputs: new Map<string, AssignmentInput>(),
       loadingBookings: new Set<string>(),
-      maxBookings: 1,
       onAssign: (): void => {},
       onTimeEdit: (): void => {},
       onAssignTeam: (): void => {},
       teams: [],
       teamCounts: new Map<string, number>(),
       onHoverChange: (): void => {},
+      allowCapacityOverride: false,
+      onCapacityOverride: (): void => {},
     };
 
     // Act

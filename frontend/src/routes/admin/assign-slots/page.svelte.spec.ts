@@ -39,6 +39,7 @@ const slot = {
   documentId: 'slot-a',
   start: '2026-12-06T17:00:00Z',
   end: '2026-12-06T17:30:00Z',
+  max_bookings: 1,
 };
 const secondSlot = { ...slot, documentId: 'slot-b', start: '2026-12-06T18:00:00Z' };
 const thirdSlot = { ...slot, documentId: 'slot-c', start: '2026-12-07T17:00:00Z' };
@@ -189,6 +190,37 @@ function confirmedData(): PageData {
     assigned_time_slot: slot,
     confirmation_sent: true,
   };
+  return data;
+}
+
+function setSlotCapacity(data: PageData, maxBookings: number): void {
+  data.timeSlots = data.timeSlots.map((slot) => ({ ...slot, max_bookings: maxBookings }));
+}
+
+function capacityOverrideData(): PageData {
+  const data = confirmedData();
+  data.bookings[0].confirmation!.confirmation_sent = false;
+  data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+  for (const firstName of ['Robin', 'Charlie', 'Other']) {
+    data.bookings.push({
+      ...structuredClone(requestData.bookings[0]),
+      documentId: `booking-${firstName}`,
+      contact_person: {
+        first_name: firstName,
+        last_name: 'Family',
+        email: `${firstName.toLowerCase()}@example.test`,
+      },
+      ...(firstName === 'Other'
+        ? {
+            confirmation: {
+              id: 'confirmation-other',
+              assigned_time_slot: secondSlot,
+              confirmation_sent: false,
+            },
+          }
+        : {}),
+    });
+  }
   return data;
 }
 
@@ -544,7 +576,7 @@ describe('AssignmentPage', () => {
     const data = teamAssignedData(false, null);
     const team = data.teams![0];
     team.date = '2026-12-06';
-    data.config!.max_time_slots = 2;
+    setSlotCapacity(data, 2);
     data.bookings.push({
       ...structuredClone(data.bookings[0]),
       documentId: 'booking-b',
@@ -620,7 +652,7 @@ describe('AssignmentPage', () => {
       // Arrange
       const override = '2026-12-07T20:45:00.000Z';
       const data = teamAssignedData(sent, override);
-      data.config!.max_time_slots = 2;
+      setSlotCapacity(data, 2);
       data.bookings.push({
         ...structuredClone(requestData.bookings[0]),
         documentId: 'booking-b',
@@ -939,7 +971,7 @@ describe('AssignmentPage', () => {
       const editedOverride = new Date(2026, 11, 7, 19, 15).toISOString();
       const data = teamAssignedData(true, override);
       const team = data.teams![0];
-      data.config!.max_time_slots = 2;
+      setSlotCapacity(data, 2);
       data.bookings.push({
         ...structuredClone(data.bookings[0]),
         id: 'booking-b',
@@ -1078,6 +1110,606 @@ describe('AssignmentPage', () => {
       expect(unloadPrevented()).toBe(false);
     },
   );
+
+  it.each(
+    ['checkbox', 'chooser', 'team'].flatMap((control) =>
+      [
+        { globalLimit: 3, capacity: 1, available: false },
+        { globalLimit: 1, capacity: 3, available: true },
+      ].map((scenario) => ({ control, ...scenario })),
+    ),
+  )(
+    'AssignmentPage_Limits%j_Expect_DestinationCapacityAndRetry',
+    async ({ control, globalLimit, capacity, available }) => {
+      // Arrange
+      const data = confirmedData();
+      data.config!.max_time_slots = globalLimit;
+      data.timeSlots[0] = { ...slot, max_bookings: capacity };
+      data.timeSlots[1] = { ...secondSlot, max_bookings: 2 };
+      data.bookings[0].confirmation!.confirmation_sent = false;
+      data.bookings.push({
+        ...structuredClone(data.bookings[0]),
+        documentId: 'booking-b',
+        confirmation: undefined,
+        contact_person: { first_name: 'Robin', last_name: 'Family', email: 'robin@example.com' },
+      });
+      const team = { documentId: 'team-a', name: 'North', date: '2026-12-06' };
+      data.teams = [team];
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(failed())
+        .mockResolvedValueOnce(saved(control === 'team' ? team : null, slot, 'booking-b'));
+      render(AssignmentPage, { data });
+      const firstCell = page.getByTestId('time-slot-cell').nth(0);
+      const secondCell = page.getByTestId('time-slot-cell').nth(1);
+      const robin = firstCell.getByRole('group', { name: 'Robin Family', exact: true });
+      const checkbox = robin.getByRole('checkbox');
+      const teamSelect = robin.getByRole('combobox', { name: 'Team: Robin Family', exact: true });
+
+      // Assert
+      if (available) {
+        await expect.element(checkbox).toBeEnabled();
+        await expect.element(teamSelect).toBeEnabled();
+        await expect.element(firstCell.getByTestId('capacity-warning')).not.toBeInTheDocument();
+      } else {
+        await expect.element(checkbox).toBeDisabled();
+        await expect.element(teamSelect).toBeDisabled();
+        await expect.element(firstCell.getByTestId('capacity-warning')).toHaveTextContent('(1/1)');
+      }
+      await expect
+        .element(secondCell.getByRole('checkbox', { name: 'Robin Family' }))
+        .toBeEnabled();
+      await expect.element(firstCell.getByRole('checkbox', { name: 'Alex Family' })).toBeEnabled();
+      const details = await openBookingDetails('Robin Family', 0);
+      const chooser = details.getByRole('combobox', {
+        name: 'Zeitslot: Robin Family',
+        exact: true,
+      });
+      const options = (chooser.element() as HTMLSelectElement).options;
+      expect(options[1].disabled).toBe(!available);
+      expect(options[2].disabled).toBe(false);
+
+      // Act
+      if (control === 'chooser') {
+        const select = chooser.element() as HTMLSelectElement;
+        select.value = slot.documentId;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+        if (available) {
+          if (control === 'checkbox') await checkbox.click();
+          else await teamSelect.selectOptions(team.documentId);
+        }
+      }
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      if (!available) {
+        expect(fetch).not.toHaveBeenCalled();
+        return;
+      }
+      await expect.element(page.getByTestId('autosave-error')).toHaveTextContent(recoveryMessage);
+
+      // Act
+      await (control === 'chooser' ? details : page)
+        .getByRole('button', { name: 'Erneut versuchen', exact: true })
+        .click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const [, options] of vi.mocked(fetch).mock.calls) {
+        const body = options!.body as FormData;
+        expect(body.get('timeSlotId')).toBe(slot.documentId);
+        expect(body.get('teamId')).toBe(control === 'team' ? team.documentId : null);
+      }
+      if (control === 'chooser') {
+        await expect.element(chooser).toHaveValue(slot.documentId);
+      } else {
+        await expect.element(checkbox).toBeChecked();
+      }
+    },
+  );
+
+  it.each(['checkbox', 'team', 'chooser'] as const)(
+    'AssignmentPage_FullSlotCapacityOverrideVia%s_Expect_ExplicitCheckboxEnablesOnlyDestinationAndFlaggedWrite',
+    async (control) => {
+      // Arrange
+      const data = capacityOverrideData();
+      const team = data.teams![0];
+      vi.mocked(fetch).mockResolvedValueOnce(
+        saved(control === 'team' ? team : null, slot, 'booking-Robin'),
+      );
+      render(AssignmentPage, { data });
+      const cell = page.getByTestId('time-slot-cell').nth(0);
+      const override = cell.getByRole('checkbox', {
+        name: 'Zusätzliche Buchungen erlauben',
+        exact: true,
+      });
+      const robin = cell.getByRole('checkbox', { name: 'Robin Family', exact: true });
+      const otherCell = page.getByTestId('time-slot-cell').nth(1);
+      const otherOverride = otherCell.getByRole('checkbox', {
+        name: 'Zusätzliche Buchungen erlauben',
+        exact: true,
+      });
+
+      // Assert
+      await expect.element(robin).toBeDisabled();
+      await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(1/1)');
+      await expect.element(override).not.toBeChecked();
+      await expect.element(otherOverride).not.toBeChecked();
+
+      // Act
+      await override.click();
+
+      // Assert
+      await expect.element(robin).toBeEnabled();
+      await expect
+        .element(otherCell.getByRole('checkbox', { name: 'Robin Family', exact: true }))
+        .toBeDisabled();
+      await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(1/1)');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(false);
+
+      // Act
+      if (control === 'chooser') {
+        const details = await openBookingDetails('Robin Family', 0);
+        const chooser = details.getByRole('combobox', {
+          name: 'Zeitslot: Robin Family',
+          exact: true,
+        });
+        expect((chooser.element() as HTMLSelectElement).options[2].disabled).toBe(true);
+        await chooser.selectOptions(slot.documentId);
+      } else if (control === 'team') {
+        await cell
+          .getByRole('combobox', { name: 'Team: Robin Family', exact: true })
+          .selectOptions(team.documentId);
+      } else await robin.click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(Object.fromEntries(vi.mocked(fetch).mock.calls[0][1]!.body as FormData)).toEqual({
+        bookingId: 'booking-Robin',
+        timeSlotId: slot.documentId,
+        allow_capacity_override: 'true',
+        ...(control === 'team' ? { teamId: team.documentId } : {}),
+      });
+      await expect.element(robin).toBeChecked();
+      await expect.element(override).toBeChecked();
+      await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(2/1)');
+      if (control === 'chooser') {
+        await page
+          .getByTestId('booking-details')
+          .getByRole('button', { name: 'Schließen', exact: true })
+          .click();
+      }
+
+      // Act
+      await override.click();
+
+      // Assert
+      await expect.element(override).not.toBeChecked();
+      await expect.element(robin).toBeChecked();
+      await expect.element(robin).toBeEnabled();
+      await expect
+        .element(cell.getByRole('checkbox', { name: 'Charlie Family', exact: true }))
+        .toBeDisabled();
+      await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(2/1)');
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['queued', 'approval'] as const)(
+    'AssignmentPage_CapacityOverrideUncheckedDuring%s_Expect_CurrentDispatchGateAndExplicitRetry',
+    async (phase) => {
+      // Arrange
+      const data = capacityOverrideData();
+      const robinBooking = data.bookings.find((booking) => booking.documentId === 'booking-Robin')!;
+      if (phase === 'approval') robinBooking.time_slots = [secondSlot];
+      vi.mocked(fetch).mockResolvedValueOnce(saved(null, slot, 'booking-Robin'));
+      render(AssignmentPage, { data });
+      const cell = page.getByTestId('time-slot-cell').nth(0);
+      const override = cell.getByRole('checkbox', {
+        name: 'Zusätzliche Buchungen erlauben',
+        exact: true,
+      });
+      await override.click();
+      const overrideInput = override.element() as HTMLInputElement;
+      const details = await openBookingDetails('Robin Family', 0);
+      const chooser = details.getByRole('combobox', {
+        name: 'Zeitslot: Robin Family',
+        exact: true,
+      });
+      const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+
+      // Act
+      await chooser.selectOptions(slot.documentId);
+
+      // Assert
+      if (phase === 'approval') {
+        await expect.element(dialog).toHaveTextContent('außerhalb der gewählten Wunschzeiten');
+      }
+      expect(fetch).not.toHaveBeenCalled();
+
+      // Act
+      // Exercise a changed owner value while modal approval or a queued save retains the intent.
+      overrideInput.click();
+      if (phase === 'approval') {
+        await dialog.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      }
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      const pending = details.getByRole('group', {
+        name: 'Nicht gespeichert: Robin Family',
+        exact: true,
+      });
+      await expect.element(pending).toHaveTextContent('Dieser Zeitslot ist voll.');
+      await expect.element(chooser).toHaveValue('');
+      expect(overrideInput.checked).toBe(false);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).not.toHaveBeenCalled();
+      await expect.element(pending).toHaveTextContent('Dieser Zeitslot ist voll.');
+
+      // Act
+      overrideInput.click();
+      await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      if (phase === 'approval') {
+        await expect.element(dialog).toHaveTextContent('außerhalb der gewählten Wunschzeiten');
+        await dialog.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      }
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(
+        (vi.mocked(fetch).mock.calls[0][1]!.body as FormData).get('allow_capacity_override'),
+      ).toBe('true');
+      await expect.element(chooser).toHaveValue(slot.documentId);
+      await expect.element(pending).not.toBeInTheDocument();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('AssignmentPage_CapacityOverrideDisabledAfterWriteFailure_Expect_NoStaleRetryAndCurrentDestinationFlag', async () => {
+    // Arrange
+    const data = capacityOverrideData();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(failed())
+      .mockResolvedValueOnce(saved(null, slot, 'booking-Robin'));
+    render(AssignmentPage, { data });
+    const cell = page.getByTestId('time-slot-cell').nth(0);
+    const override = cell.getByRole('checkbox', {
+      name: 'Zusätzliche Buchungen erlauben',
+      exact: true,
+    });
+    const robin = cell.getByRole('checkbox', { name: 'Robin Family', exact: true });
+    const pending = page.getByRole('group', {
+      name: 'Nicht gespeichert: Robin Family',
+      exact: true,
+    });
+
+    // Act
+    await override.click();
+    await robin.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(pending).toHaveTextContent(recoveryMessage);
+    expect(
+      (vi.mocked(fetch).mock.calls[0][1]!.body as FormData).get('allow_capacity_override'),
+    ).toBe('true');
+
+    // Act
+    await override.click();
+    await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(pending).toHaveTextContent('Dieser Zeitslot ist voll.');
+    expect(fetch).toHaveBeenCalledOnce();
+    await expect.element(robin).not.toBeChecked();
+
+    // Act
+    await override.click();
+    await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(
+      (vi.mocked(fetch).mock.calls[1][1]!.body as FormData).get('allow_capacity_override'),
+    ).toBe('true');
+    await expect.element(robin).toBeChecked();
+    await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(2/1)');
+  });
+
+  it('AssignmentPage_CapacityOverrideAfterOccupancyDrops_Expect_ActiveControlRetainedAndUncheckedNormalWrite', async () => {
+    // Arrange
+    const data = capacityOverrideData();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(saved(null, null))
+      .mockResolvedValueOnce(saved(null, slot));
+    render(AssignmentPage, { data });
+    const cell = page.getByTestId('time-slot-cell').nth(0);
+    const override = cell.getByRole('checkbox', {
+      name: 'Zusätzliche Buchungen erlauben',
+      exact: true,
+    });
+    const alex = cell.getByRole('checkbox', { name: 'Alex Family', exact: true });
+
+    // Act
+    await override.click();
+    await alex.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(alex).not.toBeChecked();
+    await expect.element(override).toBeChecked();
+    await expect.element(override).toBeEnabled();
+    expect(cell.getByTestId('capacity-warning').all()).toHaveLength(0);
+    expect(
+      (vi.mocked(fetch).mock.calls[0][1]!.body as FormData).has('allow_capacity_override'),
+    ).toBe(false);
+
+    // Act
+    await override.click();
+
+    // Assert
+    expect(override.all()).toHaveLength(0);
+    await expect.element(alex).toBeEnabled();
+
+    // Act
+    await alex.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(alex).toBeChecked();
+    await expect.element(override).not.toBeChecked();
+    await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(1/1)');
+    expect(
+      (vi.mocked(fetch).mock.calls[1][1]!.body as FormData).has('allow_capacity_override'),
+    ).toBe(false);
+  });
+
+  it.each(['other destination', 'team only', 'time only'] as const)(
+    'AssignmentPage_ActiveCapacityOverrideWith%s_Expect_RequestFlagOmittedOutsideChangedOverriddenDestination',
+    async (change) => {
+      // Arrange
+      const data = capacityOverrideData();
+      data.timeSlots[1].max_bookings = 2;
+      const team = data.teams![0];
+      const editedAppointment = new Date(slot.start);
+      editedAppointment.setHours(19, 15, 0, 0);
+      vi.mocked(fetch).mockResolvedValueOnce(
+        change === 'other destination'
+          ? saved(null, secondSlot, 'booking-Robin')
+          : saved(
+              change === 'team only' ? team : null,
+              slot,
+              'booking-a',
+              false,
+              change === 'time only' ? editedAppointment.toISOString() : null,
+            ),
+      );
+      render(AssignmentPage, { data });
+      const cell = page.getByTestId('time-slot-cell').nth(0);
+      const override = cell.getByRole('checkbox', {
+        name: 'Zusätzliche Buchungen erlauben',
+        exact: true,
+      });
+      await override.click();
+
+      // Act
+      if (change === 'other destination') {
+        await page
+          .getByTestId('time-slot-cell')
+          .nth(1)
+          .getByRole('checkbox', { name: 'Robin Family', exact: true })
+          .click();
+      } else if (change === 'team only') {
+        await cell
+          .getByRole('combobox', { name: 'Team: Alex Family', exact: true })
+          .selectOptions(team.documentId);
+      } else {
+        changeTime(
+          cell
+            .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+            .element() as HTMLInputElement,
+          '19:15',
+          'change',
+        );
+      }
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
+      expect(body.has('allow_capacity_override')).toBe(false);
+      await expect.element(override).toBeChecked();
+      if (change === 'other destination') {
+        expect(body.get('timeSlotId')).toBe(secondSlot.documentId);
+        await expect
+          .element(
+            page
+              .getByTestId('time-slot-cell')
+              .nth(1)
+              .getByRole('checkbox', { name: 'Robin Family', exact: true }),
+          )
+          .toBeChecked();
+      } else {
+        expect(body.has('timeSlotId')).toBe(false);
+        if (change === 'team only') {
+          expect(body.get('teamId')).toBe(team.documentId);
+          await expect
+            .element(cell.getByRole('combobox', { name: 'Team: Alex Family', exact: true }))
+            .toHaveValue(team.documentId);
+        } else {
+          expect(body.get('assigned_time_slot_overwrite')).toBe(
+            JSON.stringify(editedAppointment.toISOString()),
+          );
+          await expect
+            .element(cell.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }))
+            .toHaveValue('19:15');
+        }
+      }
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('AssignmentPage_CapacityOverrideRemount_Expect_UncheckedNewInstanceWithoutRemovingSavedOverCapacityBookings', async () => {
+    // Arrange
+    const data = capacityOverrideData();
+    data.bookings.find((booking) => booking.documentId === 'booking-Robin')!.confirmation = {
+      id: 'confirmation-robin',
+      assigned_time_slot: slot,
+      confirmation_sent: false,
+    };
+    const snapshot = structuredClone(data);
+    const view = render(AssignmentPage, { data });
+    const cell = page.getByTestId('time-slot-cell').nth(0);
+    const override = cell.getByRole('checkbox', {
+      name: 'Zusätzliche Buchungen erlauben',
+      exact: true,
+    });
+    const charlie = cell.getByRole('checkbox', { name: 'Charlie Family', exact: true });
+
+    // Act
+    await override.click();
+
+    // Assert
+    await expect.element(override).toBeChecked();
+    await expect.element(charlie).toBeEnabled();
+
+    // Act
+    await view.unmount();
+    render(AssignmentPage, { data: structuredClone(data) });
+
+    // Assert
+    await expect.element(override).not.toBeChecked();
+    await expect.element(charlie).toBeDisabled();
+    for (const name of ['Alex Family', 'Robin Family']) {
+      const current = cell.getByRole('checkbox', { name, exact: true });
+      await expect.element(current).toBeChecked();
+      await expect.element(current).toBeEnabled();
+    }
+    await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(2/1)');
+    expect(data).toEqual(snapshot);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it.each(['deadline', 'bookings', 'slots'] as const)(
+    'AssignmentPage_CapacityOverrideWith%sGate_Expect_DisabledControlAndNoBypass',
+    async (gate) => {
+      // Arrange
+      const data = capacityOverrideData();
+      if (gate === 'deadline') data.config!.route_planning_deadline = '2026-12-01T00:00:00Z';
+      if (gate === 'bookings') data.bookingsError = 'Booking inventory unavailable';
+      if (gate === 'slots') data.error = 'Slot inventory unavailable';
+      render(AssignmentPage, { data });
+      const cell = page.getByTestId('time-slot-cell').nth(0);
+      const override = cell.getByRole('checkbox', {
+        name: 'Zusätzliche Buchungen erlauben',
+        exact: true,
+      });
+
+      // Assert
+      await expect.element(override).toBeDisabled();
+
+      // Act
+      const input = override.element() as HTMLInputElement;
+      input.checked = true;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      await expect.element(override).not.toBeChecked();
+      await expect
+        .element(cell.getByRole('checkbox', { name: 'Robin Family', exact: true }))
+        .toBeDisabled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
+  it('AssignmentPage_DestinationFillsBeforeRetry_Expect_RetainedFailedIntentWithoutAnotherWrite', async () => {
+    // Arrange
+    const data = confirmedData();
+    setSlotCapacity(data, 2);
+    data.bookings[0].confirmation!.confirmation_sent = false;
+    for (const firstName of ['Robin', 'Charlie']) {
+      data.bookings.push({
+        ...structuredClone(requestData.bookings[0]),
+        documentId: `booking-${firstName}`,
+        contact_person: {
+          first_name: firstName,
+          last_name: 'Family',
+          email: `${firstName}@example.test`,
+        },
+      });
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(failed())
+      .mockResolvedValueOnce(saved(null, slot, 'booking-Charlie'))
+      .mockResolvedValueOnce(saved(null, slot, 'booking-Robin'));
+    render(AssignmentPage, { data });
+    const cell = page.getByTestId('time-slot-cell').nth(0);
+    const robin = cell.getByRole('checkbox', { name: 'Robin Family', exact: true });
+    const charlie = cell.getByRole('checkbox', { name: 'Charlie Family', exact: true });
+
+    // Act
+    await robin.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(page.getByTestId('autosave-error')).toHaveTextContent(recoveryMessage);
+    await expect.element(robin).not.toBeChecked();
+
+    // Act
+    await charlie.click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(charlie).toBeChecked();
+    await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(2/2)');
+
+    // Act
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect.element(robin).not.toBeChecked();
+    await expect.element(charlie).toBeChecked();
+    await expect
+      .element(page.getByRole('group', { name: 'Nicht gespeichert: Robin Family', exact: true }))
+      .toHaveTextContent('Dieser Zeitslot ist voll.');
+    expect(unloadPrevented()).toBe(true);
+
+    // Act
+    await cell
+      .getByRole('checkbox', { name: 'Zusätzliche Buchungen erlauben', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const writes = vi.mocked(fetch).mock.calls.map(([, options]) => options!.body as FormData);
+    expect(writes.map((body) => body.get('allow_capacity_override'))).toEqual([null, null, 'true']);
+    await expect.element(robin).toBeChecked();
+    await expect.element(charlie).toBeChecked();
+    await expect.element(cell.getByTestId('capacity-warning')).toHaveTextContent('(3/2)');
+    expect(unloadPrevented()).toBe(false);
+  });
 
   it.each([true, false])(
     'AssignmentPage_TimeAcknowledgmentCatalogContainsTeam%s_Expect_AuthoritativeTeamReplacementWithoutMembershipReplay',
@@ -2291,7 +2923,7 @@ describe('AssignmentPage', () => {
   it('AssignmentPage_HeldSchedulingWrite_Expect_AllCopiesLockedAndOtherBookingSavesIndependently', async () => {
     // Arrange
     const data = confirmedData();
-    data.config!.max_time_slots = 2;
+    setSlotCapacity(data, 2);
     data.bookings[0].confirmation!.confirmation_sent = false;
     data.bookings.push({
       ...structuredClone(data.bookings[0]),
@@ -2651,7 +3283,7 @@ describe('AssignmentPage', () => {
           ? (await openBookingDetails('Alex Family', 2)).getByRole('combobox', {
               name: /^Zeitslot:/,
             })
-          : source.getByRole('checkbox');
+          : source.getByTestId('booking-checkbox');
       await expect.element(origin).toBeInTheDocument();
       (origin.element() as HTMLElement).focus();
       await expect.element(origin).toHaveFocus();
@@ -2714,7 +3346,7 @@ describe('AssignmentPage', () => {
           ? (await openBookingDetails('Alex Family', 0)).getByRole('combobox', {
               name: /^Zeitslot:/,
             })
-          : source.getByRole('checkbox');
+          : source.getByTestId('booking-checkbox');
       (origin.element() as HTMLElement).focus();
       await expect.element(origin).toHaveFocus();
 
@@ -2771,7 +3403,7 @@ describe('AssignmentPage', () => {
       // Arrange
       const data = confirmedData();
       data.bookings[0].confirmation!.confirmation_sent = false;
-      data.config!.max_time_slots = 2;
+      setSlotCapacity(data, 2);
       data.bookings.push({
         ...structuredClone(requestData.bookings[0]),
         documentId: 'booking-b',
@@ -2785,7 +3417,7 @@ describe('AssignmentPage', () => {
         .getByTestId('time-slot-cell')
         .nth(0)
         .getByRole('group', { name: 'Alex Family', exact: true });
-      const origin = source.getByRole('checkbox');
+      const origin = source.getByTestId('booking-checkbox');
       const target = page
         .getByTestId('time-slot-cell')
         .nth(1)
@@ -2830,7 +3462,7 @@ describe('AssignmentPage', () => {
     async (phase) => {
       // Arrange
       const data = assignedOnlyData(false, [slot, secondSlot]);
-      data.config!.max_time_slots = 2;
+      setSlotCapacity(data, 2);
       data.bookings.push({
         ...structuredClone(requestData.bookings[0]),
         documentId: 'booking-b',
@@ -2863,8 +3495,8 @@ describe('AssignmentPage', () => {
 
       // Assert
       await expect.element(source.getByTestId('booking-checkbox-item')).toBeInTheDocument();
-      await expect.element(source.getByRole('checkbox')).toBeChecked();
-      await expect.element(source.getByRole('checkbox')).toBeDisabled();
+      await expect.element(source.getByTestId('booking-checkbox')).toBeChecked();
+      await expect.element(source.getByTestId('booking-checkbox')).toBeDisabled();
       if (phase === 'before removal') await expect.element(next).toHaveFocus();
 
       // Act
@@ -3132,7 +3764,7 @@ describe('AssignmentPage', () => {
   it('AssignmentPage_OptionalBookings_Expect_CollapsedTotalAndUnassignedCountsWithoutExceptionApproval', async () => {
     // Arrange
     const data = structuredClone(requestData);
-    data.config!.max_time_slots = 2;
+    setSlotCapacity(data, 2);
     data.bookings[0].time_slots = [];
     vi.mocked(fetch)
       .mockResolvedValueOnce(saved(null, 'slot-a'))
@@ -4049,7 +4681,7 @@ describe('AssignmentPage', () => {
   it('AssignmentPage_PartialFailure_Expect_RetryOnlyFailedBookingAndRetainSuccess', async () => {
     // Arrange
     const data = structuredClone(requestData);
-    data.config!.max_time_slots = 2;
+    setSlotCapacity(data, 2);
     data.bookings.push({
       ...structuredClone(data.bookings[0]),
       documentId: 'booking-b',

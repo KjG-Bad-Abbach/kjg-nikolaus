@@ -123,7 +123,7 @@ describe('Assignment mutation boundaries', () => {
         data: {
           start: `2026-12-06T${hour}:00:00.000Z`,
           end: `2026-12-06T${hour}:30:00.000Z`,
-          max_bookings: 99,
+          max_bookings: 2,
         },
       });
       slots.push(slot.documentId);
@@ -304,13 +304,20 @@ describe('Assignment mutation boundaries', () => {
 
   it.each(
     (['create', 'update'] as const).flatMap((action) =>
-      ['slotless', 'clearSlot', 'removeWithClear', 'removeWithOverride', 'missing', 'invalid'].map(
-        (intent) => ({ action, intent })
+      [false, true].flatMap((allowCapacityOverride) =>
+        [
+          'slotless',
+          'clearSlot',
+          'removeWithClear',
+          'removeWithOverride',
+          'missing',
+          'invalid',
+        ].map((intent) => ({ action, intent, allowCapacityOverride }))
       )
     )
   )(
-    'Allocation($action)_Invalid($intent)_Expect_RejectionWithoutWrites',
-    async ({ action, intent }) => {
+    'Allocation($action)_Invalid($intent)_CapacityOverride($allowCapacityOverride)_Expect_RejectionWithoutWrites',
+    async ({ action, intent, allowCapacityOverride }) => {
       // Arrange
       const id = await confirmation(bookings[0], intent === 'slotless' ? null : slots[0], true);
       const patches = {
@@ -329,6 +336,7 @@ describe('Assignment mutation boundaries', () => {
         action,
         {
           ...(action === 'create' ? { booking: bookings[0] } : {}),
+          allow_capacity_override: allowCapacityOverride,
           ...patches[intent],
         },
         id
@@ -383,7 +391,7 @@ describe('Assignment mutation boundaries', () => {
         [undefined, 'api-token', 401],
         [{ id: 42, role: { type: 'admin' } }, 'admin', 401],
       ] as const) {
-        const ctx = context(action, {}, id);
+        const ctx = context(action, { allow_capacity_override: true }, id);
         ctx.state = { user, auth: { strategy: { name: strategy } } };
         const body = vi.fn(() => {
           throw new Error('Protected body read');
@@ -402,17 +410,27 @@ describe('Assignment mutation boundaries', () => {
 
   it.each(
     (['create', 'update'] as const).flatMap((action) =>
-      [false, true].map((customization) => ({ action, customization }))
+      [false, true].flatMap((customization) =>
+        [false, true].map((allowCapacityOverride) => ({
+          action,
+          customization,
+          allowCapacityOverride,
+        }))
+      )
     )
   )(
-    '$action_DeadlineBoundary_Customization_$customization_Expect_StrictlyAfterDeadlineOnly',
-    async ({ action, customization }) => {
+    'Assignment($action)_DeadlineBoundary_Customization($customization)_CapacityOverride($allowCapacityOverride)_Expect_StrictlyAfterDeadlineOnly',
+    async ({ action, customization, allowCapacityOverride }) => {
       // Arrange
       const id = await confirmation(bookings[0], null);
       const patch = customization
         ? { additional_hint_text: 'Updated hint' }
         : { assigned_time_slot: slots[0] };
-      const data = { ...patch, ...(action === 'create' ? { booking: bookings[0] } : {}) };
+      const data = {
+        ...patch,
+        ...(action === 'create' ? { booking: bookings[0] } : {}),
+        allow_capacity_override: allowCapacityOverride,
+      };
       const original = await readState();
       for (const offset_ms of [-86400000, -1, 0, 1]) {
         vi.setSystemTime(Date.parse(deadline) + offset_ms);
@@ -480,9 +498,9 @@ describe('Assignment mutation boundaries', () => {
   it.each([
     ['missing', undefined, undefined],
     ['failure', new Error('SQL secret JWT body'), 'Error'],
-    ['invalidCapacity', undefined, undefined],
+    ['invalidPreferenceLimit', undefined, undefined],
   ] as const)(
-    'Create_Config_%s_Expect_ActionableFailureWithoutMutation',
+    'Create_Config_%s_Expect_SafeOutcomeIndependentOfPreferenceLimit',
     async (scenario, error, classification) => {
       // Arrange
       let failure: ReturnType<typeof vi.spyOn> | undefined;
@@ -493,7 +511,7 @@ describe('Assignment mutation boundaries', () => {
       let logCalls: typeof logError.mock.calls;
       try {
         if (scenario === 'missing') await app.documents(configUid).delete({ documentId: configId });
-        if (scenario === 'invalidCapacity')
+        if (scenario === 'invalidPreferenceLimit')
           await app.db.query(configUid).update({
             where: { documentId: configId },
             data: { max_time_slots: 0 },
@@ -513,8 +531,15 @@ describe('Assignment mutation boundaries', () => {
         logError.mockRestore();
       }
       // Assert
-      expect(ctx.status).toBe(scenario === 'failure' ? 500 : 400);
-      expect(result.error.message).toMatch(/configuration|reload.*retry/i);
+      if (scenario === 'invalidPreferenceLimit') {
+        expect(ctx.status).toBe(201);
+        expect(result.data.assigned_time_slot.documentId).toBe(slots[0]);
+        expect(await app.documents(historyUid).count()).toBe(1);
+      } else {
+        expect(ctx.status).toBe(scenario === 'failure' ? 500 : 400);
+        expect(result.error.message).toMatch(/configuration|reload.*retry/i);
+        expect(await readState()).toEqual(original);
+      }
       expect(JSON.stringify(result)).not.toMatch(/SQL|secret|JWT|body/);
       if (classification) {
         expect(logCalls).toEqual([['Admin assignment failed: create/Error']]);
@@ -522,7 +547,6 @@ describe('Assignment mutation boundaries', () => {
       } else {
         expect(logCalls).toEqual([]);
       }
-      expect(await readState()).toEqual(original);
     }
   );
 
@@ -616,6 +640,231 @@ describe('Assignment mutation boundaries', () => {
     expect(movedBack.data.assigned_time_slot.documentId).toBe(slots[0]);
     expect(await app.documents(historyUid).count()).toBe(6);
   });
+
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [1, 3].map((preferenceCount) => ({ action, preferenceCount }))
+    )
+  )(
+    'Assignment($action)_DifferentSlotCapacities_PreferenceCount($preferenceCount)_Expect_DestinationLimitOnly',
+    async ({ action, preferenceCount }) => {
+      // Arrange
+      await app.documents(configUid).update({
+        documentId: configId,
+        data: { max_time_slots: preferenceCount },
+      });
+      for (const [index, capacity] of [3, 1].entries()) {
+        await app.documents(slotUid).update({
+          documentId: slots[index],
+          data: { max_bookings: capacity },
+        });
+      }
+      await confirmation(bookings[0], slots[0]);
+      await confirmation(bookings[1], slots[1]);
+      const id = action === 'update' ? await confirmation(bookings[2], null) : undefined;
+      const identity = action === 'create' ? { booking: bookings[2] } : {};
+      const original = await readState();
+      const ctx = context(action, { ...identity, assigned_time_slot: slots[1] }, id);
+      // Act
+      const rejected = await invoke(action, ctx);
+      const afterRejection = await readState();
+      const saved = await mutate(action, { ...identity, assigned_time_slot: slots[0] }, id);
+      // Assert
+      expect(ctx.status).toBe(409);
+      expect(rejected.error.message).toMatch(/full.*another slot/i);
+      expect(afterRejection).toEqual(original);
+      expect(saved.data).toMatchObject({ assigned_time_slot: { documentId: slots[0] } });
+      expect(
+        await app.documents(bookingUid).count({
+          filters: { confirmation: { assigned_time_slot: { documentId: slots[0] } } },
+        })
+      ).toBe(2);
+      expect(await app.documents(historyUid).count()).toBe(1);
+    }
+  );
+
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [1, 2, null, 0, -1].map((capacity) => ({ action, capacity }))
+    )
+  )(
+    'Assignment($action)_FullOverfullOrInvalidSlot_Capacity($capacity)_Expect_UnchangedSlotEditsAndUnassignment',
+    async ({ action, capacity }) => {
+      // Arrange
+      await app.db
+        .connection('time_slots')
+        .where({ document_id: slots[0] })
+        .update({ max_bookings: capacity });
+      const id = await confirmation(bookings[0], slots[0], true);
+      await confirmation(bookings[1], slots[0]);
+      const identity = action === 'create' ? { booking: bookings[0] } : {};
+      const original = await readState();
+      // Act
+      const unchanged = await mutate(action, { ...identity, assigned_time_slot: slots[0] }, id);
+      const afterUnchanged = await readState();
+      const edited = await mutate(
+        action,
+        {
+          ...identity,
+          assigned_team: teams[0],
+          assigned_time_slot_overwrite: '2026-12-08T19:30:00.000Z',
+          additional_hint_text: 'Updated at capacity',
+        },
+        id
+      );
+      const removed = await mutate(action, { ...identity, assigned_time_slot: null }, id);
+      const state = await readState();
+      // Assert
+      expect(unchanged.data).toMatchObject({
+        assigned_time_slot: { documentId: slots[0] },
+        confirmation_sent: true,
+      });
+      expect(afterUnchanged).toEqual(original);
+      expect(edited.data).toMatchObject({
+        assigned_time_slot: { documentId: slots[0] },
+        assigned_team: { documentId: teams[0] },
+        assigned_time_slot_overwrite: '2026-12-08T19:30:00.000Z',
+        additional_hint_text: 'Updated at capacity',
+        confirmation_sent: false,
+      });
+      expect(removed.data).toMatchObject({
+        assigned_time_slot: null,
+        assigned_team: null,
+        assigned_time_slot_overwrite: null,
+      });
+      expect(state.history).toHaveLength(2);
+      expect(state.confirmations.find((record) => record.documentId !== id)).toEqual(
+        original.confirmations.find((record) => record.documentId !== id)
+      );
+    }
+  );
+
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [false, true].flatMap((allowCapacityOverride) =>
+        [undefined, null, 0, -1, 1.5, '2', NaN, Infinity].map((capacity) => ({
+          action,
+          capacity,
+          allowCapacityOverride,
+        }))
+      )
+    )
+  )(
+    'Assignment($action)_InvalidDestinationCapacity($capacity)_CapacityOverride($allowCapacityOverride)_Expect_UnavailableInventoryWithoutWrites',
+    async ({ action, capacity, allowCapacityOverride }) => {
+      // Arrange
+      const id = action === 'update' ? await confirmation(bookings[0], slots[0], true) : undefined;
+      const slot = await app.documents(slotUid).findOne({ documentId: slots[1] });
+      const original = await readState();
+      const invalidInventory = vi.spyOn(app.documents(slotUid), 'findOne').mockResolvedValueOnce({
+        ...slot,
+        max_bookings: capacity,
+      } as typeof slot);
+      const ctx = context(
+        action,
+        {
+          ...(action === 'create' ? { booking: bookings[0] } : {}),
+          assigned_time_slot: slots[1],
+          allow_capacity_override: allowCapacityOverride,
+          additional_hint_text: 'Must not persist',
+        },
+        id
+      );
+      // Act
+      let result: any;
+      try {
+        result = await invoke(action, ctx);
+      } finally {
+        invalidInventory.mockRestore();
+      }
+      // Assert
+      expect(ctx.status).toBe(400);
+      expect(result.error.message).toMatch(/capacity.*unavailable.*administrator/i);
+      expect(await readState()).toEqual(original);
+    }
+  );
+
+  it.each(
+    (['create', 'update'] as const).flatMap((action) =>
+      [undefined, false, true].map((allowCapacityOverride) => ({ action, allowCapacityOverride }))
+    )
+  )(
+    'Assignment($action)_ExplicitCapacityOverride($allowCapacityOverride)_Expect_RequestOnlyDestinationException',
+    async ({ action, allowCapacityOverride }) => {
+      // Arrange
+      for (const slot of slots) {
+        await app.documents(slotUid).update({ documentId: slot, data: { max_bookings: 1 } });
+      }
+      await confirmation(bookings[0], slots[0]);
+      await confirmation(bookings[1], slots[1]);
+      const id = action === 'update' ? await confirmation(bookings[2], null) : undefined;
+      const identity = action === 'create' ? { booking: bookings[2] } : {};
+      const original = await readState();
+      const limits = await app.documents(slotUid).findMany({ sort: 'id:asc' });
+      const write = vi.spyOn(app.documents(confirmationUid), action);
+      const ctx = context(
+        action,
+        {
+          ...identity,
+          assigned_time_slot: slots[0],
+          ...(allowCapacityOverride === undefined
+            ? {}
+            : { allow_capacity_override: allowCapacityOverride }),
+        },
+        id
+      );
+      // Act
+      let saved: any;
+      let writes: typeof write.mock.calls;
+      try {
+        saved = await invoke(action, ctx);
+      } finally {
+        writes = write.mock.calls.slice();
+        write.mockRestore();
+      }
+      const state = await readState();
+      // Assert
+      if (allowCapacityOverride !== true) {
+        expect(ctx.status).toBe(409);
+        expect(saved.error.message).toMatch(/full.*another slot/i);
+        expect(state).toEqual(original);
+        expect(writes).toHaveLength(0);
+      } else {
+        expect(ctx.status).toBe(action === 'create' ? 201 : 200);
+        expect(saved.data).toMatchObject({ assigned_time_slot: { documentId: slots[0] } });
+        expect(saved.data).not.toHaveProperty('allow_capacity_override');
+        expect(writes).toHaveLength(1);
+        expect(writes[0][0].data).not.toHaveProperty('allow_capacity_override');
+        expect(state.history).toHaveLength(1);
+        expect(state.history[0].change.before).not.toHaveProperty('allow_capacity_override');
+        expect(state.history[0].change.after).not.toHaveProperty('allow_capacity_override');
+        expect(state.confirmations.every((record) => !('allow_capacity_override' in record))).toBe(
+          true
+        );
+        expect(await app.documents(slotUid).findMany({ sort: 'id:asc' })).toEqual(limits);
+        // Act
+        const repeated = await mutate(
+          'update',
+          { assigned_time_slot: slots[0], allow_capacity_override: true },
+          saved.data.documentId
+        );
+        // Assert
+        expect(repeated).toEqual(saved);
+        expect(await readState()).toEqual(state);
+        const otherSlot = context(
+          'update',
+          { assigned_time_slot: slots[1] },
+          saved.data.documentId
+        );
+        // Act
+        const rejected = await invoke('update', otherSlot);
+        // Assert
+        expect(otherSlot.status).toBe(409);
+        expect(rejected.error.message).toMatch(/full.*another slot/i);
+        expect(await readState()).toEqual(state);
+      }
+    }
+  );
 
   it('Create_DetachedNativeConfirmation_Expect_NotCountedAsBookingOccupancy', async () => {
     // Arrange
@@ -822,7 +1071,7 @@ describe('Assignment mutation boundaries', () => {
     'IdenticalAssignment($action)_Sent($sent)_Expect_RetainedAllocationOverrideAndNoAudit',
     async ({ action, sent }) => {
       // Arrange
-      await app.documents(configUid).update({ documentId: configId, data: { max_time_slots: 1 } });
+      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
       const id = await confirmation(bookings[0], slots[0], sent);
       await app.documents(confirmationUid).update({
         documentId: id,
@@ -964,12 +1213,15 @@ describe('Assignment mutation boundaries', () => {
           ['assigned_time_slot_overwrite', 'After sunset'],
           ['assigned_time_slot_overwrite', '2026-12-06T18:30'],
           ['assigned_time_slot_overwrite', '2026-02-30T18:30:00Z'],
+          ...[undefined, null, 0, 1, 'true', 'false', {}, []].map(
+            (value) => ['allow_capacity_override', value] as const
+          ),
         ] as const
       ).map(([field, value]) => ({ action, field, value }))
     ),
     { action: 'update' as const, field: 'booking', value: 'another-booking' },
   ])(
-    '$action_ProtectedField_$field_Expect_NoRetargetSpoofOrCustomizationBypass',
+    'Assignment($action)_InvalidField($field)_Expect_NoRetargetSpoofOrCustomizationBypass',
     async ({ action, field, value }) => {
       // Arrange
       const id = await confirmation(bookings[0], slots[0], true);
@@ -978,6 +1230,7 @@ describe('Assignment mutation boundaries', () => {
         action,
         {
           assigned_time_slot: slots[1],
+          allow_capacity_override: true,
           ...(action === 'create' ? { booking: bookings[0] } : {}),
           [field]: field === 'booking' ? bookings[1] : value,
         },
@@ -1042,7 +1295,7 @@ describe('Assignment mutation boundaries', () => {
     '$action_CustomizationPatch_Nullable_$nullable_Expect_OmittedValuesRetainedNullClearedAndAtomicAudit',
     async ({ action, nullable }) => {
       // Arrange
-      await app.documents(configUid).update({ documentId: configId, data: { max_time_slots: 1 } });
+      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
       const id = await confirmation(bookings[0], slots[0], true);
       if (nullable) {
         await app.documents(confirmationUid).update({
@@ -1270,7 +1523,7 @@ describe('Assignment mutation boundaries', () => {
     'Create_ConcurrentSameBooking_%s_Expect_SerializedIdentityAndCapacity',
     async (sameBooking) => {
       // Arrange
-      await app.documents(configUid).update({ documentId: configId, data: { max_time_slots: 1 } });
+      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
       // Act
       const results = await Promise.all([
         mutate('create', {

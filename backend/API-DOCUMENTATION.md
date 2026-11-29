@@ -99,7 +99,10 @@ Create requires `booking`; update derives the booking from the confirmation and 
 }
 ```
 
-Only `assigned_time_slot`, `assigned_team`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted besides create's booking identity.
+Only `assigned_time_slot`, `assigned_team`, `assigned_time_slot_overwrite`, and `additional_hint_text` are accepted as saved fields besides create's booking identity.
+The optional boolean `allow_capacity_override` is a request-only control in the same `data` object, not a saved confirmation field.
+`true` allows an authenticated administrator to exceed the destination slot's occupancy cap for that request; omitted or `false` enforces the cap, and other value types return 400.
+It does not bypass valid slot capacity, authentication, the planning deadline or other assignment validation.
 `assigned_time_slot_overwrite` accepts an ISO timestamp with seconds, an explicit `Z` or numeric UTC offset, and at most millisecond precision, or `null` to clear it.
 Saves normalize timestamps to canonical UTC ISO strings; timezone-less input, empty strings, impossible calendar dates and free text are rejected.
 `additional_hint_text` accepts plain strings, not HTML, blocks, or `null`; `""` clears the hint.
@@ -145,8 +148,11 @@ To unassign a slot and clear its override together:
 
 Both endpoints call the [transactional mutation owner](src/api/booking-confirmation/services/assignment.ts).
 It permits writes only strictly after a valid `route_planning_deadline`; at the deadline or with a missing/invalid deadline it fails closed.
-Configuration must also provide a positive integer `max_time_slots`.
-Assignment changes count linked bookings against that per-slot capacity; team membership does not remove the existing slot cap.
+New or changed destination slots must provide a positive integer `max_bookings`.
+Changed slot assignments count linked bookings against that slot's simultaneous visit capacity unless `allow_capacity_override` is explicitly true; team membership does not remove the cap.
+Existing assignments remain removable, and unchanged-slot edits remain allowed when the slot is full or over capacity.
+Missing or invalid stored capacity also does not block unchanged-slot edits or unassignment.
+The global preference setting `max_time_slots` does not supply assignment capacity; see the [limit semantics](../docs/admin-booking-management.md#preference-limits-and-simultaneous-visit-capacity-are-different).
 Create reuses an existing confirmation instead of detaching it through native one-to-one replacement.
 
 A changed slot, override or family hint, including automatic cleanup, commits together with `confirmation_sent: false` and actor/before/after history through the existing booking-history writer.

@@ -15,6 +15,7 @@ const slot = {
   documentId: 'slot-document',
   start: '2026-12-05T23:45:00Z',
   end: '2026-12-06T00:15:00Z',
+  max_bookings: 3,
   available_reservations: 0,
 };
 

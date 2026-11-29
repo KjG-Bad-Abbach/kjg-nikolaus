@@ -33,8 +33,21 @@ function teamAssignmentScenario(): ReturnType<typeof createAdminScenario> {
   return scenario;
 }
 
+function capacityOverrideScenario(): ReturnType<typeof createAdminScenario> {
+  const scenario = teamAssignmentScenario();
+  for (const slot of scenario.timeSlots) slot.max_bookings = 1;
+  return scenario;
+}
+
 function slotCell(page: Page, slotId: string): Locator {
   return page.locator(`[data-testid="time-slot-cell"][data-slot-id="${slotId}"]`);
+}
+
+function capacityOverride(page: Page, slotId: string): Locator {
+  return slotCell(page, slotId).getByRole('checkbox', {
+    name: 'Zusätzliche Buchungen erlauben',
+    exact: true,
+  });
 }
 
 function bookingCheckbox(page: Page, slotId: string, bookingId: string): Locator {
@@ -750,7 +763,7 @@ adminTest.describe('Persistent assignment', () => {
       async ({ page, adminBackend }) => {
         // Arrange
         const scenario = assignedGraceScenario();
-        scenario.config.max_time_slots = 1;
+        scenario.timeSlots[0].max_bookings = 1;
         await adminBackend({ action: 'reset', scenario });
         await openAssignment(page);
         const origin = slotCell(page, 'admin-slot-3').getByRole('group', {
@@ -1313,6 +1326,9 @@ adminTest.describe('Persistent assignment', () => {
         // Arrange
         const scenario = teamAssignmentScenario();
         scenario.teams[0].date = '2030-12-05';
+        scenario.timeSlots[0].max_bookings = 1;
+        if (override !== null)
+          scenario.bookings[0].confirmation!.assigned_time_slot = scenario.timeSlots[0];
         Object.assign(scenario.bookings[1].confirmation!, {
           assigned_team: scenario.teams[1],
           assigned_time_slot_overwrite: override,
@@ -1322,6 +1338,10 @@ adminTest.describe('Persistent assignment', () => {
         await adminBackend({ action: 'reset', scenario });
         await openAssignment(page);
         const select = graceTeam(page, 'admin-slot-1');
+        await expect(slotCell(page, 'admin-slot-1').getByTestId('capacity-warning')).toContainText(
+          override === null ? '(1/1)' : '(2/1)',
+        );
+        await expect(select).toBeEnabled();
         // Act
         await select.focus();
         await select.selectOption('team-later');
@@ -2306,12 +2326,305 @@ adminTest.describe('Persistent assignment', () => {
     },
   );
 
+  for (const editor of ['checkbox', 'team', 'details'] as const) {
+    adminTest(
+      `page-local capacity exception permits ${editor} assignment only in its slot and resets on reload without removing saved visits`,
+      async ({ page, adminBackend }) => {
+        // Arrange
+        await adminBackend({ action: 'reset', scenario: capacityOverrideScenario() });
+        await openAssignment(page);
+        const first = slotCell(page, 'admin-slot-1');
+        const override = capacityOverride(page, 'admin-slot-1');
+        const zoe = bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe');
+        const zoeTeam = first.getByRole('combobox', { name: 'Team: Zoe Delta', exact: true });
+        // Assert
+        await expect(first.getByTestId('capacity-warning')).toContainText('(1/1)');
+        await expect(override).not.toBeChecked();
+        await expect(capacityOverride(page, 'admin-slot-3')).not.toBeChecked();
+        await expect(zoe).toBeDisabled();
+        await expect(zoeTeam).toBeDisabled();
+        // Act
+        const details = await openBookingDetails(page, 'admin-booking-zoe');
+        const chooser = details.getByRole('combobox', { name: 'Zeitslot: Zoe Delta', exact: true });
+        // Assert
+        for (const slotId of ['admin-slot-1', 'admin-slot-3'])
+          await expect(chooser.locator(`option[value="${slotId}"]`)).toHaveJSProperty(
+            'disabled',
+            true,
+          );
+        // Act
+        await closeBookingDetails(page);
+        await override.check();
+        // Assert
+        await expect(zoe).toBeEnabled();
+        await expect(zoeTeam).toBeEnabled();
+        await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-zoe')).toBeDisabled();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+        // Act
+        await openBookingDetails(page, 'admin-booking-zoe');
+        // Assert
+        await expect(chooser.locator('option[value="admin-slot-1"]')).toHaveJSProperty(
+          'disabled',
+          false,
+        );
+        await expect(chooser.locator('option[value="admin-slot-3"]')).toHaveJSProperty(
+          'disabled',
+          true,
+        );
+        // Act
+        if (editor === 'details') await chooser.selectOption('admin-slot-1');
+        else {
+          await closeBookingDetails(page);
+          if (editor === 'team') await zoeTeam.selectOption('team-today');
+          else await zoe.click();
+        }
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-zoe', 'admin-slot-1', 1);
+        // Act
+        if (editor === 'details') {
+          await expect(chooser).toBeEnabled();
+          await closeBookingDetails(page);
+        }
+        // Assert
+        await expect(zoe).toBeChecked();
+        await expect(first.getByTestId('capacity-warning')).toContainText('(2/1)');
+        await expect(override).toBeChecked();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))[0].body).toEqual({
+          data: {
+            booking: 'admin-booking-zoe',
+            assigned_time_slot: 'admin-slot-1',
+            ...(editor === 'team' ? { assigned_team: 'team-today' } : {}),
+            allow_capacity_override: true,
+          },
+        });
+        // Act
+        await override.uncheck();
+        // Assert
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).toBeDisabled();
+        await expect(zoe).toBeChecked();
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+        await expect(first.getByTestId('capacity-warning')).toContainText('(2/1)');
+        // Act
+        await override.check();
+        await zoe.click();
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-zoe', null, 2);
+        // Act
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').click();
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-grace', null, 3);
+        await expect(first.getByTestId('capacity-warning')).toHaveCount(0);
+        await expect(override).toBeVisible();
+        await expect(override).toBeChecked();
+        await expect(override).toBeEnabled();
+        // Act
+        await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').click();
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 4);
+        // Act
+        await zoe.click();
+        await startImmediateSave(page);
+        // Assert
+        await expectSavedAssignment('admin-booking-zoe', 'admin-slot-1', 5);
+        await expect(first.getByTestId('capacity-warning')).toContainText('(2/1)');
+        // Act
+        await reloadAssignment(page);
+        // Assert
+        await expect(override).not.toBeChecked();
+        await expect(first.getByTestId('capacity-warning')).toContainText('(2/1)');
+        await expect(zoe).toBeChecked();
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).toBeChecked();
+        await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).toBeDisabled();
+        expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(5);
+      },
+    );
+  }
+
+  adminTest(
+    'failed over-capacity assignment retries use the current slot checkbox rather than stale override intent',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      await adminBackend({ action: 'reset', scenario: capacityOverrideScenario() });
+      await openAssignment(page);
+      const override = capacityOverride(page, 'admin-slot-1');
+      const zoe = bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe');
+      const unsaved = page.getByRole('group', {
+        name: 'Nicht gespeichert: Zoe Delta',
+        exact: true,
+      });
+      await override.check();
+      await adminBackend({
+        action: 'fail',
+        failure: { stage: 'assignment', outcome: 503, once: true },
+      });
+      // Act
+      await zoe.click();
+      await startImmediateSave(page);
+      // Assert
+      await expect(
+        unsaved.getByRole('button', { name: 'Erneut versuchen', exact: true }),
+      ).toBeVisible();
+      await expect(zoe).not.toBeChecked();
+      await expectSavedAssignment('admin-booking-zoe', null, 1);
+      // Act
+      await override.uncheck();
+      await unsaved.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await startImmediateSave(page);
+      // Assert
+      await expect(unsaved).toContainText('Dieser Zeitslot ist voll.');
+      await expectSavedAssignment('admin-booking-zoe', null, 1);
+      // Act
+      await override.check();
+      await unsaved.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-zoe', 'admin-slot-1', 2);
+      await expect(zoe).toBeChecked();
+      await expect(unsaved).toHaveCount(0);
+      await expect(slotCell(page, 'admin-slot-1').getByTestId('capacity-warning')).toContainText(
+        '(2/1)',
+      );
+      const writes = assignmentRequests(await adminBackend({ action: 'snapshot' }));
+      expect(writes.map(({ status }) => status)).toEqual([503, 201]);
+      for (const { body } of writes)
+        expect(body).toEqual({
+          data: {
+            booking: 'admin-booking-zoe',
+            assigned_time_slot: 'admin-slot-1',
+            allow_capacity_override: true,
+          },
+        });
+    },
+  );
+
+  adminTest(
+    'distinct slot capacities above the preference count remain usable through direct team assignment and the details chooser',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = teamAssignmentScenario();
+      scenario.config.max_time_slots = 1;
+      scenario.timeSlots[0].max_bookings = 1;
+      scenario.timeSlots[1].max_bookings = 3;
+      scenario.timeSlots[2].max_bookings = 2;
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const first = slotCell(page, 'admin-slot-1');
+      const last = slotCell(page, 'admin-slot-3');
+      // Assert
+      await expect(first.getByTestId('capacity-warning')).toContainText('(1/1)');
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeDisabled();
+      await expect(last.getByTestId('capacity-warning')).toHaveCount(0);
+      await expect(graceTeam(page, 'admin-slot-3')).toBeEnabled();
+      // Act
+      await graceTeam(page, 'admin-slot-3').selectOption('team-today');
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-3', 1);
+      await expect(last.getByTestId('capacity-warning')).toContainText('(2/2)');
+      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-zoe')).toBeDisabled();
+      await expect(first.getByTestId('capacity-warning')).toHaveCount(0);
+      // Act
+      const details = await openBookingDetails(page, 'admin-booking-grace');
+      const chooser = details.getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true });
+      // Assert
+      await expect(chooser.locator('option[value="admin-slot-3"]')).toHaveJSProperty(
+        'disabled',
+        false,
+      );
+      // Act
+      await chooser.selectOption('admin-slot-2');
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 2);
+      await expect(chooser).toBeEnabled();
+      await closeBookingDetails(page);
+      // Act
+      const zoeDetails = await openBookingDetails(page, 'admin-booking-zoe');
+      const zoeChooser = zoeDetails.getByRole('combobox', {
+        name: 'Zeitslot: Zoe Delta',
+        exact: true,
+      });
+      // Assert
+      await expect(zoeChooser.locator('option[value="admin-slot-3"]')).toHaveJSProperty(
+        'disabled',
+        false,
+      );
+      // Act
+      await zoeChooser.selectOption('admin-slot-3');
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-zoe', 'admin-slot-3', 3);
+      await expect(last.getByTestId('capacity-warning')).toContainText('(2/2)');
+      await expect(slotCell(page, 'admin-slot-2').getByTestId('capacity-warning')).toHaveCount(0);
+      // Act
+      await reloadAssignment(page);
+      // Assert
+      await expect(bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace')).toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-zoe')).toBeChecked();
+      await expect(last.getByTestId('capacity-warning')).toContainText('(2/2)');
+      expect(
+        assignmentRequests(await adminBackend({ action: 'snapshot' })).map(({ status }) => status),
+      ).toEqual([201, 201, 201]);
+    },
+  );
+
+  adminTest(
+    'overfull saved assignments remain viewable and removable without admitting another booking',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignedGraceScenario();
+      scenario.timeSlots[0].max_bookings = 1;
+      scenario.bookings[0].confirmation!.assigned_time_slot = scenario.timeSlots[0];
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const first = slotCell(page, 'admin-slot-1');
+      // Assert
+      await expect(first.getByTestId('capacity-warning')).toContainText('(2/1)');
+      for (const bookingId of ['admin-booking-ada', 'admin-booking-grace']) {
+        await expect(bookingCheckbox(page, 'admin-slot-1', bookingId)).toBeChecked();
+        await expect(bookingCheckbox(page, 'admin-slot-1', bookingId)).toBeEnabled();
+      }
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeDisabled();
+      // Act
+      const details = await openBookingDetails(page, 'admin-booking-grace');
+      const chooser = details.getByRole('combobox', { name: 'Zeitslot: Grace Bravo', exact: true });
+      // Assert
+      await expect(chooser).toHaveValue('admin-slot-1');
+      await expect(chooser.locator('option[value="admin-slot-1"]')).toHaveJSProperty(
+        'disabled',
+        false,
+      );
+      await expect(chooser.locator('option[value=""]')).toHaveJSProperty('disabled', false);
+      // Act
+      await chooser.selectOption('');
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', null, 1);
+      await expect(chooser).toHaveValue('');
+      await expect(chooser.locator('option[value="admin-slot-1"]')).toHaveJSProperty(
+        'disabled',
+        true,
+      );
+      await expect(first.getByTestId('capacity-warning')).toContainText('(1/1)');
+      // Act
+      await reloadAssignment(page);
+      // Assert
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace')).not.toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-zoe')).toBeDisabled();
+    },
+  );
+
   adminTest(
     'enforces capacity, frees the old slot on reassignment and persists unassignment',
     async ({ page, adminBackend }) => {
       // Arrange
       const scenario = assignmentScenario();
-      scenario.config.max_time_slots = 1;
+      for (const slot of scenario.timeSlots) slot.max_bookings = 1;
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
       // Act

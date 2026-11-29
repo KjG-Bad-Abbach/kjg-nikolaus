@@ -2,9 +2,11 @@ import { page } from 'vitest/browser';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotGrid from './TimeSlotGrid.svelte';
-import type { AdminBooking, AssignmentInput, TeamInput, TimeSlot } from '$lib/types/admin';
+import type { AdminBooking, AssignmentInput, TeamInput, PlanningTimeSlot } from '$lib/types/admin';
 
 const schedulingProps = {
+  capacityOverrides: new Set<string>(),
+  onCapacityOverride: vi.fn(),
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
   onAssignTeam: vi.fn(),
@@ -26,11 +28,17 @@ function useBrowserTimeZone(timeZone: string): void {
   });
 }
 
-const createMockTimeSlot = (id: string, start: string, end: string): TimeSlot => ({
+const createMockTimeSlot = (
+  id: string,
+  start: string,
+  end: string,
+  maxBookings: number,
+): PlanningTimeSlot => ({
   id,
   documentId: id,
   start,
   end,
+  max_bookings: maxBookings,
 });
 
 const createMockBooking = (
@@ -46,17 +54,20 @@ const createMockBooking = (
     last_name: lastName,
     email: `${firstName.toLowerCase()}@example.com`,
   },
-  time_slots: timeSlotIds.map((slotId) =>
-    createMockTimeSlot(slotId, '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-  ),
+  time_slots: timeSlotIds.map((slotId) => ({
+    id: slotId,
+    documentId: slotId,
+    start: '2024-12-05T19:00:00+01:00',
+    end: '2024-12-05T19:30:00+01:00',
+  })),
 });
 
 describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_SavedTeamRoutes_Expect_IndependentCollapsedReadOnlyVisitsAndEmptyOnlyDeletion', async () => {
     // Arrange
     const slots = [
-      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
-      createMockTimeSlot('slot-2', '2026-12-06T19:00:00Z', '2026-12-06T19:30:00Z'),
+      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z', 3),
+      createMockTimeSlot('slot-2', '2026-12-06T19:00:00Z', '2026-12-06T19:30:00Z', 3),
     ];
     const teams = [
       { documentId: 'team-north', name: 'North', date: '2026-12-06' },
@@ -110,7 +121,6 @@ describe('TimeSlotGrid', () => {
         ]),
       ),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       canEdit: false,
       onAssign: vi.fn(),
       onShowDetails,
@@ -198,8 +208,8 @@ describe('TimeSlotGrid', () => {
     // Arrange
     useBrowserTimeZone('America/Los_Angeles');
     const slots = [
-      createMockTimeSlot('slot-1', '2026-12-06T01:00:00Z', '2026-12-06T01:30:00Z'),
-      createMockTimeSlot('slot-2', '2026-12-06T02:00:00Z', '2026-12-06T02:30:00Z'),
+      createMockTimeSlot('slot-1', '2026-12-06T01:00:00Z', '2026-12-06T01:30:00Z', 3),
+      createMockTimeSlot('slot-2', '2026-12-06T02:00:00Z', '2026-12-06T02:30:00Z', 3),
     ];
     const teams = [
       { documentId: 'team-later', name: 'Later', date: '2026-12-07' },
@@ -232,7 +242,6 @@ describe('TimeSlotGrid', () => {
         ['booking-optional', 'slot-2'],
       ]),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       canEdit: true,
       onAssign: vi.fn(),
       onAssignTeam,
@@ -286,8 +295,8 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_SavedExactOccupancy_Expect_OptionalVisitsIncludedSelfAndOtherSlotsExcludedWithoutRestrictingSelection', async () => {
     // Arrange
     const slots = [
-      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
-      createMockTimeSlot('slot-2', '2026-12-06T18:15:00Z', '2026-12-06T18:45:00Z'),
+      createMockTimeSlot('slot-1', '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z', 4),
+      createMockTimeSlot('slot-2', '2026-12-06T18:15:00Z', '2026-12-06T18:45:00Z', 4),
     ];
     const teams = ['Current', 'Busy', 'Free'].map((name) => ({
       documentId: `team-${name.toLowerCase()}`,
@@ -347,7 +356,6 @@ describe('TimeSlotGrid', () => {
         ],
       ]),
       loadingBookings: new Set<string>(),
-      maxBookings: 4,
       canEdit: true,
       onAssign: vi.fn(),
       onAssignTeam,
@@ -405,11 +413,10 @@ describe('TimeSlotGrid', () => {
       // Act
       render(TimeSlotGrid, {
         ...schedulingProps,
-        timeSlots: [createMockTimeSlot('slot', '2026-12-06T00:30:00Z', '2026-12-06T01:00:00Z')],
+        timeSlots: [createMockTimeSlot('slot', '2026-12-06T00:30:00Z', '2026-12-06T01:00:00Z', 2)],
         bookings: [],
         assignments: new Map(),
         loadingBookings: new Set<string>(),
-        maxBookings: 2,
         canEdit: true,
         onAssign: vi.fn(),
         onShowDetails: vi.fn(),
@@ -438,7 +445,7 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_SavedConfirmationWork_Expect_UniquePendingCountConsistentCopiesAndOptionalSlotGuidance', async () => {
     // Arrange
     const timeSlots = ['slot-1', 'slot-2'].map((id) =>
-      createMockTimeSlot(id, '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z'),
+      createMockTimeSlot(id, '2026-12-06T18:00:00Z', '2026-12-06T18:30:00Z', 3),
     );
     const pending = {
       ...createMockBooking('pending', 'Pending', 'Family', ['slot-1', 'slot-2']),
@@ -475,7 +482,6 @@ describe('TimeSlotGrid', () => {
         ['optional-assigned', 'slot-1'],
       ]),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       canEdit: true,
       onAssign: vi.fn(),
       onShowDetails,
@@ -535,7 +541,12 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_SharedAssignmentsAndWork_Expect_UniqueCountsMembershipAndFocusedReveal', async () => {
     // Arrange
     const timeSlots = ['slot-1', 'slot-2', 'slot-3'].map((id, index) =>
-      createMockTimeSlot(id, `2024-12-05T${18 + index}:00:00Z`, `2024-12-05T${18 + index}:30:00Z`),
+      createMockTimeSlot(
+        id,
+        `2024-12-05T${18 + index}:00:00Z`,
+        `2024-12-05T${18 + index}:30:00Z`,
+        3,
+      ),
     );
     const bookings = [
       createMockBooking('flagged', 'Flagged', 'Family', ['slot-1', 'slot-2']),
@@ -554,7 +565,6 @@ describe('TimeSlotGrid', () => {
         ['optional-assigned', 'slot-2'],
       ]),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       canEdit: true,
       onAssign,
       onShowDetails,
@@ -644,7 +654,7 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_Locations_Expect_VillageStreetNaturalNumberAndStableIdentityOrder', async () => {
     // Arrange
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z'),
+      createMockTimeSlot('slot-1', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z', 3),
     ];
     const bookings = [
       ['z', 'Amy', 'Bonn', 'Bachweg', '2'],
@@ -669,7 +679,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -696,8 +705,8 @@ describe('TimeSlotGrid', () => {
     // Arrange
     useBrowserTimeZone('Asia/Tokyo');
     const timeSlots = [
-      createMockTimeSlot('late', '2024-12-05T23:30:00Z', '2024-12-06T00:00:00Z'),
-      createMockTimeSlot('early', '2024-12-05T14:30:00Z', '2024-12-05T15:00:00Z'),
+      createMockTimeSlot('late', '2024-12-05T23:30:00Z', '2024-12-06T00:00:00Z', 3),
+      createMockTimeSlot('early', '2024-12-05T14:30:00Z', '2024-12-05T15:00:00Z', 3),
     ];
 
     // Act
@@ -709,7 +718,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -735,8 +743,14 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_MixedRawIdentities_Expect_DocumentSelectionAndCallbacks', async () => {
     // Arrange
     const timeSlots = [
-      { ...createMockTimeSlot('slot-a', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z'), id: '17' },
-      { ...createMockTimeSlot('slot-b', '2024-12-05T19:00:00Z', '2024-12-05T19:30:00Z'), id: '18' },
+      {
+        ...createMockTimeSlot('slot-a', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z', 1),
+        id: '17',
+      },
+      {
+        ...createMockTimeSlot('slot-b', '2024-12-05T19:00:00Z', '2024-12-05T19:30:00Z', 1),
+        id: '18',
+      },
     ];
     const bookings = [
       {
@@ -757,7 +771,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map([['booking-a', 'slot-a']]),
       loadingBookings: new Set<string>(),
-      maxBookings: 1,
       onAssign,
     });
 
@@ -779,12 +792,12 @@ describe('TimeSlotGrid', () => {
     await cells[1].getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
 
     // Assert
-    await expect.element(cells[1].getByRole('checkbox')).not.toBeDisabled();
+    await expect.element(cells[1].getByTestId('booking-checkbox')).not.toBeDisabled();
     await cells[1].getByTestId('booking-checkbox-item').hover();
     for (const item of aliceItems) {
       await expect.element(item).toHaveClass('bg-blue-50');
     }
-    await cells[1].getByRole('checkbox').click();
+    await cells[1].getByTestId('booking-checkbox').click();
     expect(onAssign).toHaveBeenLastCalledWith('booking-a', 'slot-b');
     await view.rerender({ assignments: new Map([['booking-a', 'slot-b']]) });
     await cells[0].getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
@@ -792,8 +805,8 @@ describe('TimeSlotGrid', () => {
     await expect.element(cells[0].getByRole('checkbox', { name: 'Bob Jones' })).not.toBeDisabled();
     await expect.element(cells[0].getByTestId('capacity-warning')).not.toBeInTheDocument();
     await expect.element(cells[1].getByTestId('capacity-warning')).toHaveTextContent('(1/1)');
-    await expect.element(cells[1].getByRole('checkbox')).toBeChecked();
-    await cells[1].getByRole('checkbox').click();
+    await expect.element(cells[1].getByTestId('booking-checkbox')).toBeChecked();
+    await cells[1].getByTestId('booking-checkbox').click();
     expect(onAssign).toHaveBeenLastCalledWith('booking-a', null);
     await view.rerender({ loadingBookings: new Set(['booking-a']) });
     for (const cell of cells) {
@@ -807,6 +820,112 @@ describe('TimeSlotGrid', () => {
       ).toBeInTheDocument();
     }
   });
+  it.each([1, 2])(
+    'TimeSlotGrid_PerSlotCapacityWith%sAssigned_Expect_CurrentRemovalAndDestinationSpecificControls',
+    async (assignedCount) => {
+      // Arrange
+      const timeSlots = [
+        {
+          ...createMockTimeSlot('slot-a', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z', 1),
+          id: '17',
+        },
+        {
+          ...createMockTimeSlot('slot-b', '2024-12-05T19:00:00Z', '2024-12-05T19:30:00Z', 3),
+          id: '18',
+        },
+      ];
+      const team = { documentId: 'team-a', name: 'North', date: '2024-12-05' };
+      const alice = createMockBooking('booking-a', 'Alice', 'Smith', ['slot-a', 'slot-b']);
+      alice.confirmation = {
+        id: 'confirmation-a',
+        assigned_time_slot: timeSlots[0],
+        assigned_team: team,
+        confirmation_sent: false,
+      };
+      const bookings = [
+        alice,
+        createMockBooking('booking-b', 'Bob', 'Jones', ['slot-a', 'slot-b']),
+        createMockBooking('booking-c', 'Carol', 'White', []),
+        createMockBooking('booking-d', 'Dave', 'Brown', []),
+        ...(assignedCount === 2 ? [createMockBooking('overflow', 'Overflow', 'Family', [])] : []),
+      ];
+      const assignments = new Map([
+        ['booking-a', 'slot-a'],
+        ['booking-c', 'slot-b'],
+        ['booking-d', 'slot-b'],
+      ]);
+      if (assignedCount === 2) assignments.set('overflow', 'slot-a');
+      const onAssign = vi.fn();
+      const onAssignTeam = vi.fn();
+
+      // Act
+      render(TimeSlotGrid, {
+        ...schedulingProps,
+        timeSlots,
+        bookings,
+        teams: [team],
+        assignments,
+        loadingBookings: new Set<string>(),
+        canEdit: true,
+        onAssign,
+        onAssignTeam,
+        onShowDetails: vi.fn(),
+      });
+      const cells = page.getByTestId('time-slot-cell').all();
+      const current = cells[0].getByRole('checkbox', { name: 'Alice Smith', exact: true });
+      const blocked = cells[0].getByRole('checkbox', { name: 'Bob Jones', exact: true });
+      const available = cells[1].getByRole('checkbox', { name: 'Bob Jones', exact: true });
+      const blockedTeam = cells[0].getByRole('combobox', { name: 'Team: Bob Jones', exact: true });
+      const availableTeam = cells[1].getByRole('combobox', {
+        name: 'Team: Bob Jones',
+        exact: true,
+      });
+
+      // Assert
+      await expect
+        .element(cells[0].getByTestId('capacity-warning'))
+        .toHaveTextContent(`(${assignedCount}/1)`);
+      expect(cells[1].getByTestId('capacity-warning').all()).toHaveLength(0);
+      await expect.element(current).toBeChecked();
+      await expect.element(current).toBeEnabled();
+      await expect
+        .element(cells[0].getByRole('combobox', { name: 'Team: Alice Smith', exact: true }))
+        .toBeEnabled();
+      await expect.element(blocked).toBeDisabled();
+      await expect.element(blockedTeam).toBeDisabled();
+      await expect.element(blockedTeam.getByRole('option', { name: /North ·/ })).toBeDisabled();
+      await expect.element(available).toBeEnabled();
+      await expect.element(availableTeam).toBeEnabled();
+      await expect.element(availableTeam.getByRole('option', { name: /North ·/ })).toBeEnabled();
+
+      // Act
+      await current.click();
+
+      // Assert
+      expect(onAssign).toHaveBeenCalledExactlyOnceWith('booking-a', null);
+
+      // Act
+      const currentTeam = cells[0]
+        .getByRole('combobox', { name: 'Team: Alice Smith', exact: true })
+        .element() as HTMLSelectElement;
+      currentTeam.selectedIndex = currentTeam.querySelector<HTMLOptionElement>(
+        'option[data-remove-team]',
+      )!.index;
+      currentTeam.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Assert
+      expect(onAssignTeam).toHaveBeenCalledExactlyOnceWith('booking-a', 'slot-a', null);
+
+      // Act
+      await available.click();
+      await availableTeam.selectOptions(team.documentId);
+
+      // Assert
+      expect(onAssign).toHaveBeenLastCalledWith('booking-b', 'slot-b');
+      expect(onAssignTeam).toHaveBeenLastCalledWith('booking-b', 'slot-b', team.documentId);
+    },
+  );
+
   it('shows empty state when no time slots', async () => {
     render(TimeSlotGrid, {
       ...schedulingProps,
@@ -816,7 +935,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -827,9 +945,9 @@ describe('TimeSlotGrid', () => {
 
   it('groups time slots by day', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
-      createMockTimeSlot('3', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
+      createMockTimeSlot('3', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -840,7 +958,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -852,7 +969,7 @@ describe('TimeSlotGrid', () => {
 
   it('displays day labels in German format', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -863,7 +980,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -874,9 +990,9 @@ describe('TimeSlotGrid', () => {
 
   it('sorts time slots within each day by start time', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('3', '2024-12-05T21:00:00+01:00', '2024-12-05T21:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('3', '2024-12-05T21:00:00+01:00', '2024-12-05T21:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -887,7 +1003,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -899,9 +1014,9 @@ describe('TimeSlotGrid', () => {
 
   it('sorts day groups chronologically', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-07T19:00:00+01:00', '2024-12-07T19:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('3', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-07T19:00:00+01:00', '2024-12-07T19:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('3', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -912,7 +1027,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -924,8 +1038,8 @@ describe('TimeSlotGrid', () => {
 
   it('renders TimeSlotCell for each time slot', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -936,7 +1050,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -946,8 +1059,8 @@ describe('TimeSlotGrid', () => {
 
   it('filters bookings for each time slot correctly', async () => {
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('slot-2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
+      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('slot-2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
     ];
 
     const bookings = [
@@ -964,7 +1077,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -979,7 +1091,7 @@ describe('TimeSlotGrid', () => {
 
   it('passes assignments and loading state to cells', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
     const bookings = [createMockBooking('1', 'Alice', 'Smith', ['1'])];
     const assignments = new Map([['1', '1']]);
@@ -993,7 +1105,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments,
       loadingBookings,
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1011,11 +1122,11 @@ describe('TimeSlotGrid', () => {
       // Arrange
       await page.viewport(width_px, 900);
       const timeSlots = [
-        createMockTimeSlot('3', '2024-12-06T16:00:00Z', '2024-12-06T16:30:00Z'),
-        createMockTimeSlot('1', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z'),
-        createMockTimeSlot('5', '2024-12-06T21:00:00Z', '2024-12-06T21:30:00Z'),
-        createMockTimeSlot('2', '2024-12-05T19:00:00Z', '2024-12-05T19:30:00Z'),
-        createMockTimeSlot('4', '2024-12-06T18:45:00Z', '2024-12-06T19:15:00Z'),
+        createMockTimeSlot('3', '2024-12-06T16:00:00Z', '2024-12-06T16:30:00Z', 3),
+        createMockTimeSlot('1', '2024-12-05T18:00:00Z', '2024-12-05T18:30:00Z', 3),
+        createMockTimeSlot('5', '2024-12-06T21:00:00Z', '2024-12-06T21:30:00Z', 3),
+        createMockTimeSlot('2', '2024-12-05T19:00:00Z', '2024-12-05T19:30:00Z', 3),
+        createMockTimeSlot('4', '2024-12-06T18:45:00Z', '2024-12-06T19:15:00Z', 3),
       ];
       // Act
       render(TimeSlotGrid, {
@@ -1032,7 +1143,6 @@ describe('TimeSlotGrid', () => {
         ),
         assignments: new Map(),
         loadingBookings: new Set<string>(),
-        maxBookings: 3,
         onAssign: vi.fn(),
       });
 
@@ -1083,9 +1193,10 @@ describe('TimeSlotGrid', () => {
   );
 
   it('handles time slots without id field', async () => {
-    const timeSlots: TimeSlot[] = [
+    const timeSlots: PlanningTimeSlot[] = [
       {
         documentId: 'doc-slot-1',
+        max_bookings: 3,
         start: '2024-12-05T19:00:00+01:00',
         end: '2024-12-05T19:30:00+01:00',
       },
@@ -1113,7 +1224,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1124,7 +1234,12 @@ describe('TimeSlotGrid', () => {
   it('handles bookings matching by documentId', async () => {
     const timeSlots = [
       {
-        ...createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+        ...createMockTimeSlot(
+          'slot-1',
+          '2024-12-05T19:00:00+01:00',
+          '2024-12-05T19:30:00+01:00',
+          3,
+        ),
         documentId: 'doc-slot-1',
       },
     ];
@@ -1138,6 +1253,7 @@ describe('TimeSlotGrid', () => {
               'different-id',
               '2024-12-05T19:00:00+01:00',
               '2024-12-05T19:30:00+01:00',
+              3,
             ),
             documentId: 'doc-slot-1',
           },
@@ -1153,7 +1269,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1163,14 +1278,14 @@ describe('TimeSlotGrid', () => {
 
   it('handles bookings with id match', async () => {
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
 
     const bookings = [
       {
         ...createMockBooking('1', 'Alice', 'Smith', []),
         time_slots: [
-          createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+          createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
         ],
       },
     ];
@@ -1183,7 +1298,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1194,8 +1308,8 @@ describe('TimeSlotGrid', () => {
   it('TimeSlotGrid_HoverSharedBooking_Expect_HighlightAllOccurrencesUntilLeave', async () => {
     // Arrange
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('slot-2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
+      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('slot-2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
     ];
 
     const bookings = [createMockBooking('1', 'Alice', 'Smith', ['slot-1', 'slot-2'])];
@@ -1209,7 +1323,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1228,11 +1341,11 @@ describe('TimeSlotGrid', () => {
 
   it('handles multiple days with multiple slots each', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00'),
-      createMockTimeSlot('3', '2024-12-05T21:00:00+01:00', '2024-12-05T21:30:00+01:00'),
-      createMockTimeSlot('4', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00'),
-      createMockTimeSlot('5', '2024-12-06T20:00:00+01:00', '2024-12-06T20:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-05T20:00:00+01:00', '2024-12-05T20:30:00+01:00', 3),
+      createMockTimeSlot('3', '2024-12-05T21:00:00+01:00', '2024-12-05T21:30:00+01:00', 3),
+      createMockTimeSlot('4', '2024-12-06T19:00:00+01:00', '2024-12-06T19:30:00+01:00', 3),
+      createMockTimeSlot('5', '2024-12-06T20:00:00+01:00', '2024-12-06T20:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -1243,7 +1356,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1258,7 +1370,7 @@ describe('TimeSlotGrid', () => {
     // Arrange
     const onAssign = vi.fn();
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
 
     const bookings = [createMockBooking('1', 'Alice', 'Smith', ['slot-1'])];
@@ -1272,7 +1384,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign,
     });
 
@@ -1284,8 +1395,8 @@ describe('TimeSlotGrid', () => {
 
   it('groups slots correctly when they span across months', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-11-30T19:00:00+01:00', '2024-11-30T19:30:00+01:00'),
-      createMockTimeSlot('2', '2024-12-01T19:00:00+01:00', '2024-12-01T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-11-30T19:00:00+01:00', '2024-11-30T19:30:00+01:00', 3),
+      createMockTimeSlot('2', '2024-12-01T19:00:00+01:00', '2024-12-01T19:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -1296,7 +1407,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1312,6 +1422,7 @@ describe('TimeSlotGrid', () => {
       {
         id: 'slot-1',
         documentId: 'doc-slot-1',
+        max_bookings: 3,
         start: '2024-12-05T19:00:00+01:00',
         end: '2024-12-05T19:30:00+01:00',
       },
@@ -1340,7 +1451,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1351,7 +1461,7 @@ describe('TimeSlotGrid', () => {
 
   it('filters bookings that do not match any time slot', async () => {
     const timeSlots = [
-      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
 
     const bookings = [
@@ -1367,7 +1477,6 @@ describe('TimeSlotGrid', () => {
       bookings,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 
@@ -1377,7 +1486,7 @@ describe('TimeSlotGrid', () => {
 
   it('renders with correct grid spacing classes', async () => {
     const timeSlots = [
-      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00'),
+      createMockTimeSlot('1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
     ];
 
     render(TimeSlotGrid, {
@@ -1388,7 +1497,6 @@ describe('TimeSlotGrid', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      maxBookings: 3,
       onAssign: vi.fn(),
     });
 

@@ -3,7 +3,13 @@ import { hasMissingConfirmationTemplates } from '@kjg/booking-completion/email';
 import { isCalendarDate } from '@kjg/booking-completion/appointment';
 import { getServerApiConfig } from '$lib/server/config';
 import { adminRequestOptions, requireAdmin } from '$lib/server/adminAuth';
-import type { AdminBooking, DailyTeam, InventoryTimeSlot, TimeSlot } from '$lib/types/admin';
+import type {
+  AdminBooking,
+  DailyTeam,
+  InventoryTimeSlot,
+  PlanningTimeSlot,
+  TimeSlot,
+} from '$lib/types/admin';
 import { compareTimeSlotStarts, withDocumentIdentity } from '$lib/utils/bookingInventory';
 import { collectPages } from '$lib/utils/pagination';
 
@@ -59,6 +65,15 @@ export function normalizeTeam(value: unknown): DailyTeam {
     throw new Error('Invalid daily team');
   }
   return { documentId: team.documentId, name: team.name.trim(), date: team.date };
+}
+
+function normalizePlanningSlot(value: unknown): PlanningTimeSlot {
+  const slot = normalizeSlot(value);
+  const capacity = slot.max_bookings;
+  if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 1) {
+    throw new Error('Invalid time slot capacity');
+  }
+  return { ...slot, max_bookings: capacity };
 }
 
 function normalizeInventorySlot(slot: TimeSlot): InventoryTimeSlot {
@@ -237,12 +252,12 @@ export async function readAdminConfig(context: AdminReadContext): Promise<AdminB
   return bookingConfig(configData);
 }
 
-export async function readAdminTimeSlots(context: AdminReadContext): Promise<TimeSlot[]> {
+export async function readAdminTimeSlots(context: AdminReadContext): Promise<PlanningTimeSlot[]> {
   const slots = await readCollection(
     context,
     'time-slots',
     new URLSearchParams({ sort: 'documentId:asc' }),
-    normalizeSlot,
+    normalizePlanningSlot,
   );
   return slots.sort(compareTimeSlotStarts);
 }

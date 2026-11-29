@@ -48,6 +48,7 @@ function assignmentInput(
 ): {
   bookingId: string | null;
   patch: ConfirmationPatch;
+  allowCapacityOverride: boolean;
 } {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new AssignmentError('badRequest', 'Provide confirmation fields in the data object.');
@@ -57,6 +58,7 @@ function assignmentInput(
     ...(creating ? ['booking'] : []),
     'assigned_time_slot',
     'assigned_team',
+    'allow_capacity_override',
     ...customizationFields,
   ];
   if (Object.keys(data).some((key) => !allowedFields.includes(key))) {
@@ -66,6 +68,9 @@ function assignmentInput(
     );
   }
   const input = data as Record<string, unknown>;
+  if ('allow_capacity_override' in input && typeof input.allow_capacity_override !== 'boolean') {
+    throw new AssignmentError('badRequest', 'Provide a boolean capacity override.');
+  }
   const patch: ConfirmationPatch = {};
   for (const field of ['assigned_time_slot', 'assigned_team'] as const) {
     if (field in input) {
@@ -92,11 +97,12 @@ function assignmentInput(
   return {
     bookingId: creating ? documentId(input.booking) : null,
     patch,
+    allowCapacityOverride: input.allow_capacity_override === true,
   };
 }
 
-function assignmentCapacity(config: Data.ContentType<typeof configUid> | null, now: Date): number {
-  if (!config || !Number.isInteger(config.max_time_slots) || config.max_time_slots < 1) {
+function requirePlanningOpen(config: Data.ContentType<typeof configUid> | null, now: Date): void {
+  if (!config) {
     throw new AssignmentError(
       'badRequest',
       'Assignment configuration is unavailable. Ask an administrator to repair it.'
@@ -110,7 +116,6 @@ function assignmentCapacity(config: Data.ContentType<typeof configUid> | null, n
       'Assignments are allowed only after a valid route planning deadline.'
     );
   }
-  return config.max_time_slots;
 }
 
 async function assignmentBooking(
@@ -140,18 +145,24 @@ async function requireAvailableSlot(
   strapi: Core.Strapi,
   slotId: string | null,
   changed: boolean,
-  capacity: number
+  allowCapacityOverride: boolean
 ): Promise<Data.ContentType<'api::time-slot.time-slot'> | null> {
   if (slotId === null) return null;
   const slot = await strapi.documents('api::time-slot.time-slot').findOne({ documentId: slotId });
   if (!slot) {
     throw new AssignmentError('notFound', 'Time slot not found. Reload the available slots.');
   }
+  if (changed && (!Number.isInteger(slot.max_bookings) || slot.max_bookings < 1)) {
+    throw new AssignmentError(
+      'badRequest',
+      'Time slot capacity is unavailable. Ask an administrator to repair it.'
+    );
+  }
   // Count linked bookings, not detached confirmations left by native one-to-one replacement.
   const occupancy = await strapi.documents(bookingUid).count({
     filters: { confirmation: { assigned_time_slot: { documentId: slotId } } },
   });
-  if (changed && occupancy >= capacity) {
+  if (changed && !allowCapacityOverride && occupancy >= slot.max_bookings) {
     throw new AssignmentError('conflict', 'This time slot is full. Choose another slot.');
   }
   return slot;
@@ -202,9 +213,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     actor,
     now,
   }: AssignmentRequest): Promise<Data.ContentType<typeof confirmationUid>> {
-    const { bookingId, patch: submittedPatch } = assignmentInput(data, confirmationId === null);
+    const {
+      bookingId,
+      patch: submittedPatch,
+      allowCapacityOverride,
+    } = assignmentInput(data, confirmationId === null);
     return strapi.db.transaction(async ({ trx }) => {
-      const capacity = assignmentCapacity(await lockPlanningConfig(strapi, trx), now);
+      requirePlanningOpen(await lockPlanningConfig(strapi, trx), now);
       const booking = await assignmentBooking(strapi, bookingId, confirmationId);
       const current = booking.confirmation;
       const before = {
@@ -228,7 +243,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         strapi,
         allocation.assigned_time_slot,
         before.assigned_time_slot !== allocation.assigned_time_slot,
-        capacity
+        allowCapacityOverride
       );
       await requireAvailableTeam(strapi, allocation.assigned_team, allocation.assigned_time_slot);
       patch = relationAppointmentPatch(current, patch, slot);

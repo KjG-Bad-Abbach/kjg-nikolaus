@@ -24,6 +24,7 @@ const slot = {
   documentId: 'slot-document',
   start: '2026-12-05T23:45:00Z',
   end: '2026-12-06T00:15:00Z',
+  max_bookings: 3,
   available_reservations: -1,
 };
 
@@ -557,6 +558,49 @@ function actionRequest(
 }
 
 describe('assignment server action', () => {
+  it.each([undefined, false, true])(
+    'SaveAssignment_CapacityOverride%j_Expect_ExplicitRequestOnlyBooleanAndSanitizedAcknowledgment',
+    async (allowCapacityOverride) => {
+      // Arrange
+      const response = assignmentResponse(slot.documentId, false);
+      response.data.allow_capacity_override = true;
+      const event = actionRequest('private-jwt', [Response.json(user), Response.json(response)], {
+        ...assignmentFields,
+        ...(allowCapacityOverride === undefined
+          ? {}
+          : { allow_capacity_override: JSON.stringify(allowCapacityOverride) }),
+      });
+
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+
+      // Assert
+      expect(result).toEqual({
+        assignment: {
+          documentId: 'persisted-confirmation',
+          bookingId: assignmentFields.bookingId,
+          assigned_time_slot: assignedSlot,
+          assigned_team: null,
+          assigned_time_slot_overwrite: appointmentTimestamp,
+          additional_hint_text: 'Retained hint',
+          confirmationSent: false,
+        },
+      });
+      expect(vi.mocked(event.fetch).mock.calls[1][1]?.body).toBe(
+        JSON.stringify({
+          data: {
+            booking: assignmentFields.bookingId,
+            assigned_time_slot: slot.documentId,
+            ...(allowCapacityOverride === undefined
+              ? {}
+              : { allow_capacity_override: allowCapacityOverride }),
+          },
+        }),
+      );
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([true, false])(
     'SaveAssignment_RowTeamAndAppointmentMatching%s_Expect_AtomicPatchAndVerifiedMembership',
     async (matching) => {
@@ -611,7 +655,9 @@ describe('assignment server action', () => {
                     { status: state === 'invalid' ? 401 : 200 },
                   ),
             ];
-      const event = actionRequest(state === 'missing' ? undefined : 'untrusted', responses, {});
+      const event = actionRequest(state === 'missing' ? undefined : 'untrusted', responses, {
+        allow_capacity_override: 'true',
+      });
       event.locals.user = user;
       event.locals.jwt = 'forged-local-jwt';
       vi.mocked(event.request.formData).mockRejectedValue(new Error('Do not parse'));
@@ -941,6 +987,19 @@ describe('assignment server action', () => {
     ['file slot', { ...assignmentFields, timeSlotId: new Blob(['private-jwt']) }],
     ['file team', { bookingId: assignmentFields.bookingId, teamId: new Blob(['private-jwt']) }],
     ['blank team', { bookingId: assignmentFields.bookingId, teamId: '  ' }],
+    ...[
+      ['file capacity override', new Blob(['private-jwt'])],
+      ['empty capacity override', ''],
+      ['malformed capacity override', '{'],
+      ['null capacity override', 'null'],
+      ['string capacity override', '"true"'],
+      ['numeric capacity override', '1'],
+      ['object capacity override', '{}'],
+      ['array capacity override', '[]'],
+    ].map(([label, value]): [string, Record<string, string | Blob>] => [
+      String(label),
+      { ...assignmentFields, allow_capacity_override: value },
+    ]),
     ...['null', JSON.stringify(appointmentTimestamp)].flatMap((override) =>
       [undefined, slot.documentId].map((timeSlotId): [string, Record<string, string>] => [
         `team removal and explicit override ${override} with slot ${timeSlotId}`,

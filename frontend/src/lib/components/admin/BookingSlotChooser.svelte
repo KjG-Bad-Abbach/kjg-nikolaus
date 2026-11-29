@@ -10,29 +10,29 @@
    *   {timeSlots}
    *   timeZone={browserTimeZone}
    *   {assignments}
-   *   {maxBookings}
+   *   {capacityOverrides}
    *   {canEdit}
    *   onAssign={handleAssign}
    * />
    * ```
    */
 
-  import type { AdminBooking, TimeSlot } from '$lib/types/admin';
+  import type { AdminBooking, PlanningTimeSlot } from '$lib/types/admin';
   import { getBookingName } from '$lib/utils/bookingName';
   import { compareTimeSlotStarts } from '$lib/utils/bookingInventory';
   import { canAssignToSlot, formatPlanningSlot, isPreferredSlot } from '$lib/utils/bookingPlanning';
 
   interface Props {
     booking: AdminBooking;
-    timeSlots: TimeSlot[];
+    timeSlots: PlanningTimeSlot[];
     timeZone: string;
     assignments: Map<string, string>;
-    maxBookings: number;
+    capacityOverrides: Set<string>;
     canEdit: boolean;
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
   }
 
-  let { booking, timeSlots, timeZone, assignments, maxBookings, canEdit, onAssign }: Props =
+  let { booking, timeSlots, timeZone, assignments, capacityOverrides, canEdit, onAssign }: Props =
     $props();
   const sortedSlots = $derived([...timeSlots].sort(compareTimeSlotStarts));
   const assignedSlotId = $derived(assignments.get(booking.documentId) ?? '');
@@ -41,7 +41,17 @@
     const slotId = select.value || null;
     // Approval and staging belong to the page; cancellation must restore this native control too.
     select.value = assignedSlotId;
-    if (!canEdit || !canAssignToSlot(booking.documentId, slotId, assignments, maxBookings)) return;
+    const slot = slotId === null ? null : timeSlots.find((slot) => slot.documentId === slotId);
+    if (
+      !canEdit ||
+      !canAssignToSlot(
+        booking.documentId,
+        slot,
+        assignments,
+        slotId !== null && capacityOverrides.has(slotId),
+      )
+    )
+      return;
     onAssign(booking.documentId, slotId);
   }
 </script>
@@ -59,9 +69,9 @@
     {#each sortedSlots as slot (slot.documentId)}
       {@const available = canAssignToSlot(
         booking.documentId,
-        slot.documentId,
+        slot,
         assignments,
-        maxBookings,
+        capacityOverrides.has(slot.documentId),
       )}
       <option value={`${slot.documentId}`} disabled={!available}>
         {`${formatPlanningSlot(slot, timeZone)}${isPreferredSlot(booking, slot.documentId) ? ' · Wunschzeit' : ''}${!available ? ' · Voll' : ''}`}

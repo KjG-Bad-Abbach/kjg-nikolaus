@@ -32,6 +32,10 @@ export interface TimeSlot {
   max_bookings?: number;
 }
 
+export interface PlanningTimeSlot extends TimeSlot {
+  max_bookings: number;
+}
+
 export interface InventoryTimeSlot extends TimeSlot {
   available_reservations: number;
 }
