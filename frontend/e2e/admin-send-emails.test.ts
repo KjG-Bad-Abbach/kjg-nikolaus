@@ -162,7 +162,7 @@ test.describe('Admin Send Emails Workflow', () => {
     await expect(appointmentOverwrite).toBeDisabled();
     await expect(appointmentOverwrite).toHaveAttribute('type', 'datetime-local');
     await expect(
-      card.getByRole('textbox', { name: 'Zusätzlicher Hinweis (optional)', exact: true }),
+      card.getByRole('textbox', { name: 'Nachricht an die Familie (optional)', exact: true }),
     ).toBeEditable();
     await expect(card.getByTestId(`timeslot-overwrite-input-${graceId}`)).toHaveValue('');
     await expect(card.getByTestId(`additional-hint-textarea-${graceId}`)).toHaveValue('');

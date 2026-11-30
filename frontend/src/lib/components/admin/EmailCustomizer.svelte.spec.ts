@@ -312,6 +312,13 @@ describe('EmailCustomizer', () => {
       // Assert
       const textarea = page.getByTestId('additional-hint-textarea-booking-1');
       await expect.element(textarea).toBeInTheDocument();
+      await expect.element(textarea).toHaveAccessibleName('Nachricht an die Familie (optional)');
+      await expect
+        .element(textarea)
+        .toHaveAttribute(
+          'placeholder',
+          'z. B. Bitte halten Sie die Geschenke vor unserem Besuch bereit.',
+        );
       const element = await textarea.element();
       expect(element.tagName).toBe('TEXTAREA');
     });
