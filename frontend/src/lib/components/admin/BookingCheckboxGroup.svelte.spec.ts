@@ -276,6 +276,7 @@ describe('BookingCheckboxGroup', () => {
     'BookingCheckboxGroup_Address%jAndNotes%j_Expect_ExplicitMissingPartsAndFilledNotesCue',
     async (location, notes, expectedAddress, notesPresent) => {
       // Arrange
+      const notesGap_px = 8;
       const booking = {
         ...createMockBooking('doc-1', '', ''),
         location,
@@ -299,11 +300,23 @@ describe('BookingCheckboxGroup', () => {
       await page.getByRole('button', { name: 'Details: Unbenannt', exact: true }).click();
 
       // Assert
+      const details = page.getByRole('button', { name: 'Details: Unbenannt', exact: true });
+      const footer = details.element().parentElement!;
+      const footerBounds = footer.getBoundingClientRect();
+      const detailsBounds = details.element().getBoundingClientRect();
+      expect(detailsBounds.left).toBeCloseTo(footerBounds.left, 0);
       await expect.element(page.getByTestId('booking-address')).toHaveTextContent(expectedAddress);
       await expect
         .element(page.getByRole('checkbox', { name: 'Unbenannt', exact: true }))
         .toBeDisabled();
       expect(page.getByTestId('booking-notes-cue').all()).toHaveLength(notesPresent ? 1 : 0);
+      if (notesPresent) {
+        const notesCue = page.getByTestId('booking-notes-cue').element().getBoundingClientRect();
+        expect(notesCue.left).toBeGreaterThan(detailsBounds.right);
+        expect(notesCue.left - detailsBounds.right).toBeCloseTo(notesGap_px, 0);
+        expect(notesCue.bottom).toBeGreaterThan(detailsBounds.top);
+        expect(notesCue.top).toBeLessThan(detailsBounds.bottom);
+      }
       expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('doc-1');
       expect(onAssign).not.toHaveBeenCalled();
     },
