@@ -7,6 +7,7 @@
    * ```svelte
    * <BookingCheckboxGroup
    *   bookings={bookingsForSlot}
+   *   {allBookings}
    *   timeSlot={slot}
    *   {assignments}
    *   {schedulingInputs}
@@ -34,21 +35,20 @@
   } from '$lib/types/admin';
   import { SvelteSet } from 'svelte/reactivity';
   import { getBookingName } from '$lib/utils/bookingName';
+  import BookingSchedulingControls from './BookingSchedulingControls.svelte';
   import {
-    canAssignToSlot,
-    compareTeamNames,
+    canEditSlotAssignment,
     countSlotAssignments,
-    describeTeamRemoval,
     formatBookingAddress,
     isOutsidePreferences,
     isSlotAtCapacity,
-    localPlanningTime,
   } from '$lib/utils/bookingPlanning';
   import { isFilled } from '$lib/utils/string';
 
   interface Props {
     /** Bookings visible in this slot or in the supplementary section */
     bookings: AdminBooking[];
+    allBookings: AdminBooking[];
     /** Row slot, or null for supplementary bookings without preferences */
     timeSlot: PlanningTimeSlot | null;
     /** Browser-local calendar label from the slot's displayed day group */
@@ -83,6 +83,7 @@
 
   let {
     bookings,
+    allBookings,
     timeSlot,
     slotDate,
     teams,
@@ -103,7 +104,6 @@
 
   const expandedBookings = new SvelteSet<string>();
   const timeSlotId = $derived(timeSlot?.documentId ?? null);
-  const teamDays = $derived([...new Set((teams ?? []).map((team) => team.date))].sort());
 
   // Count how many bookings are assigned to this slot
   let assignedCount = $derived(
@@ -126,8 +126,14 @@
 
   // Check if checkbox should be disabled
   function isCheckboxDisabled(bookingId: string): boolean {
-    if (!canEdit || schedulingInputs.has(bookingId)) return true;
-    return !canAssignToSlot(bookingId, timeSlot, assignments, allowCapacityOverride);
+    return !canEditSlotAssignment(
+      bookingId,
+      timeSlot,
+      assignments,
+      allowCapacityOverride,
+      canEdit,
+      schedulingInputs.get(bookingId),
+    );
   }
 
   // Handle checkbox change
@@ -141,47 +147,6 @@
     } else {
       onAssign(bookingId, null);
     }
-  }
-
-  function teamSelectValue(booking: AdminBooking): string {
-    return timeSlotId === null || isAssignedToThisSlot(booking.documentId)
-      ? (booking.confirmation?.assigned_team?.documentId ?? '')
-      : '';
-  }
-
-  function isTeamSelectDisabled(booking: AdminBooking): boolean {
-    if (!canEdit || schedulingInputs.has(booking.documentId)) return true;
-    return (
-      !booking.confirmation?.assigned_team &&
-      (isCheckboxDisabled(booking.documentId) || teams === null || teams.length === 0)
-    );
-  }
-
-  function isTeamOccupiedInSlot(teamId: string, bookingId: string): boolean {
-    return bookings.some(
-      (booking) =>
-        booking.documentId !== bookingId &&
-        booking.confirmation?.assigned_time_slot?.documentId === timeSlotId &&
-        booking.confirmation?.assigned_team?.documentId === teamId,
-    );
-  }
-
-  function formatTeamName(team: DailyTeam): string {
-    return `${slotDate && team.date !== slotDate ? 'Anderer Tag: ' : ''}${team.name}`;
-  }
-
-  function handleTeamChange(booking: AdminBooking, select: HTMLSelectElement): void {
-    const removing = select.selectedOptions[0]?.hasAttribute('data-remove-team') === true;
-    const teamId = select.value;
-    // Like the slot chooser, the native control shows saved state until acknowledgment.
-    select.value = teamSelectValue(booking);
-    if (isTeamSelectDisabled(booking)) return;
-    if (removing) {
-      if (booking.confirmation?.assigned_team) onAssignTeam(booking.documentId, timeSlotId, null);
-      return;
-    }
-    if (!timeSlotId || !teamId || isCheckboxDisabled(booking.documentId) || teams === null) return;
-    onAssignTeam(booking.documentId, timeSlotId, teamId);
   }
 
   function handleCapacityOverride(input: HTMLInputElement): void {
@@ -241,7 +206,6 @@
       {@const isDisabled = isCheckboxDisabled(bookingId)}
       {@const input = schedulingInputs.get(bookingId)}
       {@const confirmation = booking.confirmation}
-      {@const original = confirmation?.assigned_time_slot}
 
       {#if timeSlotId !== null && index > 0}
         <hr class="mx-auto w-3/4 border-gray-200" />
@@ -299,62 +263,21 @@
           {#if isOutsidePreferences(booking, assignments.get(bookingId))}
             <p class="mt-1 text-xs font-medium text-amber-800">Außerhalb der Wunschzeiten</p>
           {/if}
-          <div class="mt-1 grid min-w-0 grid-cols-2 gap-2">
-            <label class="block min-w-0 text-xs text-gray-700">
-              Geplante Uhrzeit
-              <input
-                type="time"
-                step="60"
-                aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
-                class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
-                value={input?.timeValue ?? localPlanningTime(booking)}
-                disabled={!canEdit ||
-                  !original ||
-                  (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId))}
-                oninput={(event) =>
-                  onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false)}
-                onchange={(event) =>
-                  onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, true)}
-              />
-            </label>
-            {#if timeSlotId !== null || confirmation?.assigned_team}
-              <label class="block min-w-0 text-xs text-gray-700">
-                Team
-                <select
-                  aria-label={`Team: ${getBookingName(booking)}`}
-                  class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
-                  value={teamSelectValue(booking)}
-                  disabled={isTeamSelectDisabled(booking)}
-                  onchange={(event) => handleTeamChange(booking, event.currentTarget)}
-                >
-                  {#if timeSlotId !== null}
-                    <option value=""
-                      >{teams === null ? 'Teams nicht geladen' : 'Team zuweisen …'}</option
-                    >
-                  {/if}
-                  {#if confirmation?.assigned_team}
-                    {#if timeSlotId === null || !teams?.some((team) => team.documentId === confirmation.assigned_team!.documentId)}
-                      <option value={confirmation.assigned_team.documentId} disabled>
-                        {formatTeamName(confirmation.assigned_team)} · Aktuelles Team
-                      </option>
-                    {/if}
-                    <option value={null} data-remove-team>{describeTeamRemoval(booking)}</option>
-                  {/if}
-                  {#each timeSlotId === null ? [] : teamDays as date (date)}
-                    <optgroup label={date}>
-                      {#each (teams ?? [])
-                        .filter((team) => team.date === date)
-                        .sort(compareTeamNames) as team (team.documentId)}
-                        <option value={team.documentId} disabled={isDisabled}>
-                          {`${formatTeamName(team)} · Besuche: ${teamCounts.get(team.documentId) ?? 0} · ${confirmation?.assigned_team?.documentId === team.documentId ? 'Aktuelles Team' : isTeamOccupiedInSlot(team.documentId, bookingId) ? 'Belegt in diesem Zeitslot' : 'Frei in diesem Zeitslot'}`}
-                        </option>
-                      {/each}
-                    </optgroup>
-                  {/each}
-                </select>
-              </label>
-            {/if}
-          </div>
+          <BookingSchedulingControls
+            {booking}
+            bookings={allBookings}
+            {timeSlot}
+            {slotDate}
+            {teams}
+            {teamCounts}
+            {assignments}
+            {input}
+            {allowCapacityOverride}
+            {canEdit}
+            showTeam={timeSlotId !== null || !!confirmation?.assigned_team}
+            {onAssignTeam}
+            {onTimeEdit}
+          />
           <div class="mt-1 flex flex-wrap items-center gap-2">
             <button
               type="button"

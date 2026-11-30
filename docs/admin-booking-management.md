@@ -273,7 +273,7 @@ The capacity warning compares assigned bookings with that slot's simultaneous vi
 Full or over-capacity slots retain existing assignments and permit removal and unchanged-slot edits, but reject additional assignments unless explicitly overridden.
 Missing or invalid capacity never falls back to the global preference count.
 Invalid capacity makes the assignment inventory unavailable, but backend unchanged-slot edits and unassignment remain allowed so existing bookings can be corrected.
-Removing the default admin cap entirely remains in deferred Phase 6 of the [route-planning task](../tasks/0014-route-planning-and-team-assignment.md).
+Phase 6 of the [route-planning task](../tasks/0014-route-planning-and-team-assignment.md) retains this cap and explicit overrides while adding advisory conflict review.
 
 The checkbox beside a full slot's warning explicitly allows further assignments to that slot on the current page.
 The warning remains visible, and an active checkbox stays available even if occupancy drops below capacity.
@@ -297,12 +297,15 @@ SSR emits a waiting state rather than guessing the browser's zone.
 Desktop days occupy columns with shared index-aligned rows, including uneven cell heights; mobile completes each day before the next.
 Preferred-slot and current-assignment membership, selection, loading, hover, and callbacks use document IDs even when numeric IDs differ.
 Public-booking formatting and reservation credits remain unchanged.
+Protected slot reads and saved-confirmation acknowledgments require an end strictly after the start, comparing validated instants through one shared positive-duration assertion.
+An invalid interval produces fixed guidance to correct the slot in the administration and reload before continuing; the portal neither repairs stored data nor invents a visit duration.
+The two boundaries retain their existing timestamp-validation contracts, including valid offset spellings.
 
 Grid rows reuse the loaded `AdminBooking` collection for full addresses and notes cues; missing address parts stay explicit.
 `bookingPlanning.ts` owns address presentation and village/street/natural-house-number ordering, with stable name/document-ID ties.
 Compact rows place the address beside the name and use centered separators between bookings within a slot.
 Copies assigned elsewhere initially show only name, address and an accessible expansion button; expansion restores their inline reassignment, clock/team controls and details action.
-Rows and team visits open the same page-owned details popup, which owns the saved appointment/team summary (including the team day), confirmation status/action and explicit slot chooser alongside preferred slots, contact details, gift location, children and parent notes.
+Rows, work groups and team visits open the same page-owned details popup, which owns the saved appointment/team summary (including the team day), confirmation status/action and explicit slot chooser alongside preferred slots, contact details, gift location, children and parent notes.
 The deadline warning remains visible before editing opens; individual assignment controls stay disabled while details remain accessible.
 
 The popup's native per-booking slot chooser lists all slots chronologically, marks family preferences and disables full alternatives while retaining the current assignment and unassignment.
@@ -311,15 +314,22 @@ Cancellation makes no write and restores the saved selection; stacked approval a
 Choosing outside a nonempty preference set requires approval before staging; already-sent consequences share that approval.
 Families without preferences remain optional, need no preference-exception approval and appear in an initially collapsed supplementary section.
 Assigned bookings also appear in their assigned slot, without duplication inside a slot.
-Unique-booking counts distinguish remaining preferred-slot work, optional totals/unassigned bookings and out-of-preference assignments, with reveal actions.
+Two compact work groups follow all slot rows and precede the optional section: preferred bookings without an assigned slot, then preferred bookings with a slot but no team.
+Each group shows unique-booking counts, geographically ordered names/addresses and the same Details action as the grid.
+No-preference bookings stay in the optional section rather than appearing again in either group.
+Progress counts and reveal actions distinguish both groups, optional totals/unassigned bookings and flagged assignments outside preferences or with team overlaps.
 These cues are derived from the existing assignment owner, not stored as another booking status.
 
 Each slot row also has a labelled native team select beside its planned-time input.
+The Details popup renders the same `BookingSchedulingControls.svelte` controls without removing them from the rows.
+Both locations share pending values, callbacks and save ownership; parent-entered details remain read-only.
+Details targets the acknowledged assigned slot, regardless of which row or work group opened it.
+Without a saved slot, its team/time controls remain disabled until the existing chooser's assignment is acknowledged.
 Selecting a team supplies the booking, row slot and team together; no checkbox selection is needed first.
 Chronological `optgroup` labels use teams' fixed calendar dates; dropdowns and the team overview share `compareTeamNames` for alphabetical names within each day, with document-ID ties.
 Option visit counts include unique saved bookings, including assigned bookings without preferences.
 The saved current team is marked explicitly; other options show occupied/free hints from another acknowledged booking with that exact assigned slot and team, excluding the current booking and including assigned bookings without preferences.
-These hints neither detect appointment overlaps nor restrict selection.
+These exact-slot hints neither calculate appointment overlaps nor restrict selection; separate candidate-time conflict cues appear alongside them.
 Teams outside the row's displayed browser-local day use the `Anderer Tag: ` prefix, not a comparison with the booking's appointment day.
 The assigned row shows its current team value; other copies show an assignment prompt so choosing the same team can assign a different row's slot.
 Where membership exists, the select offers removal separately from its assignment prompt.
@@ -328,7 +338,7 @@ Supplementary copies offer only their current team and removal, not another assi
 The assignment owner is the page's acknowledged booking confirmations; slot membership, summaries and work counts change only after a successful save response.
 Unfinished, approval-pending and failed scheduling input stays separate and explicitly unsaved.
 Completed slot/team/time edits submit one atomic partial patch immediately through the existing per-booking serializer.
-Their scheduling group locks across repeated rows, while unrelated bookings remain editable; retry reevaluates the candidate and restore discards only that booking's unsaved work.
+Their scheduling group locks across repeated rows and Details, while unrelated bookings remain editable; retry reevaluates the candidate and restore discards only that booking's unsaved work.
 If a requested team is no longer available, retry retains the failed intent with restore/reselect guidance instead of saving only its slot.
 The time-only editor retains the effective browser-local day; returning to the original slot's local date/minute clears the override and restores its exact timestamp.
 
@@ -338,6 +348,9 @@ Otherwise, it discards the custom time and uses the selected slot's clock on the
 Unchanged relations do not reset a custom appointment.
 The browser sends a required composed override even when its value is unchanged if omission would trigger backend relation-change cleanup.
 Team calendar labels are never interpreted as UTC instants for this composition.
+If the sent flag is true but no effective appointment exists, assignment uses the ordinary unsent composition rather than claiming to preserve a nonexistent appointment.
+The existing sent-change approval still applies; only its successful save resets the flag, never page loading, cancellation or failure.
+Nonempty malformed appointments retain actionable failure/restore behavior; only their known composition error can produce an unavailable option-preview cue, not unrelated calculation failures.
 Day changes and team-day mismatches use the existing accessible approval dialog alongside preference and sent-change warnings.
 Changed cross-day team selections always require that approval against the source row slot, including first assignments, preserved sent appointments already on the team day and same-team moves from another row.
 Staging, retry and dialog wording share the same candidate/source-slot check; no-op selections, clock-only edits, team removal and source-null popup slot changes retain their existing approval rules.
@@ -352,6 +365,26 @@ Slot identity and override representation still count as family-visible because 
 The page and banner share one context-owned clock sample, so enabled controls, status text, and countdown cross the deadline together.
 The clock is unavailable during SSR, updates once per second after mount, and is disposed by its owning component.
 A standalone admin banner owns its own clock; no mutable time is shared across requests or route instances.
+
+### Team conflicts use effective appointment intervals
+
+`getPlanningInterval` uses the full overridden UTC start when present, otherwise the assigned slot start, and adds that slot's original duration.
+Both effective endpoints are reduced to UTC minutes before comparison.
+Two intervals conflict only when each starts before the other ends; touching endpoints are compatible.
+`getPlanningConflicts` compares unique saved visits for the same team and excludes the candidate booking's previous allocation.
+Assigned optional visits and visits outside the nominal team day remain part of that inventory.
+
+Row, Details and chooser scheduling changes combine overlap review with the existing preference, day and sent-change approval.
+Fresh, retried and recovered email appointment changes use that same interval review through the wizard's existing customization-warning owner.
+Explicit override clearing can also conflict by restoring the original slot; unchanged appointments and hint-only edits do not request overlap approval.
+Retry evaluates current acknowledged allocations; cancellation stages no change, and approval does not enable a capacity override.
+This is advisory portal review, not a backend rejection rule or a live cross-admin scheduling guarantee.
+Native team options evaluate the intended slot/team candidate with the same sent-preservation and unsent-composition rules as an actual selection.
+
+Saved conflicts extend the unique flagged count without making no-preference bookings required work.
+Team cards count affected visits, schedules mark conflicts and Details lists the conflicting visits' effective intervals.
+The explanation identifies the original-slot-duration basis and states that travel time, availability and breaks are unchecked.
+Pending or failed changes never replace the saved conflict map, and family confirmations gain no duration text.
 
 ### Team removal retains one conditional intent
 
@@ -388,15 +421,15 @@ The route-planning plan owns verification status; SQLite results do not establis
 flowchart TB
     subgraph Browser
         View["Inline checkbox, team and clock<br>Disclosed row input"]
-        Details["Details popup<br>Appointment/team and status<br>Confirmation link, slot chooser"]
+        Details["Details popup<br>Slot, team and clock controls<br>Saved status, confirmation link"]
         Email["Email date/time edit<br>Fresh, retry or recovery"]
         Saved[Saved confirmations]
         Clock[Scoped deadline clock]
         Capacity["Slot capacity and page-local<br>override checkboxes"]
         Compose["Browser-local composition<br>Current sent-flag rules"]
-        Review["Current candidate review<br>Team day and sent consequences"]
+        Review["Current candidate review<br>Team day, overlaps<br>Sent consequences"]
         Queue[Per-booking pending patches]
-        Allocation[Grid, counts and team routes]
+        Allocation["Grid, work lists<br>Counts and team routes"]
         Clock --> View
         Clock --> Details
         Saved --> View
@@ -406,13 +439,14 @@ flowchart TB
         View -->|Toggle slot exception| Capacity
         Capacity -->|Current capacity permission| Compose
         Capacity -->|Current request-only flag| Queue
-        Details -->|Slot edit| Compose
-        View -->|Conditional removal| Queue
+        Details -->|Slot, team or clock edit| Compose
+        View -->|Conditional removal| Review
+        Details -->|Conditional removal| Review
         Saved --> Compose
-        Compose -->|Approved atomic intent| Queue
+        Compose -->|Assignment candidate| Review
         Saved --> Review
         Email --> Review
-        Review -->|Approved field patch| Queue
+        Review -->|Approved partial patch| Queue
     end
     Action[Protected SvelteKit action]
     Entry[Native admin create/upsert]
@@ -514,9 +548,9 @@ Initialization discovers foreign-account records even after an interrupted purge
 
 Recovery reuses the existing field-edit owner and scheduler.
 Fresh and recovered appointments share current-data validation.
-Missing slots, invalid timestamps, unavailable bookings, closed deadlines and required sent-change or team-day approval defer affected recovered fields; unrelated editing and dispatch remain usable.
+Missing slots, invalid timestamps, unavailable bookings, closed deadlines and required sent-change, team-day or overlap approval defer affected recovered fields; unrelated editing and dispatch remain usable.
 Recovery separates ready hints from deferred appointments before staging.
-Recovered day exceptions wait for explicit review against current booking/team data; preview, send and backup retries cannot approve or replay them.
+Recovered scheduling exceptions wait for explicit review against current booking/team allocations; preview, send and backup retries cannot approve or replay them.
 Cancelling review retains the field's backed-up value and version for another explicit recovery attempt.
 A successful server acknowledgment retires matching in-memory edits independently of browser cleanup.
 Failed version-matched cleanup has its own retry and never resends acknowledged network fields.

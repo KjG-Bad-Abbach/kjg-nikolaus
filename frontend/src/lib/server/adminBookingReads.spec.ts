@@ -82,6 +82,67 @@ afterEach(() => {
 });
 
 describe('readAdminBookings', () => {
+  it.each(
+    (
+      [
+        ['zero', slot.start, slot.start, false],
+        ['negative', slot.start, '2026-12-06T16:59:59.999Z', false],
+        ['same instant offsets', '2026-12-06T18:00:00+01:00', slot.start, false],
+        ['positive offset', '2026-12-06T18:00:00+01:00', '2026-12-06T17:30:00Z', true],
+        ['positive millisecond', '2026-12-06T17:00:00.000Z', '2026-12-06T17:00:00.001Z', true],
+        ['existing date-only grammar', '2026-12-06', '2026-12-07', true],
+        ['existing local grammar', '2026-12-06T17:00:00', '2026-12-06T17:30:00', true],
+      ] as const
+    ).flatMap(([name, start, end, valid]) =>
+      (['inventory', 'preferences', 'assigned'] as const).map((source) => ({
+        name,
+        start,
+        end,
+        valid,
+        source,
+      })),
+    ),
+  )(
+    'ReadAdminSlots_Duration($source,$name)_Expect_PositiveInstantsWithoutTimestampGrammarOrProjectionChanges',
+    async ({ start, end, valid, source }) => {
+      // Arrange
+      const interval = { ...slot, start, end, available_reservations: 2 };
+      const value =
+        source === 'inventory'
+          ? interval
+          : {
+              ...booking,
+              ...(source === 'preferences'
+                ? { time_slots: [interval] }
+                : {
+                    confirmation: { ...booking.confirmation, assigned_time_slot: interval },
+                  }),
+            };
+      const readContext = context([Response.json(page([value], 1, 100, 1))]);
+
+      // Act
+      const result =
+        source === 'inventory'
+          ? readAdminTimeSlotInventory(readContext)
+          : readAdminBookings(readContext, null);
+
+      // Assert
+      if (valid) {
+        const projected = { ...interval, id: interval.documentId };
+        await expect(result).resolves.toMatchObject([
+          source === 'inventory'
+            ? projected
+            : source === 'preferences'
+              ? { time_slots: [projected] }
+              : { confirmation: { assigned_time_slot: projected } },
+        ]);
+      } else {
+        await expect(result).rejects.toThrow(/Ende.*Beginn/);
+      }
+      expect(readContext.fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([null, booking.documentId])(
     'ReadAdminBookings_BookingFilter%s_Expect_NormalizedFixedCalendarMembership',
     async (bookingId) => {

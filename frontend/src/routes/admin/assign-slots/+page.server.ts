@@ -14,6 +14,7 @@ import {
   readAdminTimeSlots,
 } from '$lib/server/adminBookingReads';
 import { savedCustomization } from '$lib/server/savedCustomization';
+import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
 import type { AssignmentPatch, DailyTeam } from '$lib/types/admin';
 
 export const load: PageServerLoad = async (event) => {
@@ -24,8 +25,10 @@ export const load: PageServerLoad = async (event) => {
   let error: string | null = null;
   try {
     timeSlots = await readAdminTimeSlots(context);
-  } catch {
-    error = 'Zeitslots konnten nicht geladen werden. Bitte versuche es erneut.';
+  } catch (cause) {
+    error =
+      timeSlotDurationErrorMessage(cause) ??
+      'Zeitslots konnten nicht geladen werden. Bitte versuche es erneut.';
   }
   let teams: DailyTeam[] | null = null;
   let teamsError: string | null = null;
@@ -208,9 +211,10 @@ export const actions = {
             ? null
             : savedCustomization({ data: booking.confirmation }, bookingId, {}),
       };
-    } catch {
+    } catch (error) {
       return fail(502, {
         error:
+          timeSlotDurationErrorMessage(error) ??
           'Die aktuelle Zuweisung konnte nicht geprüft werden. Prüfe deine Verbindung und wiederhole die Prüfung vor einem erneuten Versuch.',
       });
     }
@@ -259,9 +263,10 @@ export const actions = {
       return {
         assignment: savedCustomization(await response.json(), payload.bookingId, payload.patch),
       };
-    } catch {
+    } catch (error) {
       return fail(502, {
         error:
+          timeSlotDurationErrorMessage(error) ??
           'Die Zuweisung konnte nicht gespeichert werden. Versuche es erneut oder wähle einen anderen Zeitslot.',
       });
     }

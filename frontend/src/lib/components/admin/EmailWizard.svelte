@@ -25,9 +25,11 @@
     needsConfirmationWarning,
   } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
   import {
     hasFamilyVisiblePlanningChange,
     planningCandidate,
+    planningOverlapWarning,
     teamDayWarning,
   } from '$lib/utils/bookingPlanning';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
@@ -421,13 +423,24 @@
   function customizationWarning(booking: AdminBooking, edits: FieldEdits): string | null {
     const patch = customizationValues(edits);
     const warnings: string[] = [];
-    const dayWarning =
-      edits.assigned_time_slot_overwrite &&
-      teamDayWarning(planningCandidate(booking, patch, [], []));
+    const appointmentChanged = hasFamilyVisiblePlanningChange(booking, patch);
+    const candidate = edits.assigned_time_slot_overwrite
+      ? planningCandidate(booking, patch, [], [])
+      : null;
+    const dayWarning = candidate && teamDayWarning(candidate);
     if (dayWarning) warnings.push(dayWarning);
+    const overlapWarning =
+      candidate &&
+      appointmentChanged &&
+      planningOverlapWarning(
+        candidate,
+        bookings,
+        new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      );
+    if (overlapWarning) warnings.push(overlapWarning);
     if (
       needsConfirmationWarning(booking) &&
-      (hasFamilyVisiblePlanningChange(booking, patch) ||
+      (appointmentChanged ||
         (patch.additional_hint_text !== undefined &&
           patch.additional_hint_text !== savedCustomizationValue(booking, 'additional_hint_text')))
     )
@@ -901,8 +914,9 @@
     sendError = null;
     try {
       await refreshSentStatuses(bookingIds);
-    } catch {
+    } catch (error) {
       sendError =
+        timeSlotDurationErrorMessage(error) ??
         'Der Versandstatus ist nicht verfügbar. Prüfe deine Verbindung und Admin-Sitzung und prüfe dann den Versandstatus erneut. Durch diese Prüfung wurde keine E-Mail versendet.';
     } finally {
       isCheckingStatus = false;
@@ -974,9 +988,9 @@
     <div class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
       <p>
         Gespeicherte Entwürfe warten auf die Bearbeitungsfrist, aktuelle Buchungsdaten oder deine
-        Freigabe für Teamtag-Abweichungen oder Änderungen an bereits versendeten Bestätigungen.
-        Stelle die Entwürfe betroffener ausgewählter Buchungen vor der Vorschau oder dem Versand
-        wieder her; andere Buchungen können weiterbearbeitet werden.
+        Freigabe für Teamtag-Abweichungen, Zeitkonflikte oder Änderungen an bereits versendeten
+        Bestätigungen. Stelle die Entwürfe betroffener ausgewählter Buchungen vor der Vorschau oder
+        dem Versand wieder her; andere Buchungen können weiterbearbeitet werden.
       </p>
       {#if invalidRecoveryIds.size > 0}
         <p role="alert">

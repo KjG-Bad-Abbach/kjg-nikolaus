@@ -7,8 +7,8 @@ Keep addresses, appointment adjustments and each team's resulting route visible 
 
 The agreed approach extends the grid instead of introducing a visit-list/timetable replacement or a separate team-allocation step.
 Public preference booking keeps its existing capacity rules; administrators may exceed capacity and approve scheduling exceptions.
-The completed planning release ends after Phase 5; Phase 6 is now approved as the next implementation round.
-Retain existing admin capacity limits and safeguards; overlap review and Phase 6's additional conflict/progress cues extend that release.
+Phase 6 extends the completed Phase 0–5 release with advisory conflict review and unfinished-work lists.
+Existing admin capacity limits and safeguards remain in place.
 The approved follow-up plans own the current [compact interface](0016-compact-admin-planning-release.md), [per-slot capacity and explicit overrides](0017-per-slot-admin-capacity.md) and [Details/notes alignment](0019-stable-booking-details-position.md).
 They supersede conflicting presentation and capacity wording below; Phase 6 extends that direction rather than restoring the earlier interface or introducing unconditional uncapped assignment.
 [Team Markdown handoff](0015-team-markdown-handoff.md) is a separate, deferred feature, not required for the planning release.
@@ -334,7 +334,7 @@ Final frontend build/lint/check passed; full E2E passed with 568 tests and five 
 Goal: Administrators can assign visits to daily teams and inspect their persisted chronological schedules.
 
 Status: Complete; functional gates and independent review passed.
-Deployment remains the user's responsibility; Phase 6 and the Markdown handoff stay deferred.
+Deployment remains the user's responsibility; the Markdown handoff stays deferred.
 
 #### Acceptance criteria (AC)
 
@@ -429,29 +429,31 @@ PostgreSQL rollout behavior and the effects of the earlier implicit dependency h
 
 Goal: Administrators can review team conflicts and finish slot/team allocation from compact work lists and the existing Details popup.
 
-Status: Approved for implementation; commit the updated plan before starting code changes.
+Status: Complete; release checks and independent review passed.
 
 #### Acceptance criteria (AC)
 
-- [ ] Preserve task 0017's per-slot capacity and explicit page-local overrides; team occupancy/conflict cues remain advisory, and public preference availability/reservation behavior stays unchanged.
-- [ ] Overlapping visits for the same team require approval but remain assignable; compare minute-resolution effective intervals using original slot duration and exclude the booking's previous allocation.
-- [ ] An override supplies the full effective start date/time; otherwise use the assigned slot start, retaining the assigned slot's original duration in either case.
-- [ ] Intervals overlap only when each starts before the other ends; touching endpoints are compatible, and matching nominal team dates are not required for comparison.
-- [ ] Team cards and native team option labels show concise conflict cues alongside the existing exact-slot occupancy hints; approved conflicts remain visible, with no duration added to family confirmation content.
-- [ ] Fresh edits and recovered drafts use the same overlap/day evaluation against current allocations; recovery never bypasses required exception approval.
-- [ ] Below all slot rows and before the optional-bookings section, two separate compact groups show preferred-slot bookings with no assigned slot, then preferred-slot bookings with an assigned slot but no team.
-- [ ] Each group shows a unique-booking count, name, full available address and Details access in the existing geographic order; no-preference bookings remain in the separate optional section, without duplication in these groups.
-- [ ] The two groups and their progress counts reflect acknowledged assignments: successful slot/team changes move or remove entries as applicable, reload reproduces membership, and pending or failed saves do not prematurely remove work.
-- [ ] Flagged-allocation counts and reveal actions include the new conflict cues; family completion and email eligibility remain unchanged.
-- [ ] Details adds a labelled native team select and time-only input without removing or moving either control from the slot rows; edits in either location share pending values, booking-scoped locks, save acknowledgments and retry/restore behavior.
-- [ ] Details team/time controls operate on the booking's current assigned slot, not the row from which Details was opened; with no assigned slot they remain unavailable until the existing slot chooser successfully assigns one.
-- [ ] Details team options retain the existing day grouping, alphabetical order, counts, occupancy/day labels and conditional removal; time edits retain browser-local effective-day and original-slot reset semantics.
-- [ ] Details edits retain capacity, deadline, preference/day/conflict and sent-change safeguards, including nested approval cancellation and focus return; parent-entered booking information remains read-only.
-- [ ] Overlap details expose their original-slot-duration basis and unchecked travel/availability/break constraints.
-- [ ] Exceptions retain accessible cancellation and the existing sent-warning safeguards; cancellation changes no staged allocation or persisted data.
-- [ ] Behavioral coverage verifies retained capacity/override and public-cap rules, overlap boundaries/ties and recovery, unique group membership/counts/order, optional separation, successful-save transitions, failed-save retention and persisted warnings after reload.
-- [ ] Desktop/mobile browser coverage verifies Details and row control parity, slotless availability, shared pending locks, original-slot time reset, team removal, approval cancellation/focus and retry/restore without lost edits.
-- [ ] Update current specification/API/architecture guidance to replace superseded capacity and planning rules.
+- [x] Preserve task 0017's per-slot capacity and explicit page-local overrides; team occupancy/conflict cues remain advisory, and public preference availability/reservation behavior stays unchanged.
+- [x] Overlapping visits for the same team require approval but remain assignable; compare minute-resolution effective intervals using original slot duration and exclude the booking's previous allocation.
+- [x] An override supplies the full effective start date/time; otherwise use the assigned slot start, retaining the assigned slot's original duration in either case.
+- [x] Intervals overlap only when each starts before the other ends; touching endpoints are compatible, and matching nominal team dates are not required for comparison.
+- [x] Frontend protected reads and save acknowledgments reject slots whose end is not after their start, with actionable recovery errors rather than a guessed duration or false overlap all-clear; stored data is unchanged.
+- [x] If a booking is marked sent but has no saved effective appointment, slot/team assignment composes its new appointment as for an unsent booking; existing sent-change approval still applies, and only a successful approved save clears the flag.
+- [x] Team cards and native team option labels show concise conflict cues alongside the existing exact-slot occupancy hints; approved conflicts remain visible, with no duration added to family confirmation content.
+- [x] Fresh edits and recovered drafts use the same overlap/day evaluation against current allocations; recovery never bypasses required exception approval.
+- [x] Below all slot rows and before the optional-bookings section, two separate compact groups show preferred-slot bookings with no assigned slot, then preferred-slot bookings with an assigned slot but no team.
+- [x] Each group shows a unique-booking count, name, full available address and Details access in the existing geographic order; no-preference bookings remain in the separate optional section, without duplication in these groups.
+- [x] The two groups and their progress counts reflect acknowledged assignments: successful slot/team changes move or remove entries as applicable, reload reproduces membership, and pending or failed saves do not prematurely remove work.
+- [x] Flagged-allocation counts and reveal actions include the new conflict cues; family completion and email eligibility remain unchanged.
+- [x] Details adds a labelled native team select and time-only input without removing or moving either control from the slot rows; edits in either location share pending values, booking-scoped locks, save acknowledgments and retry/restore behavior.
+- [x] Details team/time controls operate on the booking's current assigned slot, not the row from which Details was opened; with no assigned slot they remain unavailable until the existing slot chooser successfully assigns one.
+- [x] Details team options retain the existing day grouping, alphabetical order, counts, occupancy/day labels and conditional removal; time edits retain browser-local effective-day and original-slot reset semantics.
+- [x] Details edits retain capacity, deadline, preference/day/conflict and sent-change safeguards, including nested approval cancellation and focus return; parent-entered booking information remains read-only.
+- [x] Overlap details expose their original-slot-duration basis and unchecked travel/availability/break constraints.
+- [x] Exceptions retain accessible cancellation and the existing sent-warning safeguards; cancellation changes no staged allocation or persisted data.
+- [x] Behavioral coverage verifies retained capacity/override and public-cap rules, overlap boundaries/ties and recovery, unique group membership/counts/order, optional separation, successful-save transitions, failed-save retention and persisted warnings after reload.
+- [x] Desktop/mobile browser coverage verifies Details and row control parity, slotless availability, shared pending locks, original-slot time reset, team removal, approval cancellation/focus and retry/restore without lost edits.
+- [x] Update current specification/API/architecture guidance to replace superseded capacity and planning rules.
 
 #### Technical details
 
@@ -461,6 +463,13 @@ Keep exception approval in the admin interaction, matching the existing already-
 Task 0017 owns the capacity contract; conflict approval does not itself enable a capacity override or bypass its other safeguards.
 Task 0016's compact layout and popup ownership remain the baseline; task 0019's left-aligned Details/adjacent notes cue remains unchanged.
 Exact-slot occupancy is not an overlap calculation; preserve its existing meaning while deriving the new interval-based warnings from saved appointments.
+Overlap inventory includes all saved visits for the same team, including assigned no-preference bookings and visits outside the nominal team day.
+Review scheduling changes against that inventory; unrelated hint edits do not require overlap approval.
+Missing-appointment recovery does not treat a malformed timestamp as absent, clear flags on page load or introduce a separate confirmation.
+Use the existing unsent composition for that missing-appointment case rather than an unavailable-preview fallback, and do not claim that a previous appointment was retained.
+Nonempty malformed appointments keep their existing actionable rejection/restore behavior; option previews may catch only the known composition error, not unrelated conflict-calculation failures.
+Before overlap integration, share the positive-duration rule between `adminBookingReads.ts` and `savedCustomization.ts`, preserving their existing timestamp-validation contracts.
+Correct invalid synthetic slot intervals in affected fixtures; do not repair stored records automatically or add a backend/public-booking validation change.
 
 Extend `getPlanningWork` in `frontend/src/lib/utils/bookingPlanning.ts` for the two work groups and reuse its results for lists and progress counts in `TimeSlotGrid.svelte`.
 Use acknowledged confirmations and the existing location comparator; do not add a booking fetch, stored work status or parallel assignment state.
@@ -474,8 +483,20 @@ A Details team selection uses the acknowledged assigned slot as its target; the 
 Do not stage an implicit slot assignment from a preferred slot or the originating row when Details has no assigned slot.
 Implement bounded behaviors in order: unfinished-work groups; mirrored Details team/time controls; overlap approval and persistent conflict cues across assignment and fresh/recovered email edits.
 Each step includes its behavioral tests and independent review before the next step; finish with integrated browser checks and whole-feature review.
-The full route-planning feature includes Phase 0 and Phases 1–6; the completed release covers Phase 0 through Phase 5.
 The separate Markdown handoff remains deferred.
+
+#### Verification
+
+Final release checks passed: 798 backend tests with coverage and 3,213 frontend unit tests across 99 files with unchanged per-file coverage gates.
+Merged frontend coverage reached 98.90% statements, 96.16% branches, 99.69% functions and 99.59% lines.
+Complete E2E coverage passed 676 cases with five established Firefox skips and no failures across 19 files and three projects.
+Disjoint two-file and remaining 17-file shards account for all 681 project cases; retries were disabled and all 107 active screenshot baselines stayed unchanged.
+Frontend formatting/lint, frontend/backend typechecks and both production builds passed; formatting and release checks left all 426 canonical frontend inputs unchanged.
+Independent correctness, test, simplicity and security review has no open findings.
+Browser checks used the native HTTP fixture at `http://127.0.0.1:3000`; all owned runners stopped afterward.
+Existing non-fatal Vitest deprecation, public child-input binding and empty-build-chunk warnings remain; Semgrep was unavailable.
+Backend application/shared source and locked dependencies are unchanged; the ignored Strapi updater cache changed during its build without a software update.
+PostgreSQL rollout, deployed HTTPS and real SMTP/Mailhog delivery remain unverified; no push or deployment was performed.
 
 ## Out of Scope
 
@@ -565,7 +586,7 @@ If implementation needs a new dependency, acquire its metadata/source for read-o
 
 Complete each phase with its own commit after its acceptance criteria, required checks and review pass.
 Keep that phase's behavior, tests and documentation together; do not combine phases or commit failing checks.
-The current release has six behavior-complete phase commits, starting with the independently usable Phase 0 and ending with Phase 5.
+Phase 0 through Phase 5 form the original core planning release.
 Phase 6 and the deferred Markdown handoff retain their own commits.
 Within a phase, use bounded behavioral implementation steps rather than delegate the whole phase as one undifferentiated change.
 The user authorized a separate updated-plan commit before Phase 6 implementation.
@@ -582,6 +603,7 @@ The user authorized a separate updated-plan commit before Phase 6 implementation
 | Booking details and allocation summaries           | Existing `AdminBooking` parent-field data and grid/assignment display                                                                           | Use one page-owned read-only disclosure from grid and team schedules; make the effective appointment explicit instead of treating the original slot heading as the actual visit time. Counts derive from unique booking IDs, not repeated rows.       |
 | Phase 6 work groups and counts                     | `getPlanningWork`, `TimeSlotGrid.svelte` progress/reveal actions and optional-bookings section                                                  | Derive both preferred-booking groups from saved assignments, reuse geographic order and existing Details access, and retain separate optional work.                                                                                                   |
 | Phase 6 Details team/time controls                 | `BookingCheckboxGroup.svelte`, `bookingPlanning.ts`, assignment page handlers, `BookingSlotChooser.svelte` and existing Details popup           | Preserve row controls and share their scheduling/save rules; Details targets the current assigned slot instead of a clicked row, with no team/time editing while slotless.                                                                            |
+| Positive slot duration and recovery guidance       | `adminBookingReads.normalizeSlot`, `savedCustomization.savedTimeSlot`, existing load/action catches and email sent-status reconciliation        | Share one positive-duration rule and fixed safe diagnostic; preserve timestamp grammars and uncertainty guards without relaying arbitrary upstream errors or repairing stored records.                                                                |
 | Datetime override and immediate consumers          | Existing override schema, `EmailCustomizer.svelte`, `ConfirmationEmail.ts`, customization types/actions and draft recovery                      | Phase 0 changes the existing field to nullable datetime and updates its full current path; preserve scheduling and email-zone ownership until their later phases.                                                                                     |
 | Assignment time input and email date/time input    | `EmailCustomizer.svelte`, `EmailWizard.svelte`, assignment `+page.svelte`                                                                       | Share interpretation/formatting, not controls; Phase 3 adds immediate completion saves and explicit conflict groups while retaining email recovery ownership.                                                                                         |
 | Saved allocation owner and pending input           | `assignmentStore.svelte.ts`, assignment page acknowledgment, `createAutoSave`, email wizard's existing patch operations                         | One acknowledged confirmation drives allocation views; retain unsent fields separately, serialize per booking and protect queued input without extracting the wizard's version machinery.                                                             |

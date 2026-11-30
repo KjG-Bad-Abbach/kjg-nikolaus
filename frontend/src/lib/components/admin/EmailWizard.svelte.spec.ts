@@ -6,7 +6,7 @@ import type { BeforeNavigate } from '@sveltejs/kit';
 import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import { render } from 'vitest-browser-svelte';
 import EmailWizard from './EmailWizard.svelte';
-import type { AdminBooking } from '$lib/types/admin';
+import type { AdminBooking, DailyTeam } from '$lib/types/admin';
 import type { CustomizationFieldEdits } from '$lib/utils/customizationDrafts';
 import { createAutoSave } from '$lib/utils/autoSave.svelte';
 import {
@@ -300,6 +300,25 @@ const teamDayEdits = [
   { scenario: 'timestamp', input: '2024-12-07T20:15', value: newerAppointment },
   { scenario: 'restore-slot', input: '', value: null },
 ] as const;
+const schedulingReviewCases = teamDayEdits.flatMap((edit) =>
+  [
+    { warning: 'team-day', overlap: false, dayMismatch: true },
+    { warning: 'overlap', overlap: true, dayMismatch: false },
+    { warning: 'team-day-and-overlap', overlap: true, dayMismatch: true },
+  ].map((review) => ({ ...edit, ...review })),
+);
+
+function teamBookings(value: string | null, team: DailyTeam): AdminBooking[] {
+  const bookings = structuredClone(mockBookings);
+  bookings[0].confirmation!.assigned_team = team;
+  bookings[0].confirmation!.assigned_time_slot_overwrite = appointment;
+  bookings[1].confirmation!.assigned_team = team;
+  bookings[1].confirmation!.assigned_time_slot_overwrite =
+    value ?? bookings[0].confirmation!.assigned_time_slot!.start;
+  bookings[1].time_slots = [];
+  return bookings;
+}
+
 const customizationCases = [
   {
     testId: 'additional-hint-textarea-booking-1',
@@ -327,18 +346,20 @@ function seedDraft(userId: number, bookingId: string, fields: CustomizationField
 }
 
 describe('EmailWizard.svelte', () => {
-  it.each(teamDayEdits)(
-    'Customize_TeamDayException($scenario)_Expect_CancelUnchangedThenApprovalRetainsMembership',
-    async ({ input, value }) => {
+  it.each(schedulingReviewCases)(
+    'Customize_SchedulingException($warning,$scenario)_Expect_CancelUnchangedThenApprovalRetainsMembership',
+    async ({ input, value, overlap, dayMismatch }) => {
       // Arrange
       autosaveClock();
-      const booking = structuredClone(mockBookings[0]);
-      booking.confirmation!.assigned_team = teamDay;
-      booking.confirmation!.assigned_time_slot_overwrite = appointment;
-      const savedBookings = fromStore(writable([booking]));
+      const team = dayMismatch
+        ? teamDay
+        : { ...teamDay, date: value ? '2024-12-07' : '2024-12-05' };
+      const inventory = teamBookings(value, team);
+      const booking = inventory[0];
+      const savedBookings = fromStore(writable(overlap ? inventory : [booking]));
       const onSaveCustomization = vi.fn().mockResolvedValue({
         ...customizationAck({ assigned_time_slot_overwrite: value }),
-        assigned_team: teamDay,
+        assigned_team: team,
       });
       renderWizard({
         get allBookings() {
@@ -359,11 +380,16 @@ describe('EmailWizard.svelte', () => {
       await completeInput(picker, input);
 
       // Assert
-      await expect
-        .element(page.getByRole('dialog', { name: 'Bestätigung erforderlich' }))
-        .toHaveTextContent(
-          `Der Termin liegt nicht am Teamtag ${teamDay.date} (${teamDay.name}). Die Teamzugehörigkeit bleibt erhalten.`,
-        );
+      const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich' });
+      if (dayMismatch)
+        await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date} (${team.name})`);
+      else await expect.element(dialog).not.toHaveTextContent('Teamtag');
+      if (overlap) {
+        await expect.element(dialog).toHaveTextContent(`Zeitkonflikt im Team ${team.name}`);
+        await expect.element(dialog).toHaveTextContent('Lisa Müller');
+        await expect.element(dialog).toHaveTextContent('Dauer des ursprünglichen Zeitslots');
+        await expect.element(dialog).toHaveTextContent('Fahrtzeiten, Verfügbarkeit und Pausen');
+      } else await expect.element(dialog).not.toHaveTextContent('Zeitkonflikt');
       await expect
         .element(page.getByRole('dialog'))
         .not.toHaveTextContent('Bestätigung als gesendet markiert');
@@ -390,13 +416,13 @@ describe('EmailWizard.svelte', () => {
         assigned_time_slot_overwrite: value,
       });
       await expect.element(page.getByTestId('autosave-success')).toBeVisible();
-      expect(savedBookings.current[0].confirmation?.assigned_team).toEqual(teamDay);
+      expect(savedBookings.current[0].confirmation?.assigned_team).toEqual(team);
       expect(savedBookings.current[0].confirmation?.assigned_time_slot_overwrite).toBe(value);
       expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
     },
   );
 
-  it('Customize_SentTeamDayException_Expect_OneDialogWithBothApplicableWarnings', async () => {
+  it('Customize_SentDayAndOverlapException_Expect_OneDialogWithAllWarningsAndCancelBeforeApproval', async () => {
     // Arrange
     autosaveClock();
     const onSaveCustomization = vi.fn().mockResolvedValue({
@@ -406,14 +432,15 @@ describe('EmailWizard.svelte', () => {
     const view = renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
-    const booking = structuredClone(mockBookings[0]);
-    booking.confirmation!.assigned_team = teamDay;
-    booking.confirmation!.assigned_time_slot_overwrite = appointment;
+    const inventory = teamBookings(newerAppointment, teamDay);
+    const booking = inventory[0];
     booking.confirmation!.confirmation_sent = true;
-    await view.rerender({ allBookings: [booking], visibleBookings: [booking] });
+    await view.rerender({ allBookings: inventory, visibleBookings: [booking] });
+    const original = structuredClone(booking.confirmation);
+    const picker = page.getByTestId('timeslot-overwrite-input-booking-1');
 
     // Act
-    await completeInput(page.getByTestId('timeslot-overwrite-input-booking-1'), '2024-12-07T20:15');
+    await completeInput(picker, '2024-12-07T20:15');
 
     // Assert
     const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich' });
@@ -422,9 +449,21 @@ describe('EmailWizard.svelte', () => {
     await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
     await expect.element(dialog).toHaveTextContent('Bestätigung als gesendet markiert');
     await expect.element(dialog).toHaveTextContent('wird der Versandstatus zurückgesetzt');
+    await expect.element(dialog).toHaveTextContent('Zeitkonflikt im Team');
     expect(onSaveCustomization).not.toHaveBeenCalled();
 
     // Act
+    await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    expect(booking.confirmation).toEqual(original);
+    expect(onSaveCustomization).not.toHaveBeenCalled();
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+    await expect.element(picker).toHaveValue('2024-12-06T19:30');
+
+    // Act
+    await completeInput(picker, '2024-12-07T20:15');
     await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
     await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
@@ -435,9 +474,9 @@ describe('EmailWizard.svelte', () => {
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it.each(teamDayEdits)(
-    'DraftRecovery_TeamDayException($scenario)_Expect_ExplicitReviewAndNoReplayThroughIndependentHintOrBackupRetry',
-    async ({ value }) => {
+  it.each(schedulingReviewCases)(
+    'DraftRecovery_SchedulingException($warning,$scenario)_Expect_ExplicitReviewAndNoReplayThroughIndependentHintOrBackupRetry',
+    async ({ value, overlap, dayMismatch }) => {
       // Arrange
       autosaveClock();
       const deferredField = { value, version: 'team-day-review' };
@@ -445,15 +484,17 @@ describe('EmailWizard.svelte', () => {
         assigned_time_slot_overwrite: deferredField,
         additional_hint_text: { value: 'Recovered hint', version: 'safe-hint' },
       });
-      const booking = structuredClone(mockBookings[0]);
-      booking.confirmation!.assigned_team = teamDay;
-      booking.confirmation!.assigned_time_slot_overwrite = appointment;
+      const team = dayMismatch
+        ? teamDay
+        : { ...teamDay, date: value ? '2024-12-07' : '2024-12-05' };
+      const inventory = teamBookings(value, team);
+      const booking = inventory[0];
       const acknowledgment = {
         ...customizationAck({
           assigned_time_slot_overwrite: appointment,
           additional_hint_text: 'Recovered hint',
         }),
-        assigned_team: teamDay,
+        assigned_team: team,
       };
       const onSaveCustomization = vi
         .fn()
@@ -470,7 +511,7 @@ describe('EmailWizard.svelte', () => {
         throw new Error('Storage temporarily unavailable');
       });
       renderWizard({
-        allBookings: [booking],
+        allBookings: overlap ? inventory : [booking],
         visibleBookings: [booking],
         onSaveCustomization,
         onPreviewEmail,
@@ -525,7 +566,11 @@ describe('EmailWizard.svelte', () => {
       await recover.click();
 
       // Assert
-      await expect.element(page.getByRole('dialog')).toHaveTextContent(`Teamtag ${teamDay.date}`);
+      const dialog = page.getByRole('dialog');
+      if (dayMismatch) await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+      else await expect.element(dialog).not.toHaveTextContent('Teamtag');
+      if (overlap) await expect.element(dialog).toHaveTextContent('Zeitkonflikt im Team');
+      else await expect.element(dialog).not.toHaveTextContent('Zeitkonflikt');
       await expect
         .element(page.getByRole('dialog'))
         .not.toHaveTextContent('Bestätigung als gesendet markiert');
@@ -642,19 +687,27 @@ describe('EmailWizard.svelte', () => {
     expect(unloadPrevented()).toBe(false);
   });
 
-  it.each([
-    { initialDate: '2024-12-07', acknowledgedDate: '2024-12-06', requiresApproval: true },
-    { initialDate: '2024-12-06', acknowledgedDate: '2024-12-07', requiresApproval: false },
-  ])(
-    'Autosave_TeamDayRetry($initialDate,$acknowledgedDate)_Expect_CurrentAcknowledgedMembershipControlsApproval',
-    async ({ initialDate, acknowledgedDate, requiresApproval }) => {
+  it.each(
+    [
+      { initialDate: '2024-12-07', acknowledgedDate: '2024-12-06', requiresApproval: true },
+      { initialDate: '2024-12-06', acknowledgedDate: '2024-12-07', requiresApproval: false },
+    ].flatMap((review) => ['team-day', 'overlap'].map((warning) => ({ ...review, warning }))),
+  )(
+    'Autosave_SchedulingRetry($warning,$requiresApproval)_Expect_CurrentAcknowledgedMembershipControlsApproval',
+    async ({ initialDate, acknowledgedDate, requiresApproval, warning }) => {
       // Arrange
       autosaveClock();
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      const booking = structuredClone(mockBookings[0]);
-      booking.confirmation!.assigned_team = { ...teamDay, date: initialDate };
-      booking.confirmation!.assigned_time_slot_overwrite = appointment;
-      const currentTeam = { ...teamDay, documentId: 'team-current', date: acknowledgedDate };
+      const overlap = warning === 'overlap';
+      const initialTeam = { ...teamDay, date: overlap ? '2024-12-07' : initialDate };
+      const currentTeam = {
+        ...teamDay,
+        documentId: 'team-current',
+        date: overlap ? '2024-12-07' : acknowledgedDate,
+      };
+      const inventory = teamBookings(newerAppointment, initialTeam);
+      const booking = inventory[0];
+      inventory[1].confirmation!.assigned_team = requiresApproval ? currentTeam : initialTeam;
       const acknowledgment = {
         ...customizationAck({
           assigned_time_slot_overwrite: appointment,
@@ -670,7 +723,11 @@ describe('EmailWizard.svelte', () => {
           ...acknowledgment,
           assigned_time_slot_overwrite: newerAppointment,
         });
-      renderWizard({ allBookings: [booking], visibleBookings: [booking], onSaveCustomization });
+      renderWizard({
+        allBookings: overlap ? inventory : [booking],
+        visibleBookings: [booking],
+        onSaveCustomization,
+      });
       await selectBookings([0]);
       await nextButton().click();
       await completeInput(
@@ -696,7 +753,7 @@ describe('EmailWizard.svelte', () => {
       if (requiresApproval) {
         await expect
           .element(page.getByRole('dialog'))
-          .toHaveTextContent(`Teamtag ${acknowledgedDate}`);
+          .toHaveTextContent(overlap ? 'Zeitkonflikt im Team' : `Teamtag ${acknowledgedDate}`);
         expect(onSaveCustomization).toHaveBeenCalledTimes(2);
         expect(JSON.parse(localStorage.getItem(key)!).fields.assigned_time_slot_overwrite).toEqual(
           failedField,
@@ -718,6 +775,123 @@ describe('EmailWizard.svelte', () => {
         ['booking-1', { assigned_time_slot_overwrite: newerAppointment }],
       ]);
       await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      expect(localStorage.getItem(key)).toBeNull();
+    },
+  );
+
+  it.each([
+    'self-only',
+    'nonconflict',
+    'touching',
+    'different-team',
+    'hint-existing-conflict',
+    'unchanged-appointment',
+    'unchanged-null',
+  ])('Customize_NoNewSchedulingException(%s)_Expect_NoOverlapApproval', async (scenario) => {
+    // Arrange
+    autosaveClock();
+    const inventory = teamBookings(newerAppointment, { ...teamDay, date: '2024-12-07' });
+    const booking = inventory[0];
+    if (scenario === 'self-only')
+      booking.confirmation!.assigned_time_slot_overwrite = new Date(
+        2024,
+        11,
+        7,
+        20,
+        0,
+      ).toISOString();
+    if (scenario === 'nonconflict' || scenario === 'touching') {
+      const other = new Date(newerAppointment);
+      const offset_min = scenario === 'touching' ? 30 : 60;
+      other.setMinutes(other.getMinutes() + offset_min);
+      inventory[1].confirmation!.assigned_time_slot_overwrite = other.toISOString();
+    }
+    if (scenario === 'different-team')
+      inventory[1].confirmation!.assigned_team = { ...teamDay, documentId: 'other-team' };
+    const hint = scenario === 'hint-existing-conflict';
+    const unchanged = scenario.startsWith('unchanged-');
+    if (hint || unchanged) booking.confirmation!.assigned_time_slot_overwrite = newerAppointment;
+    if (scenario === 'unchanged-null') {
+      booking.confirmation!.assigned_time_slot_overwrite = null;
+      inventory[1].confirmation!.assigned_time_slot_overwrite =
+        booking.confirmation!.assigned_time_slot!.start;
+    }
+    const onSaveCustomization = vi.fn().mockResolvedValue({
+      ...customizationAck(
+        hint
+          ? { additional_hint_text: 'Independent hint' }
+          : { assigned_time_slot_overwrite: newerAppointment },
+      ),
+      assigned_team: booking.confirmation!.assigned_team,
+    });
+    renderWizard({
+      allBookings: scenario === 'self-only' ? [booking] : inventory,
+      visibleBookings: [booking],
+      onSaveCustomization,
+    });
+    await selectBookings([0]);
+    await nextButton().click();
+
+    // Act
+    await completeInput(
+      page.getByTestId(
+        hint ? 'additional-hint-textarea-booking-1' : 'timeslot-overwrite-input-booking-1',
+      ),
+      hint ? 'Independent hint' : scenario === 'unchanged-null' ? '' : '2024-12-07T20:15',
+    );
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+    // Assert
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    if (unchanged) expect(onSaveCustomization).not.toHaveBeenCalled();
+    else
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith(
+        'booking-1',
+        hint
+          ? { additional_hint_text: 'Independent hint' }
+          : { assigned_time_slot_overwrite: newerAppointment },
+      );
+    expect(localStorage.getItem(draftKey(1, 'booking-1'))).toBeNull();
+    expect(unloadPrevented()).toBe(false);
+  });
+
+  it.each([null, newerAppointment])(
+    'DraftRecovery_UnchangedConflictingAppointment(%s)_Expect_NoOverlapApprovalOrDeferredHint',
+    async (value) => {
+      // Arrange
+      autosaveClock();
+      const team = { ...teamDay, date: value ? '2024-12-07' : '2024-12-05' };
+      const inventory = teamBookings(value, team);
+      inventory[0].confirmation!.assigned_time_slot_overwrite = value;
+      const key = seedDraft(1, 'booking-1', {
+        assigned_time_slot_overwrite: { value, version: 'unchanged-conflicting-appointment' },
+        additional_hint_text: { value: 'Recovered hint', version: 'safe-hint' },
+      });
+      const onSaveCustomization = vi.fn().mockResolvedValue({
+        ...customizationAck({
+          assigned_time_slot_overwrite: value,
+          additional_hint_text: 'Recovered hint',
+        }),
+        assigned_team: team,
+      });
+
+      // Act
+      renderWizard({
+        allBookings: inventory,
+        visibleBookings: [inventory[0]],
+        onSaveCustomization,
+      });
+      await vi.advanceTimersByTimeAsync(immediateSave_ms);
+
+      // Assert
+      expect(onSaveCustomization).toHaveBeenCalledExactlyOnceWith('booking-1', {
+        assigned_time_slot_overwrite: value,
+        additional_hint_text: 'Recovered hint',
+      });
+      await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole('button', { name: 'Entwurf wiederherstellen für Max Mustermann' }))
+        .not.toBeInTheDocument();
       expect(localStorage.getItem(key)).toBeNull();
     },
   );

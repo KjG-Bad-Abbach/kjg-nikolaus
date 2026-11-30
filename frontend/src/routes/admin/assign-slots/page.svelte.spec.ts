@@ -41,9 +41,24 @@ const slot = {
   end: '2026-12-06T17:30:00Z',
   max_bookings: 1,
 };
-const secondSlot = { ...slot, documentId: 'slot-b', start: '2026-12-06T18:00:00Z' };
-const thirdSlot = { ...slot, documentId: 'slot-c', start: '2026-12-07T17:00:00Z' };
-const fourthSlot = { ...thirdSlot, documentId: 'slot-d', start: '2026-12-07T18:00:00Z' };
+const secondSlot = {
+  ...slot,
+  documentId: 'slot-b',
+  start: '2026-12-06T18:00:00Z',
+  end: '2026-12-06T18:30:00Z',
+};
+const thirdSlot = {
+  ...slot,
+  documentId: 'slot-c',
+  start: '2026-12-07T17:00:00Z',
+  end: '2026-12-07T17:30:00Z',
+};
+const fourthSlot = {
+  ...thirdSlot,
+  documentId: 'slot-d',
+  start: '2026-12-07T18:00:00Z',
+  end: '2026-12-07T18:30:00Z',
+};
 const user = {
   id: 1,
   username: 'Administrator',
@@ -250,6 +265,36 @@ function assignedOnlyData(sent: boolean, preferredSlots: TimeSlot[]): PageData {
   return data;
 }
 
+function overlapData(mode: 'team' | 'time' | 'slot'): PageData {
+  const data = confirmedData();
+  const team = { documentId: 'team-a', name: 'North', date: '2026-12-06' };
+  data.teams = [team];
+  Object.assign(data.bookings[0].confirmation!, {
+    confirmation_sent: false,
+    assigned_time_slot: mode === 'slot' ? secondSlot : slot,
+    assigned_team: mode === 'team' ? null : team,
+    assigned_time_slot_overwrite: mode === 'time' ? '2026-12-06T16:00:00.000Z' : null,
+  });
+  data.bookings.push({
+    ...structuredClone(data.bookings[0]),
+    documentId: 'optional-conflict',
+    contact_person: {
+      first_name: 'Optional',
+      last_name: 'Conflict',
+      email: 'optional@example.test',
+    },
+    time_slots: [],
+    confirmation: {
+      id: 'confirmation-optional',
+      confirmation_sent: false,
+      assigned_time_slot: secondSlot,
+      assigned_team: team,
+      assigned_time_slot_overwrite: '2026-12-06T17:15:00.000Z',
+    },
+  });
+  return data;
+}
+
 function localClock(timestamp: string): string {
   const date = new Date(timestamp);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -297,6 +342,519 @@ async function withBookingDetails(
 }
 
 describe('AssignmentPage', () => {
+  it('AssignmentPage_OverlapRetryAfterOtherAcknowledgment_Expect_CurrentInventoryReevaluationWithoutStaleApproval', async () => {
+    // Arrange
+    const data = overlapData('team');
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(failed())
+      .mockResolvedValueOnce(saved(null, secondSlot, 'optional-conflict'))
+      .mockResolvedValueOnce(saved(data.teams![0], slot));
+    render(AssignmentPage, { data });
+    const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+
+    // Act
+    await page
+      .getByRole('combobox', { name: 'Team: Alex Family', exact: true })
+      .nth(0)
+      .selectOptions('team-a');
+    await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    const pending = page.getByRole('group', {
+      name: 'Nicht gespeichert: Alex Family',
+      exact: true,
+    });
+    await expect.element(pending).toHaveTextContent(recoveryMessage);
+
+    // Act
+    chooseTeamRemoval(
+      page
+        .getByTestId('time-slot-cell')
+        .nth(1)
+        .getByRole('combobox', { name: 'Team: Optional Conflict', exact: true })
+        .element() as HTMLSelectElement,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    await expect.element(pending).not.toBeInTheDocument();
+    await expect.element(approval).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await expect
+      .element(page.getByRole('button', { name: /Auffällige Zuweisungen:/ }))
+      .toHaveTextContent(': 0');
+    await expect
+      .element(page.getByRole('combobox', { name: 'Team: Alex Family', exact: true }).nth(0))
+      .toHaveValue('team-a');
+  });
+
+  it('AssignmentPage_OverlapAndFullDestination_Expect_IndependentExplicitCapacityOverrideBeforeApproval', async () => {
+    // Arrange
+    const data = overlapData('slot');
+    data.bookings[1].confirmation!.assigned_time_slot = slot;
+    vi.mocked(fetch).mockResolvedValueOnce(saved(data.teams![0], slot));
+    render(AssignmentPage, { data });
+    const details = await openBookingDetails('Alex Family', 1);
+    const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
+
+    // Assert
+    await expect
+      .element(chooser.getByRole('option', { name: new RegExp(localClock(slot.start)) }))
+      .toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Act
+    await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page
+      .getByTestId('time-slot-cell')
+      .nth(0)
+      .getByRole('checkbox', { name: 'Zusätzliche Buchungen erlauben', exact: true })
+      .click();
+    await openBookingDetails('Alex Family', 1);
+    await chooser.selectOptions('slot-a');
+
+    // Assert
+    const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+    await expect.element(approval).toHaveTextContent('Zeitkonflikt');
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Act
+    await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(
+      (vi.mocked(fetch).mock.calls[0][1]!.body as FormData).get('allow_capacity_override'),
+    ).toBe('true');
+    await expect.element(chooser).toHaveValue('slot-a');
+    await expect
+      .element(page.getByRole('button', { name: /Auffällige Zuweisungen:/ }))
+      .toHaveTextContent(': 2');
+  });
+
+  it.each(['row team', 'popup team', 'row time', 'popup time', 'chooser'] as const)(
+    'AssignmentPage_OverlapFrom%s_Expect_AdvisoryApprovalSavedFlagsFailureRetryAndReload',
+    async (source) => {
+      // Arrange
+      await page.viewport(source === 'popup team' ? 375 : 1280, 900);
+      const timeEdit = source.endsWith('time');
+      const choosingSlot = source === 'chooser';
+      const data = overlapData(timeEdit ? 'time' : choosingSlot ? 'slot' : 'team');
+      const team = data.teams![0];
+      let complete!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (complete = resolve)));
+      const view = render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const popup =
+        source.startsWith('popup') || choosingSlot
+          ? await openBookingDetails('Alex Family', 1)
+          : null;
+      const container = popup ?? page.getByTestId('time-slot-cell').nth(0);
+      const teamSelect = container.getByRole('combobox', {
+        name: 'Team: Alex Family',
+        exact: true,
+      });
+      const time = container.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
+      const edit = async (): Promise<void> => {
+        if (choosingSlot)
+          await container
+            .getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true })
+            .selectOptions('slot-a');
+        else if (timeEdit) {
+          (time.element() as HTMLInputElement).focus();
+          changeTime(time.element() as HTMLInputElement, localClock(slot.start), 'change');
+        } else {
+          (teamSelect.element() as HTMLSelectElement).focus();
+          await teamSelect.selectOptions(team.documentId);
+        }
+      };
+      const flagged = page.getByRole('button', { name: /Auffällige Zuweisungen:/ });
+      const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+
+      // Assert
+      await expect.element(flagged).toHaveTextContent(': 0');
+      if (source.endsWith('team'))
+        await expect.element(teamSelect).toHaveTextContent('Zeitkonflikte: 1');
+
+      // Act
+      await edit();
+
+      // Assert
+      await expect.element(approval).toHaveTextContent('Zeitkonflikt');
+      await expect.element(approval).toHaveTextContent('Optional Conflict');
+      await expect
+        .element(approval)
+        .toHaveTextContent(appointmentLabel('2026-12-06T17:15:00.000Z'));
+      await expect.element(approval).toHaveTextContent('ursprünglichen Zeitslots');
+      await expect.element(approval).toHaveTextContent('Fahrtzeiten, Verfügbarkeit und Pausen');
+      expect(fetch).not.toHaveBeenCalled();
+      await expect.element(flagged).toHaveTextContent(': 0');
+
+      // Act
+      await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+
+      // Assert
+      expect(fetch).not.toHaveBeenCalled();
+      await expect.element(flagged).toHaveTextContent(': 0');
+      if (!choosingSlot) await expect.element(timeEdit ? time : teamSelect).toHaveFocus();
+
+      // Act
+      await edit();
+      await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect.element(flagged).toHaveTextContent(': 0');
+
+      // Act
+      complete(failed());
+
+      // Assert
+      const pending = (popup ?? page).getByRole('group', {
+        name: 'Nicht gespeichert: Alex Family',
+        exact: true,
+      });
+      await expect.element(pending).toHaveTextContent(recoveryMessage);
+      await expect.element(flagged).toHaveTextContent(': 0');
+
+      // Act
+      vi.mocked(fetch).mockResolvedValueOnce(saved(team, slot));
+      await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+      // Assert
+      await expect.element(approval).toHaveTextContent('Optional Conflict');
+      expect(fetch).toHaveBeenCalledOnce();
+
+      // Act
+      await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(0);
+      if (popup) await popup.getByRole('button', { name: 'Schließen', exact: true }).click();
+
+      // Assert
+      await expect.element(flagged).toHaveTextContent(': 2');
+      await expect
+        .element(page.getByTestId('team-card'))
+        .toHaveTextContent('Besuche mit Zeitkonflikt: 2');
+      await expect.element(page.getByTestId('remaining-bookings')).toHaveTextContent('(0)');
+      await expect.element(page.getByTestId('teamless-bookings')).toHaveTextContent('(0)');
+
+      // Act
+      await page.getByTestId('team-route').getByText('Besuche: 2', { exact: true }).click();
+      await page
+        .getByTestId('team-route-visit')
+        .nth(0)
+        .getByRole('button', { name: 'Details: Alex Family', exact: true })
+        .click();
+
+      // Assert
+      const details = page.getByTestId('booking-details');
+      const conflicts = details.getByTestId('booking-conflicts');
+      await expect.element(conflicts).toHaveTextContent('Optional Conflict');
+      await expect
+        .element(conflicts)
+        .toHaveTextContent(appointmentLabel('2026-12-06T17:45:00.000Z'));
+      await expect.element(conflicts).toHaveTextContent('ursprünglichen Zeitslots');
+      await expect.element(conflicts).toHaveTextContent('nicht geprüft');
+      expect(details.element().scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+      // Act
+      const sameTeam = details
+        .getByRole('combobox', { name: 'Team: Alex Family', exact: true })
+        .element() as HTMLSelectElement;
+      sameTeam.dispatchEvent(new Event('change', { bubbles: true }));
+      changeTime(
+        details
+          .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+          .element() as HTMLInputElement,
+        localClock(slot.start),
+        'change',
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await expect.element(approval).not.toBeInTheDocument();
+
+      // Act
+      await view.unmount();
+      Object.assign(data.bookings[0].confirmation!, {
+        assigned_time_slot: slot,
+        assigned_team: team,
+        assigned_time_slot_overwrite: null,
+      });
+      render(AssignmentPage, { data });
+      await flagged.click();
+
+      // Assert
+      await expect.element(flagged).toHaveTextContent(': 2');
+      expect(document.activeElement?.getAttribute('data-booking-id')).toBe('booking-a');
+    },
+  );
+
+  it('AssignmentPage_PopupFromOtherDay_Expect_SavedSlotOptionsCountsAndExactOccupancyMatchCurrentRow', async () => {
+    // Arrange
+    const data = confirmedData();
+    const teams = ['Zebra', 'Änne', 'Busy', 'Free'].map((name) => ({
+      documentId: `team-${name}`,
+      name,
+      date: '2026-12-06',
+    }));
+    const tomorrow = { documentId: 'team-tomorrow', name: 'Tomorrow', date: '2026-12-07' };
+    data.teams = [tomorrow, ...teams];
+    data.timeSlots.push(thirdSlot);
+    data.bookings[0].time_slots!.push(thirdSlot);
+    data.bookings[0].confirmation!.assigned_team = teams[0];
+    for (const [documentId, assignedSlot, team] of [
+      ['optional-busy', slot, teams[2]],
+      ['other-slot', secondSlot, teams[3]],
+    ] as const) {
+      data.bookings.push({
+        ...structuredClone(data.bookings[0]),
+        documentId,
+        time_slots: [],
+        confirmation: {
+          id: `confirmation-${documentId}`,
+          assigned_time_slot: assignedSlot,
+          assigned_team: team,
+          confirmation_sent: false,
+        },
+      });
+    }
+    render(AssignmentPage, { data });
+    await expandBookingCopies();
+    const rowSelects = page.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+    const options = (select: HTMLSelectElement): unknown =>
+      [...select.options].map((option) => ({
+        value: option.value,
+        label: option.textContent?.trim(),
+        disabled: option.disabled,
+        day: option.closest('optgroup')?.label,
+      }));
+    const expected = options(rowSelects.nth(0).element() as HTMLSelectElement);
+
+    // Act
+    const details = await openBookingDetails('Alex Family', 2);
+    const popup = details.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+
+    // Assert
+    expect(options(popup.element() as HTMLSelectElement)).toEqual(expected);
+    expect(options(rowSelects.nth(2).element() as HTMLSelectElement)).not.toEqual(expected);
+    expect(
+      [...(popup.element() as HTMLSelectElement).querySelectorAll('optgroup')].map(
+        (group) => group.label,
+      ),
+    ).toEqual(['2026-12-06', '2026-12-07']);
+    expect(
+      [...(popup.element() as HTMLSelectElement).querySelectorAll('optgroup option')].map(
+        (option) => option.getAttribute('value'),
+      ),
+    ).toEqual(['team-Änne', 'team-Busy', 'team-Free', 'team-Zebra', 'team-tomorrow']);
+    await expect.element(popup).toHaveTextContent('Busy · Besuche: 1 · Belegt in diesem Zeitslot');
+    await expect.element(popup).toHaveTextContent('Free · Besuche: 1 · Frei in diesem Zeitslot');
+    await expect.element(popup).toHaveTextContent('Anderer Tag: Tomorrow · Besuche: 0');
+    await expect.element(popup).toHaveTextContent('Zebra · Besuche: 1 · Aktuelles Team');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    (
+      [
+        { operation: 'team', sent: false },
+        { operation: 'time', sent: true },
+        { operation: 'removal', sent: true },
+        { operation: 'removal', sent: false },
+      ] as const
+    ).flatMap((scenario) =>
+      (['retry', 'restore'] as const).map((recovery) => ({ ...scenario, recovery })),
+    ),
+  )(
+    'AssignmentPage_PopupScheduling($operation,sent$sent,$recovery)_Expect_SharedSavedTargetLocksRecoveryAndReload',
+    async ({ operation, sent, recovery }) => {
+      // Arrange
+      await page.viewport(operation === 'team' ? 375 : 1280, 900);
+      const data = confirmedData();
+      const north = { documentId: 'team-north', name: 'North', date: '2026-12-06' };
+      const south = { documentId: 'team-south', name: 'South', date: '2026-12-07' };
+      data.teams = [south, north];
+      const initialOverride = operation === 'removal' ? '2026-12-06T18:45:00.000Z' : null;
+      Object.assign(data.bookings[0].confirmation!, {
+        assigned_team: north,
+        assigned_time_slot_overwrite: initialOverride,
+        confirmation_sent: sent,
+      });
+      let complete!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (complete = resolve)));
+      const view = render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const details = await openBookingDetails('Alex Family', 1);
+      const team = details.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+      const time = details.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
+      const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
+      const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+      const edit = async (): Promise<void> => {
+        if (operation === 'team') {
+          (team.element() as HTMLSelectElement).focus();
+          await team.selectOptions(south.documentId);
+        } else if (operation === 'time') {
+          (time.element() as HTMLInputElement).focus();
+          changeTime(time.element() as HTMLInputElement, '19:15', 'change');
+        } else {
+          (team.element() as HTMLSelectElement).focus();
+          chooseTeamRemoval(team.element() as HTMLSelectElement);
+        }
+      };
+      const composed = new Date(slot.start);
+      composed.setFullYear(2026, 11, 7);
+      composed.setSeconds(0, 0);
+      const changedOverride =
+        operation === 'team'
+          ? composed.toISOString()
+          : operation === 'time'
+            ? new Date(2026, 11, 6, 19, 15).toISOString()
+            : sent
+              ? initialOverride
+              : null;
+      const changedTeam = operation === 'team' ? south : operation === 'removal' ? null : north;
+
+      // Assert
+      expect(
+        page.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }).all(),
+      ).toHaveLength(3);
+      expect(
+        page.getByRole('combobox', { name: 'Team: Alex Family', exact: true }).all(),
+      ).toHaveLength(3);
+      await expect.element(team).toHaveValue(north.documentId);
+      await expect.element(time).toHaveValue(localClock(initialOverride ?? slot.start));
+      expect(details.element().scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+      // Act
+      await edit();
+      if (operation !== 'removal') {
+        // Assert
+        await expect
+          .element(approval)
+          .toHaveTextContent(operation === 'team' ? 'anderen Tag' : 'als gesendet markiert');
+        expect(page.getByRole('dialog').all()).toHaveLength(2);
+        expect(fetch).not.toHaveBeenCalled();
+
+        // Act
+        await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+
+        // Assert
+        await expect.element(operation === 'team' ? team : time).toHaveFocus();
+        await expect.element(team).toHaveValue(north.documentId);
+        await expect.element(time).toHaveValue(localClock(initialOverride ?? slot.start));
+
+        // Act
+        await edit();
+        await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      }
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      const patch = Object.fromEntries(vi.mocked(fetch).mock.calls[0][1]!.body as FormData);
+      expect(patch).toEqual({
+        bookingId: 'booking-a',
+        ...(operation !== 'time'
+          ? { teamId: operation === 'removal' ? '' : south.documentId }
+          : {}),
+        ...(operation !== 'removal'
+          ? { assigned_time_slot_overwrite: JSON.stringify(changedOverride) }
+          : {}),
+      });
+      for (const control of [
+        ...page.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }).all(),
+        ...page.getByRole('combobox', { name: 'Team: Alex Family', exact: true }).all(),
+      ]) {
+        await expect.element(control).toBeDisabled();
+      }
+      await expect.element(chooser).toBeDisabled();
+      await expect
+        .element(details.getByTestId('effective-appointment'))
+        .toHaveTextContent(appointmentLabel(initialOverride ?? slot.start));
+      await expect.element(team).toHaveValue(north.documentId);
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      complete(failed());
+
+      // Assert
+      const pending = details.getByRole('group', {
+        name: 'Nicht gespeichert: Alex Family',
+        exact: true,
+      });
+      await expect.element(pending).toHaveTextContent(recoveryMessage);
+      await expect.element(team).toBeDisabled();
+      await expect.element(time).toBeDisabled();
+      if (operation === 'time') {
+        for (const copy of page
+          .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+          .all()) {
+          await expect.element(copy).toHaveValue('19:15');
+        }
+      }
+
+      // Act
+      if (recovery === 'retry') {
+        if (operation === 'removal')
+          vi.mocked(fetch).mockResolvedValueOnce(
+            saved(north, slot, 'booking-a', sent, initialOverride),
+          );
+        vi.mocked(fetch).mockResolvedValueOnce(
+          saved(changedTeam, slot, 'booking-a', operation === 'removal' && sent, changedOverride),
+        );
+        await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+        if (operation !== 'removal') {
+          await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+        }
+      } else {
+        await pending
+          .getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true })
+          .click();
+      }
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      await expect.element(pending).not.toBeInTheDocument();
+      await expect.element(team).toBeEnabled();
+      await expect.element(time).toBeEnabled();
+      const finalTeam = recovery === 'retry' ? changedTeam : north;
+      const finalOverride = recovery === 'retry' ? changedOverride : initialOverride;
+      await expect.element(team).toHaveValue(finalTeam?.documentId ?? '');
+      for (const input of page
+        .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+        .all()) {
+        await expect.element(input).toHaveValue(localClock(finalOverride ?? slot.start));
+      }
+      await expect.element(chooser).toHaveValue(slot.documentId);
+      expect(unloadPrevented()).toBe(false);
+
+      // Act
+      await view.unmount();
+      Object.assign(data.bookings[0].confirmation!, {
+        assigned_team: finalTeam,
+        assigned_time_slot_overwrite: finalOverride,
+      });
+      render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const reloaded = await openBookingDetails('Alex Family', 1);
+
+      // Assert
+      await expect
+        .element(reloaded.getByRole('combobox', { name: 'Team: Alex Family', exact: true }))
+        .toHaveValue(finalTeam?.documentId ?? '');
+      await expect
+        .element(reloaded.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }))
+        .toHaveValue(localClock(finalOverride ?? slot.start));
+    },
+  );
+
   it.each(
     (
       ['first assignment', 'sent retained', 'already team day', 'same-team other row'] as const
@@ -335,12 +893,19 @@ describe('AssignmentPage', () => {
         .getByRole('combobox', { name: 'Team: Alex Family', exact: true })
         .nth(state === 'same-team other row' ? 1 : 0);
       const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+      const initialRemainingCount = state === 'first assignment' ? 1 : 0;
+      const initialTeamlessCount =
+        state === 'sent retained' || state === 'already team day' ? 1 : 0;
+      const remainingWork = page.getByTestId('remaining-bookings');
+      const teamlessWork = page.getByTestId('teamless-bookings');
 
       // Act
       await select.selectOptions(team.documentId);
 
       // Assert
       await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+      await expect.element(remainingWork).toHaveTextContent(`(${initialRemainingCount})`);
+      await expect.element(teamlessWork).toHaveTextContent(`(${initialTeamlessCount})`);
       const message = dialog.element().textContent;
       expect(fetch).not.toHaveBeenCalled();
       await expect.element(select).toBeDisabled();
@@ -364,6 +929,8 @@ describe('AssignmentPage', () => {
           exact: true,
         });
         await expect.element(pending).toHaveTextContent(recoveryMessage);
+        await expect.element(remainingWork).toHaveTextContent(`(${initialRemainingCount})`);
+        await expect.element(teamlessWork).toHaveTextContent(`(${initialTeamlessCount})`);
         await expect.element(select).toBeDisabled();
         expect(unloadPrevented()).toBe(true);
 
@@ -406,6 +973,12 @@ describe('AssignmentPage', () => {
       await expandBookingCopies();
       await expect.element(select).toBeEnabled();
       await expect.element(select).toHaveValue(recovery === 'retry' ? team.documentId : '');
+      await expect
+        .element(remainingWork)
+        .toHaveTextContent(`(${recovery === 'retry' ? 0 : initialRemainingCount})`);
+      await expect
+        .element(teamlessWork)
+        .toHaveTextContent(`(${recovery === 'retry' ? 0 : initialTeamlessCount})`);
       await withBookingDetails('Alex Family', async (details) => {
         const summary = details.getByTestId('effective-appointment');
         await expect
@@ -724,12 +1297,16 @@ describe('AssignmentPage', () => {
         'booking-b',
       );
       await expect.element(select).toBeDisabled();
+      await expect
+        .element(page.getByTestId('teamless-bookings'))
+        .not.toHaveTextContent('Alex Family');
 
       // Act
       acknowledge(saved(null, slot, 'booking-a', sent, sent ? override : null));
 
       // Assert
       await expect.element(select).toHaveValue('');
+      await expect.element(page.getByTestId('teamless-bookings')).toHaveTextContent('Alex Family');
       await withBookingDetails('Alex Family', async (details) => {
         await expect
           .element(details.getByTestId('effective-appointment'))
@@ -1785,6 +2362,163 @@ describe('AssignmentPage', () => {
     expect(unloadPrevented()).toBe(false);
   });
 
+  it.each(['slot', 'team'] as const)(
+    'AssignmentPage_SentWithoutAppointment%s_Expect_ComposedPreviewApprovalCancellationAndFailedRetryRetainFlagUntilAcknowledgment',
+    async (mode) => {
+      // Arrange
+      const data = confirmedData();
+      const team = { documentId: 'team-next', name: 'Tomorrow', date: '2026-12-07' };
+      data.teams = [team];
+      Object.assign(data.bookings[0].confirmation!, {
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: null,
+      });
+      const next = new Date(secondSlot.start);
+      if (mode === 'team') next.setFullYear(2026, 11, 7);
+      const expectedOverride = mode === 'team' ? next.toISOString() : null;
+      const expectedStart = expectedOverride ?? secondSlot.start;
+      let complete!: (response: Response) => void;
+      vi.mocked(fetch).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      );
+      render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const row = page.getByTestId('time-slot-cell').nth(1);
+      const select = row.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+      const checkbox = row.getByRole('checkbox', { name: 'Alex Family', exact: true });
+      const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+      const pending = page.getByRole('group', {
+        name: 'Nicht gespeichert: Alex Family',
+        exact: true,
+      });
+      const expectedPatch = {
+        bookingId: 'booking-a',
+        timeSlotId: secondSlot.documentId,
+        ...(mode === 'team'
+          ? {
+              teamId: team.documentId,
+              assigned_time_slot_overwrite: JSON.stringify(expectedOverride),
+            }
+          : {}),
+      };
+      async function chooseAssignment(): Promise<void> {
+        if (mode === 'team') await select.selectOptions(team.documentId);
+        else await checkbox.click();
+      }
+      async function expectUnassignedSent(): Promise<void> {
+        await withBookingDetails('Alex Family', async (details) => {
+          await expect
+            .element(details.getByTestId('confirmation-status'))
+            .toHaveTextContent('Als gesendet markiert');
+          await expect
+            .element(details.getByTestId('effective-appointment'))
+            .toHaveTextContent('Kein Termin zugewiesen');
+          await expect
+            .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
+            .toHaveValue('');
+        });
+      }
+
+      // Act / Assert
+      await expect.element(select).not.toHaveTextContent('Konfliktprüfung nicht verfügbar');
+      await expectUnassignedSent();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(false);
+
+      // Act
+      await chooseAssignment();
+
+      // Assert
+      await expect.element(approval).toHaveTextContent('Bestätigung als gesendet markiert');
+      await expect.element(approval).toHaveTextContent('Bisher: Kein Termin zugewiesen');
+      await expect
+        .element(approval)
+        .toHaveTextContent(`Danach: ${appointmentLabel(expectedStart)}`);
+      await expect
+        .element(approval)
+        .not.toHaveTextContent('Der vollständige bisherige Termin bleibt erhalten.');
+      expect(fetch).not.toHaveBeenCalled();
+      for (const copy of page.getByRole('checkbox', { name: 'Alex Family', exact: true }).all())
+        await expect.element(copy).toBeDisabled();
+
+      // Act
+      await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      await expectUnassignedSent();
+      await expect.element(select).toHaveValue('');
+      await expect.element(checkbox).not.toBeChecked();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(unloadPrevented()).toBe(false);
+
+      // Act
+      await chooseAssignment();
+      await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(Object.fromEntries(vi.mocked(fetch).mock.calls[0][1]!.body as FormData)).toEqual(
+        expectedPatch,
+      );
+      await expectUnassignedSent();
+
+      // Act
+      complete(failed());
+
+      // Assert
+      await expect.element(page.getByTestId('autosave-error')).toHaveTextContent(recoveryMessage);
+      await expect.element(pending).toHaveTextContent(`Danach: ${appointmentLabel(expectedStart)}`);
+      await expect.element(select).toBeDisabled();
+      await expectUnassignedSent();
+      expect(unloadPrevented()).toBe(true);
+
+      // Act
+      await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+      // Assert
+      await expect.element(approval).toHaveTextContent('Bestätigung als gesendet markiert');
+      expect(fetch).toHaveBeenCalledOnce();
+
+      // Act
+      await page.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(Object.fromEntries(vi.mocked(fetch).mock.calls[1][1]!.body as FormData)).toEqual(
+        expectedPatch,
+      );
+      await expectUnassignedSent();
+
+      // Act
+      complete(
+        saved(mode === 'team' ? team : null, secondSlot, 'booking-a', false, expectedOverride),
+      );
+
+      // Assert
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      await expandBookingCopies();
+      await withBookingDetails('Alex Family', async (details) => {
+        await expect
+          .element(details.getByTestId('confirmation-status'))
+          .toHaveTextContent('Bestätigung ausstehend');
+        await expect
+          .element(details.getByTestId('effective-appointment'))
+          .toHaveTextContent(appointmentLabel(expectedStart));
+        await expect
+          .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
+          .toHaveValue(secondSlot.documentId);
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
+
   it.each([false, true])(
     'AssignmentPage_SameDayTeamSwitchSent%s_Expect_RequiredUnchangedCompositionOrInternalOnlyPatchWithoutSentWarning',
     async (sent) => {
@@ -2792,47 +3526,64 @@ describe('AssignmentPage', () => {
     },
   );
 
-  it('AssignmentPage_OriginalMinuteWithSlotSeconds_Expect_NullOverrideAndExactOriginalInstant', async () => {
-    // Arrange
-    const data = confirmedData();
-    const preciseSlot = { ...slot, start: '2026-12-06T17:00:27.123Z' };
-    data.timeSlots[0] = preciseSlot;
-    data.bookings[0].time_slots![0] = preciseSlot;
-    Object.assign(data.bookings[0].confirmation!, {
-      assigned_time_slot: preciseSlot,
-      assigned_time_slot_overwrite: '2026-12-06T18:15:00Z',
-      confirmation_sent: false,
-    });
-    vi.mocked(fetch).mockResolvedValueOnce(saved(null, preciseSlot));
-    render(AssignmentPage, { data });
-    await expandBookingCopies();
-    const rows = page.getByRole('group', { name: 'Alex Family', exact: true });
-    await expect.element(rows.nth(0)).toBeInTheDocument();
-    const input = rows.nth(0).element().querySelector<HTMLInputElement>('input[type="time"]')!;
+  it.each(['row', 'popup'] as const)(
+    'AssignmentPage_OriginalMinuteWithSlotSecondsFrom%s_Expect_NullOverrideAndExactOriginalInstant',
+    async (source) => {
+      // Arrange
+      const data = confirmedData();
+      const preciseSlot = { ...slot, start: '2026-12-06T17:00:27.123Z' };
+      data.timeSlots[0] = preciseSlot;
+      data.bookings[0].time_slots![0] = preciseSlot;
+      Object.assign(data.bookings[0].confirmation!, {
+        assigned_time_slot: preciseSlot,
+        assigned_time_slot_overwrite: '2026-12-06T18:15:00Z',
+        confirmation_sent: false,
+      });
+      vi.mocked(fetch).mockResolvedValueOnce(saved(null, preciseSlot));
+      render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const rows = page.getByRole('group', { name: 'Alex Family', exact: true });
+      await expect.element(rows.nth(0)).toBeInTheDocument();
+      const input =
+        source === 'row'
+          ? rows.nth(0).element().querySelector<HTMLInputElement>('input[type="time"]')!
+          : ((await openBookingDetails('Alex Family', 1))
+              .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+              .element() as HTMLInputElement);
 
-    // Act
-    changeTime(input, localClock(preciseSlot.start), 'change');
-    await vi.advanceTimersByTimeAsync(0);
+      // Act
+      changeTime(input, localClock(preciseSlot.start), 'change');
+      await vi.advanceTimersByTimeAsync(0);
 
-    // Assert
-    expect(fetch).toHaveBeenCalledOnce();
-    expect([...(vi.mocked(fetch).mock.calls[0][1]?.body as FormData).entries()]).toEqual([
-      ['bookingId', 'booking-a'],
-      ['assigned_time_slot_overwrite', 'null'],
-    ]);
-    await withBookingDetails('Alex Family', async (details) => {
-      await expect
-        .element(details.getByTestId('effective-appointment'))
-        .toHaveTextContent(appointmentLabel(preciseSlot.start));
-      await expect.element(details.getByTestId('original-slot-reference')).not.toBeInTheDocument();
-    });
-    for (const row of rows.all()) {
-      expect(row.element().querySelector<HTMLInputElement>('input[type="time"]')!.value).toBe(
-        localClock(preciseSlot.start),
-      );
-    }
-    expect(unloadPrevented()).toBe(false);
-  });
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      expect([...(vi.mocked(fetch).mock.calls[0][1]?.body as FormData).entries()]).toEqual([
+        ['bookingId', 'booking-a'],
+        ['assigned_time_slot_overwrite', 'null'],
+      ]);
+      if (source === 'popup') {
+        // Act
+        await page
+          .getByTestId('booking-details')
+          .getByRole('button', { name: 'Schließen', exact: true })
+          .click();
+      }
+      await withBookingDetails('Alex Family', async (details) => {
+        await expect
+          .element(details.getByTestId('effective-appointment'))
+          .toHaveTextContent(appointmentLabel(preciseSlot.start));
+        await expect
+          .element(details.getByTestId('original-slot-reference'))
+          .not.toBeInTheDocument();
+      });
+      for (const row of rows.all()) {
+        expect(row.element().querySelector<HTMLInputElement>('input[type="time"]')!.value).toBe(
+          localClock(preciseSlot.start),
+        );
+      }
+      expect(unloadPrevented()).toBe(false);
+    },
+  );
 
   it('AssignmentPage_SlotlessTimeEditor_Expect_DisabledAndNativeEventsCannotWrite', async () => {
     // Arrange
@@ -2884,6 +3635,18 @@ describe('AssignmentPage', () => {
     }
     await withBookingDetails('Alex Family', async (details) => {
       await expect.element(details.getByRole('combobox', { name: /^Zeitslot:/ })).toBeDisabled();
+      const popupTime = details.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
+      await expect.element(popupTime).toHaveValue('');
+      await expect.element(popupTime).toBeEnabled();
+      await expect
+        .element(details.getByRole('combobox', { name: 'Team: Alex Family', exact: true }))
+        .toBeDisabled();
+
+      // Act
+      changeTime(popupTime.element() as HTMLInputElement, '19:20', 'input');
+
+      // Assert
+      await expect.element(input).toHaveValue('19:20');
       await expect
         .element(details.getByTestId('effective-appointment'))
         .toHaveTextContent(appointmentLabel(slot.start));
@@ -3196,62 +3959,173 @@ describe('AssignmentPage', () => {
     },
   );
 
-  it('AssignmentPage_CompletedChooser_Expect_ImmediateWriteAndSavedViewsUntilAcknowledgment', async () => {
-    // Arrange
-    let complete!: (response: Response) => void;
-    vi.mocked(fetch).mockReturnValueOnce(
-      new Promise((resolve) => {
-        complete = resolve;
-      }),
-    );
-    render(AssignmentPage, { data: structuredClone(requestData) });
-    const details = await openBookingDetails('Alex Family', 0);
-    const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
-    await expect.element(chooser).toBeEnabled();
+  it.each([false, true])(
+    'AssignmentPage_CompletedChooserInitiallyAssigned%s_Expect_ImmediateWriteSavedViewsAndFollowingTeamTargetsAcknowledgedSlot',
+    async (initiallyAssigned) => {
+      // Arrange
+      const data = initiallyAssigned ? confirmedData() : structuredClone(requestData);
+      if (data.bookings[0].confirmation) data.bookings[0].confirmation.confirmation_sent = false;
+      data.teams = [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }];
+      let complete!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const details = await openBookingDetails('Alex Family', 0);
+      const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
+      const team = details.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+      const time = details.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
+      await expect.element(chooser).toBeEnabled();
+      for (const control of [team, time]) {
+        if (initiallyAssigned) await expect.element(control).toBeEnabled();
+        else await expect.element(control).toBeDisabled();
+      }
 
-    // Act
-    await chooser.selectOptions('slot-b');
-    await vi.advanceTimersByTimeAsync(0);
+      // Act
+      await chooser.selectOptions('slot-b');
+      await vi.advanceTimersByTimeAsync(0);
 
-    // Assert
-    expect(fetch).toHaveBeenCalledOnce();
-    expect((vi.mocked(fetch).mock.calls[0][1]?.body as FormData).get('timeSlotId')).toBe('slot-b');
-    const pending = details.getByRole('group', {
-      name: 'Nicht gespeichert: Alex Family',
-      exact: true,
-    });
-    await expect.element(pending).toBeVisible();
-    await expect.element(pending).toHaveTextContent(
-      new Date(secondSlot.start).toLocaleTimeString('de-DE', {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    );
-    await expect.element(chooser).toHaveValue('');
-    await expect.element(chooser).toBeDisabled();
-    for (const checkbox of page.getByTestId('booking-checkbox').all())
-      await expect.element(checkbox).not.toBeChecked();
-    await expect
-      .element(page.getByRole('button', { name: /Noch mit Wunschzeit zuzuweisen:/ }))
-      .toHaveTextContent(': 1');
-    expect(unloadPrevented()).toBe(true);
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      expect((vi.mocked(fetch).mock.calls[0][1]?.body as FormData).get('timeSlotId')).toBe(
+        'slot-b',
+      );
+      const pending = details.getByRole('group', {
+        name: 'Nicht gespeichert: Alex Family',
+        exact: true,
+      });
+      await expect.element(pending).toBeVisible();
+      await expect.element(pending).toHaveTextContent(
+        new Date(secondSlot.start).toLocaleTimeString('de-DE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      );
+      await expect.element(chooser).toHaveValue(initiallyAssigned ? 'slot-a' : '');
+      await expect.element(chooser).toBeDisabled();
+      await expect.element(team).toBeDisabled();
+      await expect.element(time).toBeDisabled();
+      for (const [index, checkbox] of page.getByTestId('booking-checkbox').all().entries()) {
+        if (initiallyAssigned && index === 0) await expect.element(checkbox).toBeChecked();
+        else await expect.element(checkbox).not.toBeChecked();
+      }
+      await expect
+        .element(page.getByRole('button', { name: /Noch mit Wunschzeit zuzuweisen:/ }))
+        .toHaveTextContent(`: ${initiallyAssigned ? 0 : 1}`);
+      expect(unloadPrevented()).toBe(true);
 
-    // Act
-    complete(saved(null, 'slot-b'));
+      // Act
+      complete(saved(null, 'slot-b'));
 
-    // Assert
-    await expect.element(page.getByTestId('autosave-success')).toBeVisible();
-    await expect.element(pending).not.toBeInTheDocument();
-    await expect.element(chooser).toHaveValue('slot-b');
-    await expect.element(chooser).toBeEnabled();
-    await expect
-      .element(page.getByTestId('time-slot-cell').nth(1).getByTestId('booking-checkbox'))
-      .toBeChecked();
-    await expect
-      .element(page.getByRole('button', { name: /Noch mit Wunschzeit zuzuweisen:/ }))
-      .toHaveTextContent(': 0');
-    expect(unloadPrevented()).toBe(false);
-  });
+      // Assert
+      await expect.element(page.getByTestId('autosave-success')).toBeVisible();
+      await expect.element(pending).not.toBeInTheDocument();
+      await expect.element(chooser).toHaveValue('slot-b');
+      await expect.element(chooser).toBeEnabled();
+      await expect.element(time).toBeEnabled();
+      await expect.element(team).toBeEnabled();
+      await expect
+        .element(page.getByTestId('time-slot-cell').nth(1).getByTestId('booking-checkbox'))
+        .toBeChecked();
+      await expect
+        .element(page.getByRole('button', { name: /Noch mit Wunschzeit zuzuweisen:/ }))
+        .toHaveTextContent(': 0');
+      await expect.element(page.getByTestId('remaining-bookings')).toHaveTextContent('(0)');
+      await expect.element(page.getByTestId('teamless-bookings')).toHaveTextContent('(1)');
+      expect(unloadPrevented()).toBe(false);
+
+      // Act
+      vi.mocked(fetch).mockResolvedValueOnce(saved(data.teams![0], 'slot-b'));
+      await team.selectOptions('team-a');
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(Object.fromEntries(vi.mocked(fetch).mock.calls[1][1]!.body as FormData)).toEqual({
+        bookingId: 'booking-a',
+        teamId: 'team-a',
+      });
+      await expect.element(chooser).toHaveValue('slot-b');
+      await expect.element(team).toHaveValue('team-a');
+      await expect.element(time).toHaveValue(localClock(secondSlot.start));
+      await expect.element(page.getByTestId('teamless-bookings')).toHaveTextContent('(0)');
+    },
+  );
+
+  it.each(['slotless', 'teamless'] as const)(
+    'AssignmentPage_WorkList%s_Expect_FailureRetentionAcknowledgedTransitionReloadAndLostOriginFocus',
+    async (state) => {
+      // Arrange
+      const data = state === 'slotless' ? structuredClone(requestData) : confirmedData();
+      if (data.bookings[0].confirmation) data.bookings[0].confirmation.confirmation_sent = false;
+      const sourceGroup = state === 'slotless' ? 'remaining-bookings' : 'teamless-bookings';
+      const targetGroup = state === 'slotless' ? 'teamless-bookings' : 'remaining-bookings';
+      const targetSlot = state === 'slotless' ? slot : null;
+      let complete!: (response: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const view = render(AssignmentPage, { data });
+      const origin = page
+        .getByTestId(sourceGroup)
+        .getByRole('button', { name: 'Details: Alex Family', exact: true });
+
+      // Act
+      await origin.click();
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      await details
+        .getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true })
+        .selectOptions(targetSlot?.documentId ?? '');
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect.element(page.getByTestId(sourceGroup)).toHaveTextContent('(1)');
+      await expect.element(page.getByTestId(targetGroup)).toHaveTextContent('(0)');
+
+      // Act
+      complete(failed());
+
+      // Assert
+      await expect.element(details.getByRole('alert')).toHaveTextContent(recoveryMessage);
+      await expect.element(page.getByTestId(sourceGroup)).toHaveTextContent('(1)');
+      await expect.element(page.getByTestId(targetGroup)).toHaveTextContent('(0)');
+
+      // Act
+      vi.mocked(fetch).mockResolvedValueOnce(saved(null, targetSlot));
+      await details.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      await expect.element(page.getByTestId(sourceGroup)).toHaveTextContent('(0)');
+      await expect.element(page.getByTestId(targetGroup)).toHaveTextContent('(1)');
+      await expect.element(details).toBeVisible();
+
+      // Act
+      await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+
+      // Assert
+      await expect.element(page.getByRole('heading', { level: 1 })).toHaveFocus();
+
+      // Act
+      await view.unmount();
+      data.bookings[0].confirmation = {
+        id: 'confirmation-a',
+        assigned_time_slot: targetSlot,
+        confirmation_sent: false,
+      };
+      render(AssignmentPage, { data });
+
+      // Assert
+      await expect.element(page.getByTestId(sourceGroup)).toHaveTextContent('(0)');
+      await expect.element(page.getByTestId(targetGroup)).toHaveTextContent('(1)');
+    },
+  );
 
   it.each([
     ['chooser', 'preferred', false, true],
@@ -3370,7 +4244,9 @@ describe('AssignmentPage', () => {
           .element(supplementary.getByRole('button', { name: 'Details: Alex Family', exact: true }))
           .toHaveFocus();
         await withBookingDetails('Alex Family', async (details) => {
-          await expect.element(details.getByRole('combobox')).toHaveValue('');
+          await expect
+            .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
+            .toHaveValue('');
         });
       }
       expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(0);
@@ -3600,7 +4476,7 @@ describe('AssignmentPage', () => {
     render(AssignmentPage, { data });
     await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
     const details = await openBookingDetails('Alex Family', 0);
-    const chooser = details.getByRole('combobox');
+    const chooser = details.getByRole('combobox', { name: /^Zeitslot:/ });
 
     // Act
     await chooser.selectOptions('slot-b');
@@ -3626,7 +4502,7 @@ describe('AssignmentPage', () => {
 
     // Assert
     await expect
-      .element(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ }))
+      .element(page.getByRole('button', { name: /Auffällige Zuweisungen:/ }))
       .toHaveTextContent(': 0');
     expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(1);
     await expect.element(chooser).toHaveValue('slot-b');
@@ -3722,7 +4598,9 @@ describe('AssignmentPage', () => {
           'change',
         );
       }
-      const blockedChooser = details.getByRole('combobox').element() as HTMLSelectElement;
+      const blockedChooser = details
+        .getByRole('combobox', { name: /^Zeitslot:/ })
+        .element() as HTMLSelectElement;
       expect(blockedChooser.disabled).toBe(true);
       blockedChooser.value = 'slot-b';
       blockedChooser.dispatchEvent(new Event('change', { bubbles: true }));
@@ -3738,8 +4616,8 @@ describe('AssignmentPage', () => {
       expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(2);
       await expect.element(chooser).toHaveValue(initialSlot);
       await expect
-        .element(page.getByRole('button', { name: /Außerhalb der Wunschzeiten: / }))
-        .toHaveTextContent('Außerhalb der Wunschzeiten: 0');
+        .element(page.getByRole('button', { name: /Auffällige Zuweisungen: / }))
+        .toHaveTextContent('Auffällige Zuweisungen: 0');
       expect(unloadPrevented()).toBe(approve);
 
       // Act
@@ -3755,7 +4633,7 @@ describe('AssignmentPage', () => {
         expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(3);
         await expect.element(chooser).toHaveValue('slot-c');
         await expect
-          .element(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ }))
+          .element(page.getByRole('button', { name: /Auffällige Zuweisungen:/ }))
           .toHaveTextContent(': 1');
       }
     },
@@ -3798,7 +4676,7 @@ describe('AssignmentPage', () => {
       .not.toBeInTheDocument();
     await expect.element(optionalCount).toHaveTextContent('1 · davon unzugewiesen: 0');
     await expect
-      .element(page.getByRole('button', { name: /Außerhalb der Wunschzeiten:/ }))
+      .element(page.getByRole('button', { name: /Auffällige Zuweisungen:/ }))
       .toHaveTextContent(': 0');
     expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(1);
     await expect.element(chooser).toHaveValue('slot-a');
@@ -3880,7 +4758,17 @@ describe('AssignmentPage', () => {
       ]) {
         await expect.element(details).toHaveTextContent(value);
       }
-      expect(details.element().querySelectorAll('input, textarea')).toHaveLength(0);
+      expect(
+        details
+          .element()
+          .querySelectorAll('input:not([type="time"]), textarea, dl input, dl select'),
+      ).toHaveLength(0);
+      await expect
+        .element(details.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }))
+        .toBeDisabled();
+      await expect
+        .element(details.getByRole('combobox', { name: 'Team: Alex Family', exact: true }))
+        .toBeDisabled();
       const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
       if (canEdit) await expect.element(chooser).toBeEnabled();
       else await expect.element(chooser).toBeDisabled();

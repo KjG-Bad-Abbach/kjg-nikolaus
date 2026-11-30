@@ -39,6 +39,16 @@ const teamDayEdits = [
     effectiveAppointment: 'Donnerstag 05.12.2030 um 18:00 Uhr',
   },
 ] as const;
+const schedulingReviewCases = teamDayEdits.flatMap((candidate) => [
+  { ...candidate, warning: 'team-day' },
+  {
+    ...candidate,
+    warning: 'overlap',
+    teamDate: candidate.kind === 'timestamp' ? '2030-12-06' : '2030-12-05',
+    sameDayTimestamp:
+      candidate.kind === 'timestamp' ? '2030-12-05T23:30:00.000Z' : '2030-12-04T23:30:00.000Z',
+  },
+]);
 const failedGraceRequests = [
   {
     status: 503,
@@ -152,6 +162,26 @@ function teamDayScenario(teamDate: string): ReturnType<typeof createAdminScenari
   scenario.teams = [team];
   scenario.bookings[1].confirmation!.assigned_team = team;
   scenario.bookings[1].confirmation!.assigned_time_slot_overwrite = `${teamDate}T18:30:00.000Z`;
+  return scenario;
+}
+
+function schedulingReviewScenario(
+  candidate: (typeof schedulingReviewCases)[number],
+): ReturnType<typeof createAdminScenario> {
+  const scenario = teamDayScenario(candidate.teamDate);
+  if (candidate.warning === 'overlap') {
+    scenario.bookings[1].confirmation!.assigned_time_slot_overwrite = `${candidate.teamDate}T16:00:00.000Z`;
+    const blocker = new Date(candidate.value ?? scenario.timeSlots[0].start);
+    const overlapOffset_min = 15;
+    blocker.setUTCMinutes(blocker.getUTCMinutes() + overlapOffset_min);
+    scenario.bookings[2].confirmation = {
+      ...scenario.bookings[1].confirmation!,
+      id: 903,
+      documentId: 'admin-confirmation-linus',
+      assigned_time_slot: scenario.timeSlots[1],
+      assigned_time_slot_overwrite: blocker.toISOString(),
+    };
+  }
   return scenario;
 }
 
@@ -984,13 +1014,13 @@ test.describe('Canonical protected email preview', () => {
     });
   }
 
-  for (const candidate of teamDayEdits) {
-    test(`hint and ${candidate.kind} appointment acknowledgments retain the current team after cancelled and approved day exceptions through reloads`, async ({
+  for (const candidate of schedulingReviewCases) {
+    test(`hint and ${candidate.kind} appointment acknowledgments retain the current team after cancelled and approved ${candidate.warning} exceptions through reloads`, async ({
       page,
       adminBackend,
     }) => {
       // Arrange
-      const scenario = teamDayScenario(candidate.teamDate);
+      const scenario = schedulingReviewScenario(candidate);
       const team = scenario.teams[0];
       await adminBackend({ action: 'reset', scenario });
       await openGraceCustomization(page);
@@ -1027,8 +1057,15 @@ test.describe('Canonical protected email preview', () => {
       await overwrite.blur();
       // Assert
       await expect(approval).toHaveCount(1);
-      await expect(approval).toContainText(`Teamtag ${team.date}`);
-      await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
+      if (candidate.warning === 'overlap') {
+        await expect(approval).toContainText('Zeitkonflikt im Team Current team');
+        await expect(approval).toContainText('Linus Charlie');
+        await expect(approval).toContainText('Dauer des ursprünglichen Zeitslots');
+        await expect(approval).not.toContainText('Teamtag');
+      } else {
+        await expect(approval).toContainText(`Teamtag ${team.date}`);
+        await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
+      }
       await expect(approval).not.toContainText('als gesendet markiert');
       // Act
       await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
@@ -1088,12 +1125,12 @@ test.describe('Canonical protected email preview', () => {
       expect(emailRequests(reloaded, sendPath)).toEqual([]);
     });
 
-    test(`recovered ${candidate.kind} team-day exception defers only the appointment until explicit approval and keeps preview blocked`, async ({
+    test(`recovered ${candidate.kind} ${candidate.warning} exception defers only the appointment until explicit approval and keeps preview blocked`, async ({
       page,
       adminBackend,
     }) => {
       // Arrange
-      const scenario = teamDayScenario(candidate.teamDate);
+      const scenario = schedulingReviewScenario(candidate);
       scenario.config.time_zone = 'Asia/Tokyo';
       await adminBackend({ action: 'reset', scenario });
       await openGraceCustomization(page);
@@ -1104,7 +1141,11 @@ test.describe('Canonical protected email preview', () => {
       });
       // Act
       await page.reload();
-      await reopenGraceCustomization(page, unsavedHint, `${candidate.teamDate}T19:30`);
+      await reopenGraceCustomization(
+        page,
+        unsavedHint,
+        `${candidate.teamDate}T${candidate.warning === 'overlap' ? '17:00' : '19:30'}`,
+      );
       await page.clock.runFor(saveTurn_ms);
       // Assert
       await expect(page.getByTestId('autosave-success')).toBeVisible();
@@ -1142,8 +1183,15 @@ test.describe('Canonical protected email preview', () => {
       await restore.click();
       // Assert
       await expect(approval).toHaveCount(1);
-      await expect(approval).toContainText(`Teamtag ${candidate.teamDate}`);
-      await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
+      if (candidate.warning === 'overlap') {
+        await expect(approval).toContainText('Zeitkonflikt im Team Current team');
+        await expect(approval).toContainText('Linus Charlie');
+        await expect(approval).toContainText('Fahrtzeiten, Verfügbarkeit und Pausen');
+        await expect(approval).not.toContainText('Teamtag');
+      } else {
+        await expect(approval).toContainText(`Teamtag ${candidate.teamDate}`);
+        await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
+      }
       await expect(approval).not.toContainText('als gesendet markiert');
       // Act
       await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();

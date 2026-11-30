@@ -27,14 +27,23 @@
     describeTeamRemoval,
     formatBookingAddress,
     formatPlanningAppointment,
+    formatPlanningInterval,
     formatPlanningSlot,
     getSavedSlotAssignments,
+    getSavedTeamRoutes,
+    getTeamRouteCounts,
+    getPlanningAppointment,
+    getPlanningConflicts,
+    getPlanningInterval,
     hasFamilyVisiblePlanningChange,
     isOutsidePreferences,
     localPlanningTime,
     planningAssignmentPatch,
     planningCandidate,
     planningDayWarning,
+    planningDate,
+    planningOverlapWarning,
+    planningConflictExplanation,
     planningTimeOverride,
   } from '$lib/utils/bookingPlanning';
   import { trim } from '$lib/utils/string';
@@ -43,6 +52,7 @@
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
   import BookingSlotChooser from '$lib/components/admin/BookingSlotChooser.svelte';
+  import BookingSchedulingControls from '$lib/components/admin/BookingSchedulingControls.svelte';
   import type {
     AdminBooking,
     AssignmentInput,
@@ -64,6 +74,7 @@
   const teamInputs = new SvelteMap<string, TeamInput>();
   // Initialize assignments from existing request data, including distinct numeric/document IDs.
   const assignments = $derived(getSavedSlotAssignments(bookings));
+  const teamCounts = $derived(getTeamRouteCounts(getSavedTeamRoutes(bookings)));
   const capacityOverrides = new SvelteSet<string>();
   const clock = useAdminDeadlineClock();
   const canEdit = $derived(
@@ -86,9 +97,9 @@
     row: HTMLElement | null;
     summary: HTMLElement | null;
   } | null = null;
-  let detailsSelectFocus = $state<{
+  let detailsControlFocus = $state<{
     bookingId: string;
-    control: HTMLSelectElement;
+    control: HTMLInputElement | HTMLSelectElement;
   } | null>(null);
   const detailsBooking = $derived(
     bookings.find((booking) => booking.documentId === detailsBookingId),
@@ -122,12 +133,12 @@
     return active !== null && active !== document.body && active.getClientRects().length > 0;
   }
 
-  // Native approval close cannot restore a select while saving keeps it disabled.
+  // Native approval close cannot restore a control while saving keeps it disabled.
   $effect.pre(() => {
-    const origin = detailsSelectFocus;
+    const origin = detailsControlFocus;
     if (!origin || schedulingInputs.has(origin.bookingId) || confirmDialogState.open) return;
     const popupOrigin = detailsOrigin;
-    detailsSelectFocus = null;
+    detailsControlFocus = null;
     void tick().then(() => {
       if (
         disposed ||
@@ -259,7 +270,7 @@
 
   onDestroy(() => {
     disposed = true;
-    detailsSelectFocus = null;
+    detailsControlFocus = null;
     unregisterPendingWork();
     // Cleanup
     autoSave.cancel(null);
@@ -300,21 +311,25 @@
     );
   }
 
-  function assignmentDayWarning(
+  function assignmentWarnings(
     booking: AdminBooking,
     patch: AssignmentPatch,
     sourceSlotId: string | null,
-  ): string | null {
+  ): string[] {
     const sourceSlot =
       sourceSlotId !== null &&
       patch.assigned_team !== null &&
       ('assigned_time_slot' in patch || 'assigned_team' in patch)
         ? data.timeSlots.find((slot) => slot.documentId === sourceSlotId)
         : undefined;
-    return planningDayWarning(
-      booking,
-      planningCandidate(booking, patch, data.timeSlots, teams ?? []),
-      sourceSlot,
+    const candidate = planningCandidate(booking, patch, data.timeSlots, teams ?? []);
+    const overlap = planningOverlapWarning(
+      candidate,
+      bookings,
+      new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    return [planningDayWarning(booking, candidate, sourceSlot), overlap].filter(
+      (warning): warning is string => warning !== null,
     );
   }
 
@@ -390,7 +405,7 @@
     if (
       (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) ||
       ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId)) ||
-      assignmentDayWarning(booking, patch, sourceSlotId)
+      assignmentWarnings(booking, patch, sourceSlotId).length > 0
     ) {
       // A completed read must not take ownership of another booking's open approval.
       if (confirmDialogState.open && confirmDialogState.bookingId !== bookingId) {
@@ -476,8 +491,7 @@
         `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
       );
     }
-    const dayWarning = assignmentDayWarning(booking, patch, input.sourceSlotId);
-    if (dayWarning) warnings.push(dayWarning);
+    warnings.push(...assignmentWarnings(booking, patch, input.sourceSlotId));
     if (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) {
       warnings.push(confirmationChangeWarning);
     }
@@ -491,6 +505,7 @@
     const retained =
       patch.assigned_team !== null &&
       booking.confirmation?.confirmation_sent &&
+      getPlanningAppointment(booking) !== undefined &&
       candidate.confirmation?.assigned_time_slot &&
       ('assigned_time_slot' in patch || 'assigned_team' in patch);
     const original = booking.confirmation?.assigned_time_slot;
@@ -599,9 +614,12 @@
     stageAssignment(bookingId, { assigned_time_slot_overwrite: override }, sourceSlotId, timeValue);
   }
 
-  function recordDetailsSelectFocus(event: Event): void {
-    if (event.target instanceof HTMLSelectElement && detailsBookingId !== null) {
-      detailsSelectFocus = { bookingId: detailsBookingId, control: event.target };
+  function recordDetailsControlFocus(event: Event): void {
+    if (
+      (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) &&
+      detailsBookingId !== null
+    ) {
+      detailsControlFocus = { bookingId: detailsBookingId, control: event.target };
     }
   }
 
@@ -621,7 +639,7 @@
   function closeDetails(): void {
     const origin = detailsOrigin;
     detailsOrigin = null;
-    detailsSelectFocus = null;
+    detailsControlFocus = null;
     detailsBookingId = null;
     // Native close restores focus first; only replace a lost return target.
     void tick().then(() => {
@@ -875,7 +893,7 @@
     <section
       class="max-h-[90dvh] w-full max-w-xl min-w-0 overflow-y-auto rounded-lg bg-white p-6 break-words shadow-xl"
       data-testid="booking-details"
-      onchange={recordDetailsSelectFocus}
+      onchange={recordDetailsControlFocus}
     >
       {#if detailsBooking}
         {@const bookingId = detailsBooking.documentId}
@@ -883,6 +901,7 @@
         {@const original = confirmation?.assigned_time_slot}
         {@const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone}
         {@const input = schedulingInputs.get(bookingId)}
+        {@const conflicts = getPlanningConflicts(detailsBooking, bookings)}
         <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
           Buchungsdetails: {getBookingName(detailsBooking)}
         </h2>
@@ -892,6 +911,32 @@
             · Team: {confirmation.assigned_team.name} ({confirmation.assigned_team.date})
           {/if}
         </p>
+        {#if conflicts.length > 0}
+          <section
+            class="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
+            data-testid="booking-conflicts"
+            aria-label="Zeitkonflikte"
+          >
+            <h3 class="font-semibold">Zeitkonflikte ({conflicts.length})</h3>
+            <p>
+              {getBookingName(detailsBooking)}: {formatPlanningInterval(
+                getPlanningInterval(detailsBooking)!,
+                timeZone,
+              )}
+            </p>
+            <ul class="mt-2 space-y-1">
+              {#each conflicts as conflict (conflict.documentId)}
+                <li>
+                  {getBookingName(conflict)}: {formatPlanningInterval(
+                    getPlanningInterval(conflict)!,
+                    timeZone,
+                  )}
+                </li>
+              {/each}
+            </ul>
+            <p class="mt-2 text-xs">{planningConflictExplanation}</p>
+          </section>
+        {/if}
         <p class="mt-1 text-sm font-medium text-gray-800" data-testid="confirmation-status">
           {#if isReadyForConfirmation(detailsBooking)}
             Bestätigung ausstehend
@@ -928,6 +973,22 @@
               !data.error &&
               !schedulingInputs.has(bookingId)}
             onAssign={handleAssign}
+          />
+          <BookingSchedulingControls
+            booking={detailsBooking}
+            {bookings}
+            timeSlot={data.timeSlots.find((slot) => slot.documentId === original?.documentId) ??
+              null}
+            slotDate={planningDate(original?.start) ?? undefined}
+            {teams}
+            {teamCounts}
+            {assignments}
+            {input}
+            allowCapacityOverride={!!original && capacityOverrides.has(original.documentId)}
+            canEdit={canEdit && !data.bookingsError && !data.error && !!original}
+            showTeam={true}
+            onAssignTeam={handleAssignTeam}
+            onTimeEdit={handleTimeEdit}
           />
         {/if}
         <dl class="mt-4 space-y-3 text-sm break-words text-gray-700">

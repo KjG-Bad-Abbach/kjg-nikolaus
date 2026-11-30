@@ -9,6 +9,7 @@
    *   timeSlot={slot}
    *   timeZone={browserTimeZone}
    *   bookings={bookingsForSlot}
+   *   {allBookings}
    *   {assignments}
    *   {schedulingInputs}
    *   {loadingBookings}
@@ -45,6 +46,7 @@
     timeZone: string;
     /** Bookings preferring or currently assigned to this slot */
     bookings: AdminBooking[];
+    allBookings: AdminBooking[];
     /** Current assignments (booking ID -> time slot ID) */
     assignments: Map<string, string>;
     schedulingInputs: Map<string, AssignmentInput>;
@@ -78,6 +80,7 @@
     teamCounts,
     timeZone,
     bookings,
+    allBookings,
     assignments,
     schedulingInputs,
     loadingBookings,
@@ -121,6 +124,7 @@
 
   <BookingCheckboxGroup
     {bookings}
+    {allBookings}
     {timeSlot}
     {slotDate}
     {teams}

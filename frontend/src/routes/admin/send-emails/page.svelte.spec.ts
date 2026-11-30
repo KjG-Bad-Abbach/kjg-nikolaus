@@ -5,6 +5,7 @@ import { flushSync } from 'svelte';
 import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type { AdminBooking } from '$lib/types/admin';
 import { getBookingName } from '$lib/utils/bookingName';
+import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
 import SendEmailsPage from './+page.svelte';
 import type { PageData } from './$types';
 import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
@@ -1024,6 +1025,76 @@ describe('send emails callback', () => {
 });
 
 describe('sent status reconciliation callback', () => {
+  it.each(['duration', 'unknown'] as const)(
+    'ReconcileSentStatus_%sActionFailure_Expect_OnlySafeVisibleGuidanceAndRetainedUncertaintyWithoutDispatch',
+    async (failure) => {
+      // Arrange
+      let diagnostic = 'private-jwt unknown upstream failure';
+      if (failure === 'duration') {
+        try {
+          requirePositiveTimeSlotDuration(slot.start, slot.start);
+        } catch (error) {
+          diagnostic = (error as Error).message;
+        }
+      }
+      mockRequests(async (url) => {
+        if (url === '?/previewEmail') return previewed();
+        if (url === '?/sendEmails') return new Response('malformed action');
+        if (url === '?/reconcileSentStatus')
+          return new Response(
+            JSON.stringify({
+              type: 'failure',
+              status: 502,
+              data: JSON.stringify([{ error: 1 }, diagnostic]),
+            }),
+          );
+        throw new Error('Unexpected request');
+      });
+      await openSendConfirmation();
+      await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+      await expect
+        .element(page.getByText('Zustellung ungewiss', { exact: true }).first())
+        .toBeVisible();
+      const dispatched = [...sendRequests()];
+
+      // Act
+      await page.getByRole('button', { name: 'Versandstatus prüfen', exact: true }).click();
+
+      // Assert
+      if (failure === 'duration') {
+        const guidance = page.getByText(diagnostic, { exact: true });
+        await expect.element(guidance).toBeVisible();
+        await expect.element(guidance).toHaveTextContent(/Ende.*Beginn/);
+        await expect.element(guidance).toHaveTextContent(/korrigier/);
+        await expect.element(guidance).toHaveTextContent(/lade.*neu/);
+      } else {
+        await expect
+          .element(page.getByText(/Der Versandstatus ist nicht verfügbar.*Verbindung/))
+          .toBeVisible();
+        await expect.element(page.getByText(diagnostic, { exact: true })).not.toBeInTheDocument();
+      }
+      for (const booking of bookings)
+        await expect
+          .element(
+            page.getByText(booking.contact_person.email, { exact: true }).element().parentElement!,
+          )
+          .toHaveTextContent('Zustellung ungewiss');
+      await expect
+        .element(page.getByRole('button', { name: 'Ungeklärte E-Mails erneut versenden (2)' }))
+        .toBeEnabled();
+      await expect
+        .element(page.getByText('E-Mail versendet', { exact: true }))
+        .not.toBeInTheDocument();
+      const checks = vi.mocked(fetch).mock.calls.filter(([url]) => url === '?/reconcileSentStatus');
+      expect(checks).toHaveLength(1);
+      expect((checks[0][1]!.body as FormData).get('bookingIds')).toBe(
+        JSON.stringify(['booking-a', 'booking-b']),
+      );
+      expect(dispatched).toHaveLength(1);
+      expect(sendRequests()).toEqual(dispatched);
+    },
+  );
+
   it.each(['network', 'deserialize', 'null action'])(
     'HandleReconcileSentStatus_%sLoss_Expect_ActionableStatusCheckFailureWithoutDispatch',
     async (state) => {
