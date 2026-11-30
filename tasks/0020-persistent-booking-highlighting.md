@@ -16,7 +16,9 @@
 - [x] Background clicks, focus on unrelated controls, and reactivating the same booking do not clear the highlight.
 - [x] Hover alone neither activates nor clears highlighting.
 - [x] Only the compact checkbox/name label toggles the slot assignment; trailing whitespace, the address, and other card areas do not.
-- [x] Existing styling, other assignment actions, and focus management remain unchanged.
+- [x] Other assignment actions and focus management remain unchanged.
+- [x] Active occurrences retain the light-blue background with a 3px dark-blue inset border (`blue-500`); inactive occurrences have no highlight border.
+- [x] Highlighting introduces no layout shift and preserves the existing keyboard focus ring across the sibling family.
 
 ## Technical details
 
@@ -51,3 +53,4 @@
 - Repurposed obsolete hover cases for click/focus activation, persistent highlighting, and hover nonactivation; no independent test cases deleted or merged.
 - Renamed component props and SSR fixtures to the active-booking contract; no SSR interaction tests added.
 - Extended browser coverage for sibling switching, focus restoration, mobile taps/scrolling, and compact native checkbox/name targets, including address and trailing-whitespace non-toggle regressions.
+- Extended existing browser scenarios with computed border/background styles, inactive sibling switching, scroll-relative layout bounds, and retained keyboard focus rings; no tests deleted or merged.

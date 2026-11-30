@@ -218,6 +218,8 @@
         aria-label={getBookingName(booking)}
         class="min-w-0 rounded px-2 py-1 text-sm transition-colors focus:ring-2 focus:ring-amber-500"
         class:bg-blue-50={isActive}
+        class:inset-ring-3={isActive}
+        class:inset-ring-blue-500={isActive}
         class:text-gray-400={isElsewhere && !isAssigned}
         class:opacity-50={isLoading}
         data-testid={timeSlotId === null ? 'optional-booking-item' : 'booking-checkbox-item'}
