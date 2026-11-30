@@ -270,6 +270,14 @@
     section.scrollIntoView({ block: 'start' });
   }
 
+  function expandTeamVisits(date: string): void {
+    for (const route of planningGrid.querySelectorAll<HTMLDetailsElement>(
+      `[data-date="${CSS.escape(date)}"] [data-team-id] details`,
+    )) {
+      route.open = true;
+    }
+  }
+
   function recordAssignmentFocus(bookingId: string, control: Element | null): void {
     const row = control?.closest<HTMLElement>('[data-booking-id]');
     assignmentFocus =
@@ -557,14 +565,22 @@
               {dayGroup.dateLabel}
             </h2>
             {#if teams !== null}
-              <button
-                type="button"
-                class="rounded border border-gray-300 px-3 py-1 text-sm disabled:text-gray-500"
-                aria-label={`Team erstellen: ${dayGroup.date}`}
-                data-create-team
-                disabled={!canEditTeams || teamInputs.has(`create:${dayGroup.date}`)}
-                onclick={() => onCreateTeam(dayGroup.date)}>Team erstellen</button
-              >
+              <div class="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  class="rounded border border-gray-300 px-3 py-1 text-sm disabled:text-gray-500"
+                  aria-label={`Team erstellen: ${dayGroup.date}`}
+                  data-create-team
+                  disabled={!canEditTeams || teamInputs.has(`create:${dayGroup.date}`)}
+                  onclick={() => onCreateTeam(dayGroup.date)}>Team erstellen</button
+                >
+                <button
+                  type="button"
+                  class="text-sm text-blue-700 underline hover:text-blue-900"
+                  aria-label={`Alle Besuche aufklappen: ${dayGroup.date}`}
+                  onclick={() => expandTeamVisits(dayGroup.date)}>Alle Besuche aufklappen</button
+                >
+              </div>
             {/if}
           </div>
 
