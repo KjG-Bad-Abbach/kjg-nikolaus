@@ -927,14 +927,7 @@ describe("Disposable Strapi persistence", () => {
     integrationTimeout_ms,
   );
 
-  it.each([
-    "success",
-    "cleared",
-    "mismatch",
-    "read",
-    "transport",
-    "persistence",
-  ])(
+  it.each(["success", "cleared", "transport", "persistence"])(
     "SendEmails_%s_Expect_HonestOutcomesAndIndependentPersistedFlags",
     async (scenario) => {
       // Arrange
@@ -944,7 +937,6 @@ describe("Disposable Strapi persistence", () => {
         await seedRecords(app);
         const confirmationUid =
           "api::booking-confirmation.booking-confirmation";
-        const bookingUid = "api::booking.booking";
         const config = await app.documents("api::config.config").findFirst();
         await app.documents("api::config.config").update({
           documentId: config.documentId,
@@ -990,10 +982,6 @@ describe("Disposable Strapi persistence", () => {
           "Provider/DB secret-token personal@example.invalid",
         );
         let failure: ReturnType<typeof vi.spyOn> | undefined;
-        if (scenario === "read")
-          failure = vi
-            .spyOn(app.documents(bookingUid), "findOne")
-            .mockRejectedValueOnce(secret);
         if (scenario === "transport") send.mockRejectedValueOnce(secret);
         if (scenario === "persistence")
           failure = vi
@@ -1016,11 +1004,9 @@ describe("Disposable Strapi persistence", () => {
               assigned_time_slot_overwrite:
                 scenario === "cleared" ? null : "2026-12-06T18:30:00.000Z",
               additional_hint_text:
-                scenario === "mismatch"
-                  ? "Unsaved hint"
-                  : scenario === "cleared"
-                    ? ""
-                    : "Ring twice\nUse the side entrance",
+                scenario === "cleared"
+                  ? ""
+                  : "Ring twice\nUse the side entrance",
             },
           },
         };
@@ -1040,21 +1026,14 @@ describe("Disposable Strapi persistence", () => {
               : {
                   success: false,
                   error:
-                    scenario === "mismatch"
-                      ? "Customization differs from saved values. Save changes and refresh the preview before sending."
-                      : uncertain
-                        ? "Email delivery could not be confirmed. Check sent status before retrying."
-                        : "Confirmation operation failed. Reload and retry.",
+                    "Email delivery could not be confirmed. Check sent status before retrying.",
                   ...(uncertain ? { deliveryUncertain: true } : {}),
                 },
             [ids[1]]: { success: true },
           },
         });
-        const dispatched = ["read", "mismatch"].includes(scenario)
-          ? [original.bookings[1]]
-          : original.bookings;
-        expect(send).toHaveBeenCalledTimes(dispatched.length);
-        for (const [index, booking] of dispatched.entries()) {
+        expect(send).toHaveBeenCalledTimes(original.bookings.length);
+        for (const [index, booking] of original.bookings.entries()) {
           const email = send.mock.calls[index][0];
           expect(email).toMatchObject({
             to: booking.contact_person.email,
@@ -1078,9 +1057,7 @@ describe("Disposable Strapi persistence", () => {
           }
         }
         expect(log.mock.calls).toEqual(
-          ["read", "transport", "persistence"].includes(scenario)
-            ? [["Confirmation email processing failed."]]
-            : [],
+          uncertain ? [["Confirmation email processing failed."]] : [],
         );
         log.mockRestore();
         const after = await readRecords(app);

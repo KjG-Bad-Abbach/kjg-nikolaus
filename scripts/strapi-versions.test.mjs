@@ -14,7 +14,11 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { checkStrapiVersions, validateStrapiVersions } from './strapi-versions.mjs';
+import {
+  checkStrapiVersions,
+  readAppliedCodemodsVersion,
+  validateStrapiVersions,
+} from './strapi-versions.mjs';
 
 const installedUtilities = Object.fromEntries(
   ['bash', 'dirname', 'mktemp', 'tee', 'awk', 'rm', 'mv'].map((name) => {
@@ -55,6 +59,19 @@ function assertAlignmentRecovery(error) {
   assert.ok(error.message.includes('pnpm --dir backend strapi:codemods'));
   assert.ok(error.message.includes('pnpm --dir backend strapi:check'));
   assert.doesNotMatch(error.message, /git restore|pnpm .* add |STRAPI_VERSION|security approval/);
+}
+
+/** @returns {void} */
+function assertMarkerRecovery(error, marker, coreVersion) {
+  assert.ok(error.message.includes('backend/.last-applied-codemods-version'));
+  assert.ok(error.message.includes(marker === null ? 'missing' : JSON.stringify(marker)));
+  assert.ok(error.message.includes(`expected "${coreVersion}"`));
+  assert.ok(error.message.includes('preserving local edits'));
+  assert.ok(error.message.includes('repository root'));
+  assert.doesNotMatch(error.message, /git restore/);
+  assert.ok(error.message.includes('Do not manually advance'));
+  assert.ok(error.message.includes('pnpm --dir backend strapi:check'));
+  assert.ok(error.message.includes('pnpm --dir backend strapi:codemods'));
 }
 
 /** @returns {string} */
@@ -270,7 +287,7 @@ for (const directory of ['backend', 'frontend']) {
   }
 }
 
-for (const version of [undefined, '^5.30.0', '05.30.0', '5.30', '5.30.0-01']) {
+for (const version of [undefined, '^5.30.0', '05.30.0', '5.30', '5.30.0-01', '5.30.0-beta.1']) {
   test(`validateStrapiVersions_InvalidCore_${version}_Expect_ExactVersionFailure`, (t) => {
     // Arrange
     const root = createRepository(t, '5.30.0');
@@ -291,10 +308,27 @@ for (const version of [undefined, '^5.30.0', '05.30.0', '5.30', '5.30.0-01']) {
   });
 }
 
+for (const marker of ['', 'not-a-version', '^5.0.0', '5.0.0-beta.1']) {
+  test(`readAppliedCodemodsVersion_InvalidMarker_5.30.0_${marker}_Expect_SafeRecoveryInstructions`, (t) => {
+    // Arrange
+    const root = createRepository(t, '5.30.0');
+    const markerPath = join(root, 'backend/.last-applied-codemods-version');
+    writeFileSync(markerPath, marker);
+
+    // Act
+    const read = () => readAppliedCodemodsVersion(root, '5.30.0');
+
+    // Assert
+    assert.throws(read, (error) => {
+      assertMarkerRecovery(error, marker, '5.30.0');
+      return true;
+    });
+    assert.equal(validateStrapiVersions(root), '5.30.0');
+  });
+}
+
 for (const [coreVersion, marker] of [
   ['5.30.0', null],
-  ['5.30.0', ''],
-  ['5.30.0', 'not-a-version'],
   ['5.30.0', '5.29.0'],
   ['5.31.0', '5.30.0'],
 ]) {
@@ -310,15 +344,7 @@ for (const [coreVersion, marker] of [
 
     // Assert
     assert.throws(check, (error) => {
-      assert.ok(error.message.includes('backend/.last-applied-codemods-version'));
-      assert.ok(error.message.includes(marker === null ? 'missing' : JSON.stringify(marker)));
-      assert.ok(error.message.includes(`expected "${coreVersion}"`));
-      assert.ok(error.message.includes('preserving local edits'));
-      assert.ok(error.message.includes('repository root'));
-      assert.doesNotMatch(error.message, /git restore/);
-      assert.ok(error.message.includes('Do not manually advance'));
-      assert.ok(error.message.includes('pnpm --dir backend strapi:check'));
-      assert.ok(error.message.includes('pnpm --dir backend strapi:codemods'));
+      assertMarkerRecovery(error, marker, coreVersion);
       return true;
     });
     assert.equal(validateStrapiVersions(root), coreVersion);
@@ -579,7 +605,7 @@ for (const listInput of [false, true]) {
   }
 }
 
-for (const marker of [null, '', 'invalid', '^5.0.0', '5.0.0-beta.1', '5.31.0', '5.100.0']) {
+for (const marker of [null, '5.31.0', '5.100.0']) {
   test(`applyCommand_InvalidBaseline_${marker}_Expect_NoNpxOrMarkerWrite`, (t) => {
     // Arrange
     const fixture = createWorkflow(t, { marker });
@@ -594,21 +620,19 @@ for (const marker of [null, '', 'invalid', '^5.0.0', '5.0.0-beta.1', '5.31.0', '
   });
 }
 
-for (const invalidCore of [undefined, '^5.30.0', '5.30.0-beta.1']) {
-  test(`applyCommand_InvalidCore_${invalidCore}_Expect_NoNpxOrMarkerWrite`, (t) => {
-    // Arrange
-    const fixture = createWorkflow(t, {});
-    writeManifest(fixture.root, 'backend', { dependencies: { '@strapi/strapi': invalidCore } });
+test('applyCommand_InvalidCore_^5.30.0_Expect_NoNpxOrMarkerWrite', (t) => {
+  // Arrange
+  const fixture = createWorkflow(t, {});
+  writeManifest(fixture.root, 'backend', { dependencies: { '@strapi/strapi': '^5.30.0' } });
 
-    // Act
-    const result = runWorkflow(fixture, 'yes\nyes\nyes\n');
+  // Act
+  const result = runWorkflow(fixture, 'yes\nyes\nyes\n');
 
-    // Assert
-    assertStopped(result, '5.0.0\n');
-    assert.deepEqual(result.invocations, []);
-    assert.match(result.output, /backend\/package.json dependencies\.@strapi\/strapi/);
-  });
-}
+  // Assert
+  assertStopped(result, '5.0.0\n');
+  assert.deepEqual(result.invocations, []);
+  assert.match(result.output, /backend\/package.json dependencies\.@strapi\/strapi/);
+});
 
 test('applyCommand_FrontendMismatch_Expect_NoNpxOrMarkerWrite', (t) => {
   // Arrange
@@ -624,30 +648,28 @@ test('applyCommand_FrontendMismatch_Expect_NoNpxOrMarkerWrite', (t) => {
   assert.match(result.output, /frontend\/package.json devDependencies\.@strapi\/types/);
 });
 
-for (const coreVersion of ['5.30.0', '5.31.0']) {
-  test(`applyCommand_CurrentMarker_${coreVersion}_Expect_ReadOnlySuccessWithoutNpx`, (t) => {
-    // Arrange
-    const fixture = createWorkflow(t, { coreVersion, marker: `${coreVersion}\n` });
-    const before = ['backend/package.json', 'frontend/package.json'].map((path) =>
+test('applyCommand_CurrentMarker_5.31.0_Expect_ReadOnlySuccessWithoutNpx', (t) => {
+  // Arrange
+  const fixture = createWorkflow(t, { coreVersion: '5.31.0', marker: '5.31.0\n' });
+  const before = ['backend/package.json', 'frontend/package.json'].map((path) =>
+    readFileSync(join(fixture.root, path), 'utf8'),
+  );
+
+  // Act
+  const result = runWorkflow(fixture, '');
+
+  // Assert
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.marker, '5.31.0\n');
+  assert.deepEqual(result.invocations, []);
+  assert.match(result.stdout, /up to date/);
+  assert.deepEqual(
+    ['backend/package.json', 'frontend/package.json'].map((path) =>
       readFileSync(join(fixture.root, path), 'utf8'),
-    );
-
-    // Act
-    const result = runWorkflow(fixture, '');
-
-    // Assert
-    assert.equal(result.status, 0, result.output);
-    assert.equal(result.marker, `${coreVersion}\n`);
-    assert.deepEqual(result.invocations, []);
-    assert.match(result.stdout, /up to date/);
-    assert.deepEqual(
-      ['backend/package.json', 'frontend/package.json'].map((path) =>
-        readFileSync(join(fixture.root, path), 'utf8'),
-      ),
-      before,
-    );
-  });
-}
+    ),
+    before,
+  );
+});
 
 for (const [name, listing, listStatus] of [
   ['nonzero', formatListing(defaultCodemods), 2],

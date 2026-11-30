@@ -33,6 +33,9 @@ test.describe('UI States & Edge Cases', () => {
     await expect(page.getByTestId('qa-loading')).toBeHidden();
     await expect(page.getByTestId('qa-view-intro')).toBeHidden();
     await expect(page.getByTestId('qa-view-steps')).toBeVisible();
+    await expect(page.locator('h1')).toBeVisible();
+    await expect(page.getByTestId('qa-contact-form')).toBeVisible();
+    await expect(page.getByTestId('qa-error-modal')).toHaveCount(0);
     await expectDeadlinesEditable(page);
     await captureScreenshot(page, 'ui-loading-skip-intro.png');
   });

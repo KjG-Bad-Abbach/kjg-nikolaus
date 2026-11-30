@@ -1422,9 +1422,9 @@ describe('Canonical confirmation pipeline', () => {
   });
 
   it.each([
-    [{}, undefined, true],
-    [{}, {}, true],
-    [{}, { additional_hint_text: 'Saved hint\nSecond line' }, true],
+    [{}, undefined, true, false],
+    [{}, {}, true, false],
+    [{}, { additional_hint_text: 'Saved hint\nSecond line' }, true, false],
     [
       {},
       {
@@ -1432,36 +1432,41 @@ describe('Canonical confirmation pipeline', () => {
         additional_hint_text: 'Saved hint\nSecond line',
       },
       true,
+      false,
     ],
     [
       { assigned_time_slot_overwrite: null, additional_hint_text: null },
       { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
+      false,
     ],
     [
       { assigned_time_slot_overwrite: undefined, additional_hint_text: undefined },
       { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
+      false,
     ],
     [
       { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       { assigned_time_slot_overwrite: null, additional_hint_text: '' },
       true,
+      false,
     ],
     [
       { assigned_time_slot_overwrite: null, additional_hint_text: ' \n ' },
       { assigned_time_slot_overwrite: null, additional_hint_text: ' \n ' },
       true,
+      false,
     ],
-    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00+01:00' }, true],
-    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00.000Z' }, false],
-    [{}, { assigned_time_slot_overwrite: null }, false],
-    [{}, { additional_hint_text: 'Unsaved hint' }, false],
-    [{}, { additional_hint_text: '' }, false],
-    [{ additional_hint_text: null }, { additional_hint_text: 'Stale hint' }, false],
+    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00+01:00' }, true, false],
+    [{}, { assigned_time_slot_overwrite: '2026-12-06T19:30:00.000Z' }, false, false],
+    [{}, { assigned_time_slot_overwrite: null }, false, false],
+    [{}, { additional_hint_text: 'Unsaved hint' }, false, false],
+    [{}, { additional_hint_text: '' }, false, false],
+    [{ additional_hint_text: null }, { additional_hint_text: 'Stale hint' }, false, true],
   ])(
     'SendEmails_SavedFields%jSupplied%j_Expect_Agreement%sBeforeEffects',
-    async (saved, customization, agrees) => {
+    async (saved, customization, agrees, batchStaleHint) => {
       // Arrange
       const f = setup();
       Object.assign(f.booking.confirmation, saved);
@@ -1499,6 +1504,37 @@ describe('Canonical confirmation pipeline', () => {
         });
         expect(f.send).not.toHaveBeenCalled();
         expect(f.update).not.toHaveBeenCalled();
+        if (batchStaleHint) {
+          // Arrange
+          const second = structuredClone(f.booking);
+          second.documentId = 'second';
+          second.contact_person.email = 'second@example.invalid';
+          second.confirmation.documentId = 'confirmation-second';
+          second.confirmation.confirmation_sent = false;
+          f.bookings.set('second', second);
+          const batch = f.context({
+            ...ctx.request.body,
+            bookingIds: ['booking', 'second'],
+          });
+          // Act
+          await f.controller.sendEmails(batch);
+          // Assert
+          expect(batch.body).toEqual({
+            results: { ...ctx.body.results, second: { success: true } },
+          });
+          expect(f.send).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              to: 'second@example.invalid',
+              text: expect.stringContaining('https://booking.example.invalid/?id=second'),
+            })
+          );
+          expect(f.update).toHaveBeenCalledExactlyOnceWith({
+            documentId: 'confirmation-second',
+            data: { confirmation_sent: true },
+          });
+          expect(f.log.error).not.toHaveBeenCalled();
+          expect(f.booking).toEqual(original);
+        }
       }
     }
   );

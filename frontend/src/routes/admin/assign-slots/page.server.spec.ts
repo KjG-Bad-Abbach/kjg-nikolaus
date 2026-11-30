@@ -783,6 +783,14 @@ describe('assignment server action', () => {
       savedOverride: appointmentTimestamp,
     },
     {
+      name: 'omitted override preserves saved sub-minute timestamp on slot and team change',
+      fields: { timeSlotId: slot.documentId, teamId: team.documentId },
+      patch: { assigned_time_slot: slot.documentId, assigned_team: team.documentId },
+      confirmationSent: false,
+      assignedTeam: team,
+      savedOverride: '2026-12-06T18:30:00.987Z',
+    },
+    {
       name: 'explicit full cleanup',
       fields: { timeSlotId: '', teamId: '', assigned_time_slot_overwrite: 'null' },
       patch: {

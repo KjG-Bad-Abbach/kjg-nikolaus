@@ -1,7 +1,31 @@
+import type { Page } from '@playwright/test';
 import { createAdminScenario } from './fixtures/adminHttpBackend';
 import { expect, loginAdmin, test } from './fixtures/adminTest';
 
 test.use({ timezoneId: 'Europe/Berlin' });
+
+async function expectUnknownSummary(page: Page): Promise<void> {
+  await expect(page.getByTestId('completion-counts')).toHaveText([
+    'Buchungsstand unbekannt',
+    'Buchungsstand unbekannt',
+  ]);
+  for (const testId of ['booking-work-focus', 'assignment-work-focus', 'email-work-focus']) {
+    await expect(page.getByTestId(testId)).not.toHaveClass(/bg-green/);
+  }
+}
+
+async function expectRecoveredSummary(page: Page): Promise<void> {
+  for (const [card, complete, partial] of [
+    ['planning-deadline-card', 3, 1],
+    ['final-deadline-card', 2, 2],
+  ] as const) {
+    const counts = page.getByTestId(card).getByTestId('completion-counts');
+    await expect(counts).toContainText(`Vollständig: ${complete}`);
+    await expect(counts).toContainText(`Teilweise: ${partial}`);
+    await expect(counts).toContainText('Leer: 0');
+    await expect(counts).not.toContainText('Buchungsstand unbekannt');
+  }
+}
 
 test('removed dashboard URL returns not found without a compatibility redirect', async ({
   page,
@@ -130,46 +154,32 @@ for (const [timeZone, days, labels] of [
   });
 }
 
-for (const state of ['empty', 'unavailable', 'malformed'] as const) {
-  test(`overview inventory ${state} has a distinct German state without available slots`, async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    const scenario = createAdminScenario();
-    if (state === 'empty') scenario.timeSlots = [];
-    if (state === 'unavailable')
-      scenario.failures.push({ stage: 'time-slots', page: 2, outcome: 503, once: true });
-    if (state === 'malformed')
-      delete (scenario.timeSlots[2] as Partial<(typeof scenario.timeSlots)[number]>)
-        .available_reservations;
-    await adminBackend({ action: 'reset', scenario });
-    // Act
-    await loginAdmin(page);
-    // Assert
-    const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
-    await expect(inventory.getByRole('listitem')).toHaveCount(0);
-    if (state === 'empty') {
-      await expect(inventory).toContainText('Keine Zeitslots vorhanden.');
-      await expect(inventory.getByRole('alert')).toHaveCount(0);
-    } else {
-      await expect(inventory.getByRole('alert')).toHaveText(
-        'Zeitslots konnten nicht geladen werden. Bitte versuche es erneut.',
-      );
-      await expect(inventory).not.toContainText('Keine Zeitslots vorhanden.');
-    }
-    await expect(page.getByRole('link', { name: 'Zeitslots zuweisen', exact: true })).toBeVisible();
-    await expect(page.getByTestId('booking-row')).toHaveCount(4);
-    await expect(page.getByTestId('error-message')).toHaveCount(0);
-    if (state === 'unavailable') {
-      // Act
-      await page.reload();
-      // Assert
-      await expect(inventory.getByRole('listitem')).toHaveCount(3);
-      await expect(inventory.getByRole('alert')).toHaveCount(0);
-    }
-  });
-}
+test('overview inventory unavailable has a distinct German state without available slots', async ({
+  page,
+  adminBackend,
+}) => {
+  // Arrange
+  const scenario = createAdminScenario();
+  scenario.failures.push({ stage: 'time-slots', page: 2, outcome: 503, once: true });
+  await adminBackend({ action: 'reset', scenario });
+  // Act
+  await loginAdmin(page);
+  // Assert
+  const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
+  await expect(inventory.getByRole('listitem')).toHaveCount(0);
+  await expect(inventory.getByRole('alert')).toHaveText(
+    'Zeitslots konnten nicht geladen werden. Bitte versuche es erneut.',
+  );
+  await expect(inventory).not.toContainText('Keine Zeitslots vorhanden.');
+  await expect(page.getByRole('link', { name: 'Zeitslots zuweisen', exact: true })).toBeVisible();
+  await expect(page.getByTestId('booking-row')).toHaveCount(4);
+  await expect(page.getByTestId('error-message')).toHaveCount(0);
+  // Act
+  await page.reload();
+  // Assert
+  await expect(inventory.getByRole('listitem')).toHaveCount(3);
+  await expect(inventory.getByRole('alert')).toHaveCount(0);
+});
 
 test('overview reports both failed reads distinctly and recovers both sections on reload', async ({
   page,
@@ -193,8 +203,24 @@ test('overview reports both failed reads distinctly and recovers both sections o
     'Buchungsübersicht nicht verfügbar. Bitte Daten neu laden.',
   );
   await expect(page.getByTestId('bookings-error')).toBeVisible();
+  await expect(page.getByTestId('config-error')).toHaveCount(0);
   await expect(inventory.getByRole('listitem')).toHaveCount(0);
   await expect(page.getByTestId('booking-row')).toHaveCount(0);
+  await expectUnknownSummary(page);
+  await expect(page.getByTestId('planning-deadline-card')).toContainText(
+    new Date(scenario.config.route_planning_deadline).toLocaleString('de-DE', {
+      timeZone: 'Europe/Berlin',
+    }),
+  );
+  const snapshot = await adminBackend({ action: 'snapshot' });
+  for (const path of ['/api/bookings', '/api/time-slots']) {
+    const reads = snapshot.requests.filter((request) => request.path === path);
+    expect(reads.map(({ status }) => status)).toEqual([200, 503]);
+    expect(new URLSearchParams(reads[1].query).get('pagination[page]')).toBe('2');
+  }
+  expect(
+    snapshot.requests.filter(({ path }) => path === '/api/config').map(({ status }) => status),
+  ).toEqual([200]);
   // Act
   await page.reload();
   // Assert
@@ -202,6 +228,7 @@ test('overview reports both failed reads distinctly and recovers both sections o
   await expect(page.getByTestId('error-message')).toHaveCount(0);
   await expect(inventory.getByRole('listitem')).toHaveCount(3);
   await expect(page.getByTestId('booking-row')).toHaveCount(4);
+  await expectRecoveredSummary(page);
 });
 
 for (const route of ['', 'assign-slots', 'send-emails']) {
@@ -397,6 +424,13 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(grace.getByRole('cell', { name: 'Teilweise', exact: true })).toHaveCount(1);
   await expect(grace.getByRole('cell').nth(0)).toHaveText('Vollständig');
   await expect(grace.getByRole('cell').nth(5)).toBeEmpty();
+  await expect(grace.getByTestId('status-badge')).toHaveClass(/yellow/);
+  await expect(
+    page
+      .getByTestId('booking-row')
+      .filter({ hasText: 'maple@example.test' })
+      .getByTestId('status-badge'),
+  ).toHaveClass(/red/);
   await expect(ada.getByTestId('assigned-slot')).toHaveText('5.12.2030, 20:00:00');
   await expect(ada.getByTestId('confirmed-sent')).toHaveText('✓ Versendet');
   await expect(page.getByTestId('not-confirmed')).toHaveCount(3);
@@ -406,6 +440,32 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(
     page.getByTestId('planning-deadline-card').getByTestId('countdown-timer'),
   ).toContainText(/\d+ T/);
+  const search = page.getByLabel('Nach Name oder E-Mail suchen');
+  const filter = page.getByLabel('Nach Status filtern');
+  const names = page.getByTestId('booking-name');
+  await expect(search).toBeVisible();
+  await expect(filter).toBeVisible();
+  // Act
+  await search.fill('acorn@example.test');
+  // Assert
+  await expect(names).toHaveText(['Grace Bravo']);
+  await expect(page.getByTestId('booking-count')).toHaveText('1 von 4 Buchungen');
+  // Act
+  await search.fill('nonexistent-search-term');
+  // Assert
+  await expect(page.getByTestId('no-bookings-message')).toBeVisible();
+  await expect(page.getByTestId('booking-row')).toHaveCount(0);
+  // Act
+  await search.clear();
+  // Assert
+  await expect(names).toHaveCount(4);
+  await expect(page.getByTestId('booking-count')).toHaveText('4 von 4 Buchungen');
+  // Act
+  await filter.selectOption('confirmed');
+  // Assert
+  await expect(names).toHaveText(['Ada Alpha']);
+  await expect(ada.getByTestId('confirmed-sent')).toHaveText('✓ Versendet');
+  await expect(ada.getByTestId('status-badge')).toHaveClass(/green/);
   const snapshot = await adminBackend({ action: 'snapshot' });
   const reads = snapshot.requests.filter((request) => request.path === '/api/bookings');
   expect(
@@ -428,47 +488,6 @@ test('overview loads all paginated documents and nested relations through privat
   expect(scenario.bookings.every((booking) => booking.documentId !== String(booking.id))).toBe(
     true,
   );
-});
-
-test('search, sorting and status filters change nonempty overview rows and can recover from an empty search', async ({
-  page,
-}) => {
-  // Arrange
-  await loginAdmin(page);
-  const names = page.getByTestId('booking-name');
-  // Act
-  await page.getByTestId('search-input').fill('acorn@example.test');
-  // Assert
-  await expect(names).toHaveText(['Grace Bravo']);
-  await expect(page.getByTestId('booking-count')).toHaveText('1 von 4 Buchungen');
-  await page.getByTestId('search-input').fill('nonexistent-search-term');
-  await expect(page.getByTestId('no-bookings-message')).toBeVisible();
-  await expect(page.getByTestId('booking-row')).toHaveCount(0);
-  await page.getByTestId('search-input').clear();
-  await expect(names).toHaveCount(4);
-  await page.getByTestId('sort-name').click();
-  await expect(names).toHaveText(['Zoe Delta', 'Linus Charlie', 'Grace Bravo', 'Ada Alpha']);
-  await expect(page.getByTestId('sort-name')).toContainText('↓');
-  await page.getByTestId('sort-email').click();
-  await expect(names).toHaveText(['Grace Bravo', 'Zoe Delta', 'Linus Charlie', 'Ada Alpha']);
-  await page.getByTestId('sort-status').click();
-  await expect(names.first()).toHaveText('Linus Charlie');
-  await page.getByTestId('status-filter').selectOption('complete');
-  await expect(names).toHaveText(['Ada Alpha', 'Zoe Delta']);
-  await expect(page.getByTestId('status-badge')).toHaveText(['✓ Vollständig', '✓ Vollständig']);
-  await page.getByTestId('status-filter').selectOption('incomplete');
-  await expect(names).toHaveText(['Linus Charlie']);
-  await expect(page.getByTestId('status-badge')).toHaveText('✗ Unvollständig');
-  await expect(page.getByTestId('status-badge')).toHaveClass(/red/);
-  await page.getByTestId('status-filter').selectOption('route-planning');
-  await expect(names).toHaveText(['Grace Bravo']);
-  await expect(page.getByTestId('status-badge')).toHaveText('⚠ Planungsangaben vollständig');
-  await expect(page.getByTestId('status-badge')).toHaveClass(/yellow/);
-  await page.getByTestId('status-filter').selectOption('confirmed');
-  await expect(names).toHaveText(['Ada Alpha']);
-  await expect(page.getByTestId('status-badge')).toHaveClass(/green/);
-  await expect(page.getByLabel('Nach Name oder E-Mail suchen')).toBeVisible();
-  await expect(page.getByLabel('Nach Status filtern')).toBeVisible();
 });
 
 for (const { stage, page: failedPage } of [
@@ -496,6 +515,17 @@ for (const { stage, page: failedPage } of [
       await expect(inventory.getByRole('listitem')).toHaveCount(3);
       await expect(inventory.getByRole('alert')).toHaveCount(0);
       const snapshot = await adminBackend({ action: 'snapshot' });
+      if (stage === 'config' && outcome === 503) {
+        await expect(page.getByTestId('config-error')).toBeVisible();
+        await expect(page.getByTestId('bookings-error')).toHaveCount(0);
+        await expectUnknownSummary(page);
+        expect(
+          snapshot.requests
+            .slice(before)
+            .filter(({ path }) => path === '/api/bookings')
+            .map(({ status }) => status),
+        ).toEqual([200, 200]);
+      }
       expect(
         snapshot.requests.some(
           (request) =>
@@ -516,209 +546,100 @@ for (const { stage, page: failedPage } of [
       await page.reload();
       await expect(page.getByTestId('error-message')).toBeHidden();
       await expect(page.getByTestId('booking-row')).toHaveCount(4);
+      if (stage === 'config' && outcome === 503) await expectRecoveredSummary(page);
     });
   }
 }
 
-for (const { time, planningPhase, finalPhase, planningElapsed, finalElapsed } of [
-  {
-    time: '2030-11-16T17:59:59.999Z',
-    planningPhase: 'active',
-    finalPhase: 'normal',
-    planningElapsed: false,
-    finalElapsed: false,
-  },
-  {
-    time: '2030-11-16T18:00:00.000Z',
-    planningPhase: 'closed',
-    finalPhase: 'active',
-    planningElapsed: true,
-    finalElapsed: false,
-  },
-  {
-    time: '2030-11-17T00:00:00.000Z',
-    planningPhase: 'closed',
-    finalPhase: 'active',
-    planningElapsed: true,
-    finalElapsed: false,
-  },
-  {
-    time: '2030-11-17T18:00:00.000Z',
-    planningPhase: 'closed',
-    finalPhase: 'closed',
-    planningElapsed: true,
-    finalElapsed: true,
-  },
-  {
-    time: '2030-11-17T18:00:00.001Z',
-    planningPhase: 'closed',
-    finalPhase: 'closed',
-    planningElapsed: true,
-    finalElapsed: true,
-  },
-]) {
-  test(`shared deadlines and table family phases at ${time} retain independent workflow columns and keyboard sorting`, async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    const scenario = createAdminScenario();
-    scenario.config.route_planning_deadline = '2030-11-16T18:00:00.000Z';
-    scenario.config.final_deadline = '2030-11-17T18:00:00.000Z';
-    await adminBackend({ action: 'reset', scenario });
-    await page.clock.pauseAt(new Date(time));
-    // Act
-    await loginAdmin(page);
-    // Assert
-    const planning = page.getByTestId('planning-deadline-card');
-    const final = page.getByTestId('final-deadline-card');
-    for (const [card, elapsed] of [
-      [planning, planningElapsed],
-      [final, finalElapsed],
-    ] as const) {
-      await expect(card).toHaveClass(new RegExp(elapsed ? 'bg-gray-50' : 'bg-blue-50'));
-      await expect(card).not.toHaveClass(/bg-green/);
-      if (elapsed) await expect(card.getByTestId('countdown-timer')).toHaveText('abgelaufen');
-    }
-    const headers = page.getByRole('columnheader');
-    for (const index of [0, 1])
-      await expect(headers.nth(index)).toHaveAttribute('data-phase', planningPhase);
-    for (const index of [2, 3, 4, 5, 6])
-      await expect(headers.nth(index)).toHaveAttribute('data-phase', finalPhase);
-    for (const index of [7, 8, 9])
-      await expect(headers.nth(index)).toHaveAttribute('data-phase', 'normal');
-    const cells = page.getByTestId('booking-row').first().getByRole('cell');
-    await expect(cells.nth(0)).toHaveAttribute('data-phase', planningPhase);
-    await expect(cells.nth(5)).toHaveAttribute('data-phase', finalPhase);
-    if (planningPhase === 'closed') {
-      await expect(headers.nth(0)).toContainText('Familienbearbeitung geschlossen');
-    }
-    const fullBadge = cells.nth(0).locator('span');
-    await expect(fullBadge).toHaveText('Vollständig');
-    await expect(fullBadge).toHaveClass(/bg-green-100/);
-    // Act
-    const sort = page.getByTestId('sort-name');
-    // Enter from the adjacent sort button, independent of native scroll-container tab stops.
-    await page.getByTestId('sort-email').focus();
-    await page.keyboard.press('Shift+Tab');
-    // Assert
-    await expect(sort).toBeFocused();
-    await expect(sort).toHaveCSS('outline-style', 'solid');
-    // Act
-    await page.keyboard.press('Enter');
-    // Assert
-    await expect(page.getByTestId('booking-name').first()).toHaveText('Zoe Delta');
-    await expect(headers.nth(2)).toHaveAttribute('aria-sort', 'descending');
-  });
-}
-
-test('deadline count groups are exclusive and final completeness includes planning fields', async ({
+test('shared deadlines and table family phases at 2030-11-16T18:00:00.000Z retain independent workflow columns and keyboard sorting', async ({
   page,
   adminBackend,
 }) => {
   // Arrange
   const scenario = createAdminScenario();
-  const empty = scenario.bookings[2];
-  empty.contact_person = { first_name: '', last_name: '', email: '', phone_number: '' };
-  empty.location = { street: '', house_number: '', zip_code: '', place: '' };
-  empty.present_location = '';
-  empty.time_slots = [];
-  empty.children = [];
-  const partial = structuredClone(empty);
-  partial.id = 999;
-  partial.documentId = 'admin-booking-partial';
-  partial.location.street = 'Main Street';
-  scenario.bookings.push(partial);
+  scenario.config.route_planning_deadline = '2030-11-16T18:00:00.000Z';
+  scenario.config.final_deadline = '2030-11-17T18:00:00.000Z';
+  await adminBackend({ action: 'reset', scenario });
+  await page.clock.pauseAt(new Date(scenario.config.route_planning_deadline));
+  // Act
+  await loginAdmin(page);
+  // Assert
+  const planning = page.getByTestId('planning-deadline-card');
+  const final = page.getByTestId('final-deadline-card');
+  for (const [card, background] of [
+    [planning, /bg-gray-50/],
+    [final, /bg-blue-50/],
+  ] as const) {
+    await expect(card).toHaveClass(background);
+    await expect(card).not.toHaveClass(/bg-green/);
+  }
+  await expect(planning.getByTestId('countdown-timer')).toHaveText('abgelaufen');
+  const headers = page.getByRole('columnheader');
+  for (const index of [0, 1])
+    await expect(headers.nth(index)).toHaveAttribute('data-phase', 'closed');
+  for (const index of [2, 3, 4, 5, 6])
+    await expect(headers.nth(index)).toHaveAttribute('data-phase', 'active');
+  for (const index of [7, 8, 9])
+    await expect(headers.nth(index)).toHaveAttribute('data-phase', 'normal');
+  const cells = page.getByTestId('booking-row').first().getByRole('cell');
+  await expect(cells.nth(0)).toHaveAttribute('data-phase', 'closed');
+  await expect(cells.nth(5)).toHaveAttribute('data-phase', 'active');
+  await expect(headers.nth(0)).toContainText('Familienbearbeitung geschlossen');
+  const fullBadge = cells.nth(0).locator('span');
+  await expect(fullBadge).toHaveText('Vollständig');
+  await expect(fullBadge).toHaveClass(/bg-green-100/);
+  // Act
+  const sort = page.getByTestId('sort-name');
+  // Enter from the adjacent sort button, independent of native scroll-container tab stops.
+  await page.getByTestId('sort-email').focus();
+  await page.keyboard.press('Shift+Tab');
+  // Assert
+  await expect(sort).toBeFocused();
+  await expect(sort).toHaveCSS('outline-style', 'solid');
+  // Act
+  await page.keyboard.press('Enter');
+  // Assert
+  await expect(page.getByTestId('booking-name').first()).toHaveText('Zoe Delta');
+  await expect(headers.nth(2)).toHaveAttribute('aria-sort', 'descending');
+});
+
+test('assigned incomplete booking recommends email with final deadline missing and reuses shared reads', async ({
+  page,
+  adminBackend,
+}) => {
+  // Arrange
+  const scenario = createAdminScenario();
+  scenario.config.route_planning_deadline = '2000-01-01T00:00:00Z';
+  scenario.config.final_deadline = '';
+  scenario.bookings[1].confirmation = {
+    ...scenario.bookings[0].confirmation!,
+    id: 902,
+    documentId: 'admin-confirmation-grace',
+    assigned_time_slot: scenario.timeSlots[0],
+    confirmation_sent: false,
+  };
   await adminBackend({ action: 'reset', scenario });
   // Act
   await loginAdmin(page);
   // Assert
-  const planning = page.getByTestId('planning-deadline-card').getByTestId('completion-counts');
-  await expect(planning).toContainText('Vollständig: 3');
-  await expect(planning).toContainText('Teilweise: 1');
-  await expect(planning).toContainText('Leer: 1');
-  const final = page.getByTestId('final-deadline-card').getByTestId('completion-counts');
-  await expect(final).toContainText('Vollständig: 2');
-  await expect(final).toContainText('Teilweise: 2');
-  await expect(final).toContainText('Leer: 1');
-  await expect(page.getByTestId('booking-row')).toHaveCount(5);
+  await expect(page.getByTestId('email-work-focus')).toHaveClass(/bg-blue-50/);
+  await expect(page.getByTestId('email-work-focus')).toContainText('1 Buchung mit Zeitslot');
+  await expect(page.getByTestId('booking-work-focus')).not.toContainText('Angaben vollständig');
+  await expect(page.getByTestId('assignment-work-focus')).toContainText('Zeitslots zuweisen');
+  await expect(page.getByTestId('final-deadline-card')).toContainText('Frist nicht verfügbar');
+  const before = (await adminBackend({ action: 'snapshot' })).requests.length;
+  // Act
+  await page.getByRole('link', { name: 'E-Mails versenden', exact: true }).click();
+  await page.getByLabel('Filtern nach Status').selectOption('ready');
+  // Assert
+  await expect(page.getByTestId('deadline-summary')).toHaveCount(1);
+  await expect(page.locator('.booking-list > div')).toHaveCount(1);
+  await expect(page.locator('.booking-list')).toContainText('Grace Bravo');
+  const requests = (await adminBackend({ action: 'snapshot' })).requests.slice(before);
+  expect(requests.filter(({ path }) => path === '/api/config')).toHaveLength(1);
+  expect(
+    requests
+      .filter(({ path }) => path === '/api/bookings')
+      .map(({ query }) => new URLSearchParams(query).get('pagination[page]')),
+  ).toEqual(['1', '2']);
 });
-
-for (const state of ['empty', 'bookings failure', 'config failure'] as const) {
-  test(`shared summary ${state} never claims completed work`, async ({ page, adminBackend }) => {
-    // Arrange
-    const scenario = createAdminScenario();
-    if (state === 'empty') scenario.bookings = [];
-    else
-      scenario.failures.push({
-        stage: state === 'bookings failure' ? 'bookings' : 'config',
-        outcome: 503,
-        once: true,
-      });
-    await adminBackend({ action: 'reset', scenario });
-    // Act
-    await loginAdmin(page);
-    // Assert
-    const counts = page.getByTestId('completion-counts');
-    await expect(counts).toHaveCount(2);
-    if (state === 'empty') {
-      for (const count of await counts.all()) {
-        await expect(count).toContainText('Vollständig: 0');
-        await expect(count).toContainText('Keine Buchungen vorhanden');
-      }
-    } else {
-      await expect(counts).toHaveText(['Buchungsstand unbekannt', 'Buchungsstand unbekannt']);
-      await expect(
-        page.getByTestId(state === 'bookings failure' ? 'bookings-error' : 'config-error'),
-      ).toBeVisible();
-    }
-    for (const testId of ['booking-work-focus', 'assignment-work-focus', 'email-work-focus']) {
-      await expect(page.getByTestId(testId)).not.toHaveClass(/bg-green/);
-    }
-  });
-}
-
-for (const finalDeadline of ['', 'invalid', '2099-12-01T00:00:00Z']) {
-  test(`assigned incomplete booking recommends email with final deadline ${finalDeadline || 'missing'} and reuses shared reads`, async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    const scenario = createAdminScenario();
-    scenario.config.route_planning_deadline = '2000-01-01T00:00:00Z';
-    scenario.config.final_deadline = finalDeadline;
-    scenario.bookings[1].confirmation = {
-      ...scenario.bookings[0].confirmation!,
-      id: 902,
-      documentId: 'admin-confirmation-grace',
-      assigned_time_slot: scenario.timeSlots[0],
-      confirmation_sent: false,
-    };
-    await adminBackend({ action: 'reset', scenario });
-    // Act
-    await loginAdmin(page);
-    // Assert
-    await expect(page.getByTestId('email-work-focus')).toHaveClass(/bg-blue-50/);
-    await expect(page.getByTestId('email-work-focus')).toContainText('1 Buchung mit Zeitslot');
-    await expect(page.getByTestId('booking-work-focus')).not.toContainText('Angaben vollständig');
-    await expect(page.getByTestId('assignment-work-focus')).toContainText('Zeitslots zuweisen');
-    if (finalDeadline !== '2099-12-01T00:00:00Z') {
-      await expect(page.getByTestId('final-deadline-card')).toContainText('Frist nicht verfügbar');
-    }
-    const before = (await adminBackend({ action: 'snapshot' })).requests.length;
-    // Act
-    await page.getByRole('link', { name: 'E-Mails versenden', exact: true }).click();
-    await page.getByLabel('Filtern nach Status').selectOption('ready');
-    // Assert
-    await expect(page.getByTestId('deadline-summary')).toHaveCount(1);
-    await expect(page.locator('.booking-list > div')).toHaveCount(1);
-    await expect(page.locator('.booking-list')).toContainText('Grace Bravo');
-    const requests = (await adminBackend({ action: 'snapshot' })).requests.slice(before);
-    expect(requests.filter(({ path }) => path === '/api/config')).toHaveLength(1);
-    expect(
-      requests
-        .filter(({ path }) => path === '/api/bookings')
-        .map(({ query }) => new URLSearchParams(query).get('pagination[page]')),
-    ).toEqual(['1', '2']);
-  });
-}

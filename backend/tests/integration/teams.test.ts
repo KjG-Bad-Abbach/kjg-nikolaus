@@ -57,7 +57,7 @@ describe("Protected daily teams", () => {
     if (token) req.headers.authorization = `Bearer ${token}`;
     const ctx = app.server.app.createContext(req, new ServerResponse(req));
     ctx.method = method;
-    ctx.url = `/api/teams${path}`;
+    ctx.url = path;
     ctx.request.body = { data };
     // Exercise the mounted route, including native authentication and permission checks.
     await app.get("middlewares").get("strapi::errors")({}, { strapi: app })(
@@ -74,7 +74,7 @@ describe("Protected daily teams", () => {
   async function createTeam(): Promise<any> {
     const result = await request(
       "POST",
-      "",
+      "/api/teams",
       { name: "  Team 1  ", date: "2026-12-06" },
       adminToken,
     );
@@ -184,20 +184,20 @@ describe("Protected daily teams", () => {
     // Act
     const renamed = await request(
       "PUT",
-      `/${team.documentId}`,
+      `/api/teams/${team.documentId}`,
       { name: "  Evening team  " },
       adminToken,
     );
     const refused = await request(
       "PUT",
-      `/${team.documentId}`,
+      `/api/teams/${team.documentId}`,
       { name: "Wrong", date: "2026-12-07" },
       adminToken,
     );
-    const read = await request("GET", "", undefined, adminToken);
+    const read = await request("GET", "/api/teams", undefined, adminToken);
     const removed = await request(
       "DELETE",
-      `/${team.documentId}`,
+      `/api/teams/${team.documentId}`,
       undefined,
       adminToken,
     );
@@ -246,11 +246,16 @@ describe("Protected daily teams", () => {
         // Act
         const single = await request(
           "GET",
-          `/${team.documentId}`,
+          `/api/teams/${team.documentId}`,
           undefined,
           adminToken,
         );
-        const collection = await request("GET", "", undefined, adminToken);
+        const collection = await request(
+          "GET",
+          "/api/teams",
+          undefined,
+          adminToken,
+        );
         // Assert
         expect(single.status).toBe(404);
         expect(collection.status).toBe(200);
@@ -288,7 +293,7 @@ describe("Protected daily teams", () => {
       // Arrange
       const original = await app.documents(uid).findMany();
       // Act
-      const result = await request("POST", "", data, adminToken);
+      const result = await request("POST", "/api/teams", data, adminToken);
       // Assert
       expect(result.status).toBe(400);
       expect(result.body.error.message).toBeTruthy();
@@ -318,7 +323,7 @@ describe("Protected daily teams", () => {
       // Act
       const result = await request(
         "PUT",
-        `/${team.documentId}`,
+        `/api/teams/${team.documentId}`,
         data,
         adminToken,
       );
@@ -339,7 +344,7 @@ describe("Protected daily teams", () => {
       // Act
       const result = await request(
         method,
-        `${["GET", "POST"].includes(method) ? "" : `/${team.documentId}`}?fields[0]=unknown`,
+        `/api/teams${["GET", "POST"].includes(method) ? "" : `/${team.documentId}`}?fields[0]=unknown`,
         {
           name: "Changed",
           ...(method === "POST" ? { date: "2026-12-06" } : {}),
@@ -367,7 +372,7 @@ describe("Protected daily teams", () => {
     // Act
     let result: any;
     try {
-      result = await request("GET", "", undefined, adminToken);
+      result = await request("GET", "/api/teams", undefined, adminToken);
     } finally {
       failure.mockRestore();
     }
@@ -391,7 +396,7 @@ describe("Protected daily teams", () => {
       results.push(
         await request(
           "POST",
-          "",
+          "/api/teams",
           { name: "Same", date: "2028-02-29" },
           adminToken,
         ),
@@ -412,7 +417,7 @@ describe("Protected daily teams", () => {
       // Act
       const result = await request(
         method,
-        "/missing",
+        "/api/teams/missing",
         { name: "Updated" },
         adminToken,
       );
@@ -428,7 +433,7 @@ describe("Protected daily teams", () => {
     async (method) => {
       // Arrange
       const team = await createTeam();
-      const path = method === "POST" ? "" : `/${team.documentId}`;
+      const path = `/api/teams${method === "POST" ? "" : `/${team.documentId}`}`;
       const data =
         method === "POST"
           ? { name: "New", date: "2026-12-07" }
@@ -447,7 +452,7 @@ describe("Protected daily teams", () => {
         vi.setSystemTime(Date.parse(deadline));
         // Act
         const result = await request(method, path, data, adminToken);
-        const read = await request("GET", "", undefined, adminToken);
+        const read = await request("GET", "/api/teams", undefined, adminToken);
         // Assert
         expect(result.status).toBe(403);
         expect(result.body.error.message).toMatch(/deadline/i);
@@ -492,7 +497,7 @@ describe("Protected daily teams", () => {
       ] as const) {
         const result = await request(
           method,
-          ["GET", "POST"].includes(method) ? "" : `/${team.documentId}`,
+          `/api/teams${["GET", "POST"].includes(method) ? "" : `/${team.documentId}`}`,
           { name: "Forbidden", date: "2026-12-06" },
           token,
         );
@@ -514,7 +519,7 @@ describe("Protected daily teams", () => {
       pages.push(
         await request(
           "GET",
-          `?pagination[page]=${page}&pagination[pageSize]=2&sort=id:asc`,
+          `/api/teams?pagination[page]=${page}&pagination[pageSize]=2&sort=id:asc`,
           undefined,
           adminToken,
         ),
@@ -567,7 +572,7 @@ describe("Protected daily teams", () => {
             : operation === "update"
               ? "PUT"
               : "DELETE",
-          operation === "create" ? "" : `/${team.documentId}`,
+          `/api/teams${operation === "create" ? "" : `/${team.documentId}`}`,
           {
             name: "Changed",
             ...(operation === "create" ? { date: "2026-12-06" } : {}),
@@ -614,7 +619,7 @@ describe("Protected daily teams", () => {
       // Act
       const result = await request(
         "DELETE",
-        `/${team.documentId}`,
+        `/api/teams/${team.documentId}`,
         undefined,
         adminToken,
       );
@@ -628,6 +633,74 @@ describe("Protected daily teams", () => {
     },
   );
 
+  it("Assignment_SentCombinedSlotAndTeamChangeWithoutOverride_Expect_ExactSavedOverrideAndMembershipAfterNativeReread", async () => {
+    // Arrange
+    const team = await createTeam();
+    const { booking, slot } = await allocationBooking();
+    const nextTeam = await app.documents(uid).create({
+      data: { name: "Tomorrow", date: "2026-12-07" },
+    });
+    const nextSlot = await app.documents("api::time-slot.time-slot").create({
+      data: {
+        start: "2026-12-06T19:00:00.000Z",
+        end: "2026-12-06T19:30:00.000Z",
+        max_bookings: 1,
+      },
+    });
+    const appointment = "2030-12-08T20:45:43.987Z";
+    const confirmation = await app
+      .documents("api::booking-confirmation.booking-confirmation")
+      .create({
+        data: {
+          booking,
+          assigned_time_slot: slot,
+          assigned_team: team.documentId,
+          assigned_time_slot_overwrite: appointment,
+          additional_hint_type: "text",
+          confirmation_sent: true,
+        },
+      });
+
+    // Act
+    const saved = await request(
+      "POST",
+      "/api/booking-confirmations",
+      {
+        booking,
+        assigned_time_slot: nextSlot.documentId,
+        assigned_team: nextTeam.documentId,
+      },
+      adminToken,
+    );
+
+    // Assert
+    const expected = {
+      documentId: confirmation.documentId,
+      assigned_time_slot: { documentId: nextSlot.documentId },
+      assigned_team: { documentId: nextTeam.documentId, date: nextTeam.date },
+      assigned_time_slot_overwrite: appointment,
+      confirmation_sent: false,
+    };
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect(saved.body.data).toMatchObject(expected);
+
+    // Act
+    const reloaded = await request(
+      "GET",
+      `/api/booking-confirmations?filters[documentId][$eq]=${confirmation.documentId}&populate=*`,
+      undefined,
+      adminToken,
+    );
+
+    // Assert
+    expect(reloaded.status, JSON.stringify(reloaded.body)).toBe(200);
+    expect(reloaded.body.data).toHaveLength(1);
+    expect(reloaded.body.data[0]).toMatchObject({
+      ...expected,
+      booking: { documentId: booking },
+    });
+  });
+
   it.each([false, true])(
     "Delete_ConcurrentAssignment_DeleteFirst(%s)_Expect_NoDeletedTeamMembership",
     async (deleteFirst) => {
@@ -635,7 +708,12 @@ describe("Protected daily teams", () => {
       const team = await createTeam();
       const { booking, slot } = await allocationBooking();
       const remove = (): Promise<any> =>
-        request("DELETE", `/${team.documentId}`, undefined, adminToken);
+        request(
+          "DELETE",
+          `/api/teams/${team.documentId}`,
+          undefined,
+          adminToken,
+        );
       const assign = (): Promise<any> =>
         app.service("api::booking-confirmation.assignment").mutate({
           confirmationId: null,
@@ -709,7 +787,7 @@ describe("Protected daily teams", () => {
         teams: await app.documents(uid).findMany(),
       }).toEqual(original);
       expect(
-        (await request("GET", "", undefined, adminToken)).body.data,
+        (await request("GET", "/api/teams", undefined, adminToken)).body.data,
       ).toContainEqual(team);
       expect(app.server.httpServer.listening).toBe(false);
     },
