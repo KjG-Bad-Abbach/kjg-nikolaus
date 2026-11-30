@@ -251,7 +251,7 @@
                 for={'hint-' + booking.documentId}
                 class="mb-1 block text-sm font-medium text-gray-700"
               >
-                Zusätzlicher Hinweis (optional)
+                Nachricht an die Familie (optional)
               </label>
               <textarea
                 id={'hint-' + booking.documentId}
@@ -264,7 +264,7 @@
                   onInput(booking.documentId, 'additional_hint_text', e.currentTarget.value)}
                 onchange={(e) => completeCustomization(booking, e.currentTarget)}
                 onblur={(e) => completeCustomization(booking, e.currentTarget)}
-                placeholder="z.B. Bitte Glocke läuten oder besondere Anweisungen"
+                placeholder="z. B. Bitte halten Sie die Geschenke vor unserem Besuch bereit."
                 rows="3"
                 class="w-full resize-none rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
               ></textarea>
