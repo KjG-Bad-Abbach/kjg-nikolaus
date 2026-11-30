@@ -87,7 +87,7 @@ describe('BookingCheckboxGroup', () => {
         onAssign: vi.fn(),
         onAssignTeam,
         onShowDetails,
-        onHoverChange: vi.fn(),
+        onActivateBooking: vi.fn(),
       });
       // Act
       if (sourceSlotId !== null) {
@@ -191,7 +191,7 @@ describe('BookingCheckboxGroup', () => {
         teams: [{ documentId: 'team-a', name: 'North', date: '2026-12-06' }],
         teamCounts: new Map<string, number>(),
         onShowDetails: vi.fn(),
-        onHoverChange: vi.fn(),
+        onActivateBooking: vi.fn(),
       });
       await page.getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true }).click();
 
@@ -306,7 +306,7 @@ describe('BookingCheckboxGroup', () => {
         canEdit: false,
         onAssign,
         onShowDetails,
-        onHoverChange: vi.fn(),
+        onActivateBooking: vi.fn(),
       });
       await page.getByRole('button', { name: 'Details: Unbenannt', exact: true }).click();
 
@@ -344,7 +344,7 @@ describe('BookingCheckboxGroup', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('no-bookings')).toBeInTheDocument();
@@ -369,7 +369,7 @@ describe('BookingCheckboxGroup', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     // Assert
@@ -404,7 +404,7 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const checkbox = page.getByTestId('booking-checkbox');
@@ -432,7 +432,7 @@ describe('BookingCheckboxGroup', () => {
         assignments,
         loadingBookings: new Set<string>(),
         onAssign,
-        onHoverChange: vi.fn(),
+        onActivateBooking: vi.fn(),
       });
 
       // Assert
@@ -505,7 +505,7 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const label = page.getByTestId('booking-checkbox-item');
@@ -539,7 +539,7 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const checkboxes = page.getByTestId('booking-checkbox').all();
@@ -569,7 +569,7 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const checkboxes = page.getByTestId('booking-checkbox').all();
@@ -592,7 +592,7 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const warning = page.getByTestId('capacity-warning');
@@ -600,30 +600,40 @@ describe('BookingCheckboxGroup', () => {
     expect(warning).toHaveTextContent('Maximale Kapazität erreicht (1/1)');
   });
 
-  it('calls onAssign with slot ID when checkbox is checked', async () => {
-    const onAssign = vi.fn();
-    const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+  it.each(['checkbox', 'name'] as const)(
+    'BookingCheckboxGroup_%sClick_Expect_ExactlyOneSlotAssignment',
+    async (target) => {
+      // Arrange
+      const onAssign = vi.fn();
+      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
-    render(BookingCheckboxGroup, {
-      ...schedulingProps,
-      canEdit: true,
-      onShowDetails: vi.fn(),
-      bookings,
-      allBookings: bookings,
-      timeSlot,
-      assignments: new Map(),
-      loadingBookings: new Set<string>(),
-      onAssign,
-      onHoverChange: vi.fn(),
-    });
+      render(BookingCheckboxGroup, {
+        ...schedulingProps,
+        canEdit: true,
+        onShowDetails: vi.fn(),
+        bookings,
+        allBookings: bookings,
+        timeSlot,
+        assignments: new Map(),
+        loadingBookings: new Set<string>(),
+        onAssign,
+        onActivateBooking: vi.fn(),
+      });
 
-    const checkbox = page.getByTestId('booking-checkbox');
-    await userEvent.click(checkbox.element());
+      // Act
+      const control =
+        target === 'checkbox'
+          ? page.getByTestId('booking-checkbox')
+          : page.getByText('Alice Smith', { exact: true });
+      await control.click();
 
-    expect(onAssign).toHaveBeenCalledWith('1', 'slot-1');
-  });
+      // Assert
+      expect(onAssign).toHaveBeenCalledExactlyOnceWith('1', 'slot-1');
+    },
+  );
 
   it('calls onAssign with null when checkbox is unchecked', async () => {
+    // Arrange
     const onAssign = vi.fn();
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
     const assignments = new Map([['1', 'slot-1']]);
@@ -638,19 +648,53 @@ describe('BookingCheckboxGroup', () => {
       assignments,
       loadingBookings: new Set<string>(),
       onAssign,
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
+    // Act
     const checkbox = page.getByTestId('booking-checkbox');
     await userEvent.click(checkbox.element());
 
-    expect(onAssign).toHaveBeenCalledWith('1', null);
+    // Assert
+    expect(onAssign).toHaveBeenCalledExactlyOnceWith('1', null);
   });
 
-  it('calls onHoverChange when mouse enters label', async () => {
-    const onHoverChange = vi.fn();
+  it.each(['RowClick', 'ChildFocus'] as const)(
+    'BookingCheckboxGroup_%s_Expect_ActivationWithoutAssignment',
+    async (activation) => {
+      // Arrange
+      const onActivateBooking = vi.fn();
+      const onAssign = vi.fn();
+      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+
+      render(BookingCheckboxGroup, {
+        ...schedulingProps,
+        canEdit: true,
+        onShowDetails: vi.fn(),
+        bookings,
+        allBookings: bookings,
+        timeSlot,
+        assignments: new Map(),
+        loadingBookings: new Set<string>(),
+        onAssign,
+        onActivateBooking,
+      });
+
+      // Act
+      if (activation === 'RowClick') await page.getByTestId('booking-address').click();
+      else (page.getByTestId('booking-checkbox').element() as HTMLInputElement).focus();
+
+      // Assert
+      expect(onActivateBooking).toHaveBeenCalledWith('1');
+      expect(onAssign).not.toHaveBeenCalled();
+    },
+  );
+
+  it('BookingCheckboxGroup_ActiveBooking_Expect_HighlightedRow', async () => {
+    // Arrange
     const bookings = [createMockBooking('1', 'Alice', 'Smith')];
 
+    // Act
     render(BookingCheckboxGroup, {
       ...schedulingProps,
       canEdit: true,
@@ -660,56 +704,12 @@ describe('BookingCheckboxGroup', () => {
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
+      activeBookingId: '1',
       onAssign: vi.fn(),
-      onHoverChange,
+      onActivateBooking: vi.fn(),
     });
 
-    const label = page.getByTestId('booking-checkbox-item');
-    await userEvent.hover(label.element());
-
-    expect(onHoverChange).toHaveBeenCalledWith('1');
-  });
-
-  it('calls onHoverChange with null when mouse leaves label', async () => {
-    const onHoverChange = vi.fn();
-    const bookings = [createMockBooking('1', 'Alice', 'Smith')];
-
-    render(BookingCheckboxGroup, {
-      ...schedulingProps,
-      canEdit: true,
-      onShowDetails: vi.fn(),
-      bookings,
-      allBookings: bookings,
-      timeSlot,
-      assignments: new Map(),
-      loadingBookings: new Set<string>(),
-      onAssign: vi.fn(),
-      onHoverChange,
-    });
-
-    const label = page.getByTestId('booking-checkbox-item');
-    await userEvent.unhover(label.element());
-
-    expect(onHoverChange).toHaveBeenCalledWith(null);
-  });
-
-  it('highlights label when booking is hovered', async () => {
-    const bookings = [createMockBooking('1', 'Alice', 'Smith')];
-
-    render(BookingCheckboxGroup, {
-      ...schedulingProps,
-      canEdit: true,
-      onShowDetails: vi.fn(),
-      bookings,
-      allBookings: bookings,
-      timeSlot,
-      assignments: new Map(),
-      loadingBookings: new Set<string>(),
-      hoveredBookingId: '1',
-      onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
-    });
-
+    // Assert
     const label = page.getByTestId('booking-checkbox-item');
     await expect.element(label).toHaveClass('bg-blue-50');
   });
@@ -728,7 +728,7 @@ describe('BookingCheckboxGroup', () => {
       assignments: new Map(),
       loadingBookings,
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const label = page.getByTestId('booking-checkbox-item');
@@ -752,7 +752,7 @@ describe('BookingCheckboxGroup', () => {
       assignments: new Map(),
       loadingBookings,
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const checkbox = page.getByTestId('booking-checkbox');
@@ -781,7 +781,7 @@ describe('BookingCheckboxGroup', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByText('Unbenannt')).toBeInTheDocument();

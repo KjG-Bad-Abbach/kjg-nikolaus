@@ -132,7 +132,7 @@ describe('AssignmentPage SSR', () => {
       onAssignTeam: (): void => {},
       teams: [],
       teamCounts: new Map<string, number>(),
-      onHoverChange: (): void => {},
+      onActivateBooking: (): void => {},
       allowCapacityOverride: false,
       onCapacityOverride: (): void => {},
     };
