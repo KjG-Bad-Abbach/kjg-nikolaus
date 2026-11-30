@@ -706,7 +706,15 @@ describe('BookingCheckboxGroup', () => {
 
   it('BookingCheckboxGroup_ActiveBooking_Expect_HighlightedRow', async () => {
     // Arrange
-    const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+    const activeBackground = 'oklch(0.97 0.014 254.604)';
+    const activeInsetBorder = /oklch\(0\.623 0\.214 259\.815\) 0px 0px 0px 3px inset/;
+    const focusRing = /(?:^|,\s*)oklch\(0\.769 0\.188 70\.08\) 0px 0px 0px 2px(?:,|$)/;
+    const inactiveBackground = 'rgba(0, 0, 0, 0)';
+    const noShadow = 'none';
+    const bookings = [
+      createMockBooking('1', 'Alice', 'Smith'),
+      createMockBooking('2', 'Bob', 'Jones'),
+    ];
 
     // Act
     render(BookingCheckboxGroup, {
@@ -725,7 +733,19 @@ describe('BookingCheckboxGroup', () => {
 
     // Assert
     const label = page.getByTestId('booking-checkbox-item');
-    await expect.element(label).toHaveClass('bg-blue-50');
+    const active = label.nth(0).element();
+    const activeStyle = getComputedStyle(active);
+    expect(activeStyle.backgroundColor).toBe(activeBackground);
+    expect(activeStyle.boxShadow).toMatch(activeInsetBorder);
+    // Act
+    active.focus();
+
+    // Assert
+    expect(getComputedStyle(active).boxShadow).toMatch(focusRing);
+    expect(getComputedStyle(active).boxShadow).toMatch(activeInsetBorder);
+    const inactiveStyle = getComputedStyle(label.nth(1).element());
+    expect(inactiveStyle.backgroundColor).toBe(inactiveBackground);
+    expect(inactiveStyle.boxShadow).toBe(noShadow);
   });
 
   it('shows loading spinner when booking is being saved', async () => {

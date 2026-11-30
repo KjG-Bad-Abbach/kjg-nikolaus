@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import TimeSlotGrid from './TimeSlotGrid.svelte';
@@ -671,6 +671,25 @@ describe('TimeSlotGrid', () => {
 
   it('TimeSlotGrid_SharedAssignmentsAndWork_Expect_UniqueCountsMembershipAndFocusedReveal', async () => {
     // Arrange
+    const activeBackground = 'oklch(0.97 0.014 254.604)';
+    const inactiveBackground = /(?:rgba\(0, 0, 0, 0\)|oklab\(0 0 0 \/ 0\))/;
+    const activeInsetBorder = /oklch\(0\.623 0\.214 259\.815\) 0px 0px 0px 3px inset/;
+    const focusRing = /(?:^|,\s*)oklch\(0\.769 0\.188 70\.08\) 0px 0px 0px 2px(?:,|$)/;
+    const noShadow = 'none';
+    function getRelativeBounds(
+      element: Element,
+      container: Element,
+    ): { left: number; top: number; width: number; height: number } {
+      const bounds = element.getBoundingClientRect();
+      const containerBounds = container.getBoundingClientRect();
+      return {
+        left: bounds.left - containerBounds.left,
+        top: bounds.top - containerBounds.top,
+        width: bounds.width,
+        height: bounds.height,
+      };
+    }
+
     const timeSlots = ['slot-1', 'slot-2', 'slot-3'].map((id, index) =>
       createMockTimeSlot(
         id,
@@ -712,6 +731,7 @@ describe('TimeSlotGrid', () => {
     await expect.element(teamless).toHaveTextContent(': 1');
     const remainingGroup = page.getByTestId('remaining-bookings');
     const teamlessGroup = page.getByTestId('teamless-bookings');
+    const remainingItem = remainingGroup.getByTestId('planning-work-item');
     await expect.element(remainingGroup).toHaveTextContent('Ohne zugewiesenen Zeitslot (1)');
     await expect.element(teamlessGroup).toHaveTextContent('Mit Zeitslot, ohne Team (1)');
     expect(remainingGroup.getByTestId('planning-work-item').all()).toHaveLength(1);
@@ -745,20 +765,37 @@ describe('TimeSlotGrid', () => {
         .element(cell.getByRole('checkbox', { name: 'Flagged Family', exact: true }))
         .not.toBeChecked();
     }
+    const remainingOccurrences = cells.slice(0, 2).map((cell) => {
+      const item = cell.getByRole('group', { name: 'Remaining Family', exact: true });
+      return {
+        item,
+        container: cell.element(),
+        bounds: getRelativeBounds(item.element(), cell.element()),
+      };
+    });
 
     // Act
-    await remaining.click();
+    const remainingBounds = getRelativeBounds(remainingItem.element(), remainingGroup.element());
+    remaining.element().focus();
+    await userEvent.keyboard('{Enter}');
 
     // Assert
     expect(document.activeElement?.getAttribute('data-booking-id')).toBe('remaining');
     expect(remainingGroup.element().contains(document.activeElement)).toBe(true);
-    await expect
-      .element(remainingGroup.getByTestId('planning-work-item'))
-      .toHaveClass('bg-blue-50');
-    for (const cell of cells.slice(0, 2)) {
+    const remainingStyle = getComputedStyle(remainingItem.element());
+    expect(remainingStyle.backgroundColor).toBe(activeBackground);
+    expect(remainingStyle.boxShadow).toMatch(activeInsetBorder);
+    expect(remainingStyle.boxShadow).toMatch(focusRing);
+    expect(getRelativeBounds(remainingItem.element(), remainingGroup.element())).toEqual(
+      remainingBounds,
+    );
+    for (const { item: occurrence, container, bounds } of remainingOccurrences) {
       await expect
-        .element(cell.getByRole('group', { name: 'Remaining Family', exact: true }))
-        .toHaveClass('bg-blue-50');
+        .poll(() => getComputedStyle(occurrence.element()).backgroundColor)
+        .toBe(activeBackground);
+      const style = getComputedStyle(occurrence.element());
+      expect(style.boxShadow).toMatch(activeInsetBorder);
+      expect(getRelativeBounds(occurrence.element(), container)).toEqual(bounds);
     }
 
     // Act
@@ -767,7 +804,19 @@ describe('TimeSlotGrid', () => {
     // Assert
     expect(document.activeElement?.getAttribute('data-booking-id')).toBe('flagged');
     expect(teamlessGroup.element().contains(document.activeElement)).toBe(true);
-    await expect.element(teamlessGroup.getByTestId('planning-work-item')).toHaveClass('bg-blue-50');
+    const inactiveStyle = getComputedStyle(remainingItem.element());
+    expect(inactiveStyle.backgroundColor).toMatch(inactiveBackground);
+    expect(inactiveStyle.boxShadow).toBe(noShadow);
+    for (const { item: occurrence } of remainingOccurrences) {
+      await expect
+        .poll(() => getComputedStyle(occurrence.element()).backgroundColor)
+        .toMatch(inactiveBackground);
+      expect(getComputedStyle(occurrence.element()).boxShadow).toBe(noShadow);
+    }
+    const focusedWorkItem = teamlessGroup.getByTestId('planning-work-item');
+    const focusedWorkStyle = getComputedStyle(focusedWorkItem.element());
+    expect(focusedWorkStyle.backgroundColor).toBe(activeBackground);
+    expect(focusedWorkStyle.boxShadow).toMatch(activeInsetBorder);
 
     // Act
     await teamlessGroup
@@ -777,11 +826,14 @@ describe('TimeSlotGrid', () => {
 
     // Assert
     expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('flagged');
-    for (const cell of cells.slice(0, 2)) {
-      await expect
-        .element(cell.getByRole('group', { name: 'Remaining Family', exact: true }))
-        .toHaveClass('bg-blue-50');
-    }
+    await expect
+      .poll(
+        () =>
+          getComputedStyle(
+            cells[0].getByRole('group', { name: 'Remaining Family', exact: true }).element(),
+          ).backgroundColor,
+      )
+      .toBe(activeBackground);
     onShowDetails.mockClear();
 
     // Act
@@ -791,21 +843,62 @@ describe('TimeSlotGrid', () => {
     expect(document.activeElement?.getAttribute('data-booking-id')).toBe('flagged');
 
     // Act
-    await optional.click();
+    await cells[1].getByRole('button', { name: 'Einklappen: Flagged Family', exact: true }).click();
+    const collapsedDisclosure = cells[1].getByRole('button', {
+      name: 'Aufklappen: Flagged Family',
+      exact: true,
+    });
+    const collapsedOccurrence = collapsedDisclosure
+      .element()
+      .closest<HTMLElement>('[role="group"]')!;
+    await userEvent.click(collapsedOccurrence);
+
+    // Assert
+    expect(getComputedStyle(collapsedOccurrence).boxShadow).toMatch(activeInsetBorder);
+    const supplementary = page.getByTestId('optional-bookings');
+    await supplementary
+      .getByText('Ohne Wunschzeit – optionale Buchungen (2)', { exact: true })
+      .click();
+    await expect.element(supplementary).toHaveAttribute('open');
+    await expect
+      .poll(() => getComputedStyle(collapsedOccurrence).backgroundColor)
+      .toBe(activeBackground);
+    const collapsedStyle = getComputedStyle(collapsedOccurrence);
+    expect(collapsedStyle.boxShadow).toMatch(activeInsetBorder);
+
+    // Act
     await cells[1]
       .getByRole('group', { name: 'Optional Assigned', exact: true })
       .getByTestId('booking-address')
       .click();
 
     // Assert
-    const supplementary = page.getByTestId('optional-bookings');
+    expect(getComputedStyle(collapsedOccurrence).boxShadow).toBe(noShadow);
     await expect.element(supplementary).toHaveAttribute('open');
     const optionalCopy = supplementary.getByTestId('optional-booking-item').all()[0];
-    await expect.element(optionalCopy).toHaveClass('bg-blue-50');
+    await expect
+      .poll(() => getComputedStyle(optionalCopy.element()).backgroundColor)
+      .toBe(activeBackground);
+    const optionalCopyStyle = getComputedStyle(optionalCopy.element());
+    expect(optionalCopyStyle.boxShadow).toMatch(activeInsetBorder);
     await expect
       .element(cells[1].getByRole('checkbox', { name: 'Optional Assigned', exact: true }))
       .toBeChecked();
     expect(onAssign).not.toHaveBeenCalled();
+
+    // Act
+    await flagged.click();
+
+    // Assert
+    await expect
+      .poll(() => getComputedStyle(optionalCopy.element()).backgroundColor)
+      .toMatch(inactiveBackground);
+    expect(getComputedStyle(optionalCopy.element()).boxShadow).toBe(noShadow);
+    expect(
+      getComputedStyle(
+        cells[1].getByRole('group', { name: 'Flagged Family', exact: true }).element(),
+      ).boxShadow,
+    ).toMatch(activeInsetBorder);
 
     // Act
     await optionalCopy

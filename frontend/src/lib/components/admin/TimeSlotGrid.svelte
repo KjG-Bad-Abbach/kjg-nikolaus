@@ -389,6 +389,8 @@
           tabindex="-1"
           class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-amber-500"
           class:bg-blue-50={activeBookingId === booking.documentId}
+          class:inset-ring-3={activeBookingId === booking.documentId}
+          class:inset-ring-blue-500={activeBookingId === booking.documentId}
           data-booking-id={booking.documentId}
           data-testid="planning-work-item"
           onclick={() => activateBooking(booking.documentId)}
