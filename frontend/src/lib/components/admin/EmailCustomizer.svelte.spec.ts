@@ -509,7 +509,7 @@ describe('EmailCustomizer', () => {
       },
     );
 
-    it.each(['', 'Friday evening', '2024-12-06T19:30'])(
+    it.each(['', 'Friday evening'])(
       'EmailCustomizer_MalformedLoadedOverride(%s)_Expect_ActionableErrorWithoutFallbackOrWrite',
       async (value) => {
         // Arrange

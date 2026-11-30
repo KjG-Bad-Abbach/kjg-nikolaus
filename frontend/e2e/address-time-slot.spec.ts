@@ -110,20 +110,12 @@ test.describe('Address & Time Slots', () => {
         booking.time_slots.map((slot) => (typeof slot === 'string' ? slot : slot.documentId)),
       (value) => expect(value).toContain(primarySlot),
     );
-  });
-
-  test('retains slot search and filtering after visiting Address', async ({ page }) => {
-    // Arrange
-    await registerScenario(page, createResumeScenario());
-    const wizard = new WizardPage(page);
-    await freezeDate(page);
-    await wizard.goto('?id=booking-existing');
-    await wizard.jumpToStep('time-slot');
-    const matchingSlot = page.getByTestId('qa-time-slot-slot-1');
-    const otherSlot = page.getByTestId('qa-time-slot-slot-2');
-    const searchQuery = await matchingSlot.innerText();
 
     // Act
+    await wizard.jumpToStep('time-slot');
+    const matchingSlot = page.getByTestId(`qa-time-slot-${existingSlot}`);
+    const otherSlot = page.getByTestId(`qa-time-slot-${primarySlot}`);
+    const searchQuery = await matchingSlot.innerText();
     await wizard.timeSlotStep().search(searchQuery);
     // Assert
     await expect(matchingSlot).toBeVisible();

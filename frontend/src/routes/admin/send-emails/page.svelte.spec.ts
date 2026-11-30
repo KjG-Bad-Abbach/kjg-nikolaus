@@ -764,6 +764,10 @@ describe('send emails search and status characterization', () => {
     await expect
       .element(page.getByText('0 von 0 Buchungen gefunden', { exact: true }))
       .toBeVisible();
+    await expect.element(page.getByText(/0.*ausgewählt/)).toBeVisible();
+    await expect.element(page.getByText('0 zugewiesen', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('0 mit Zeitslots', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('0 gesamt', { exact: true })).toBeVisible();
     await expect.element(page.getByText('Keine Buchungen gefunden', { exact: true })).toBeVisible();
     await expect
       .element(page.getByRole('button', { name: 'Alle sichtbaren auswählen' }))

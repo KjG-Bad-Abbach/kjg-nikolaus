@@ -89,43 +89,37 @@ test.describe('Contact Step', () => {
 test.describe('Public configured email zone notice', () => {
   test.use({ timezoneId: 'Europe/Berlin' });
 
-  for (const mailZone of ['Europe/Berlin', 'Europe/Paris', 'Asia/Tokyo']) {
-    test(`mail zone ${mailZone} preserves browser-local deadlines and booking creation`, async ({
-      page,
-    }) => {
-      // Arrange
-      const scenario = createBaseScenario();
-      scenario.config.time_zone = mailZone;
-      await registerScenario(page, scenario);
-      await freezeDate(page);
-      const wizard = new WizardPage(page);
+  test('mail zone Asia/Tokyo preserves browser-local deadlines and booking creation', async ({
+    page,
+  }) => {
+    // Arrange
+    const scenario = createBaseScenario();
+    scenario.config.time_zone = 'Asia/Tokyo';
+    await registerScenario(page, scenario);
+    await freezeDate(page);
+    const wizard = new WizardPage(page);
 
-      // Act
-      await wizard.goto();
-      await wizard.startWizard();
+    // Act
+    await wizard.goto();
+    await wizard.startWizard();
 
-      // Assert
-      const notice = page.getByTestId('time-zone-notice');
-      if (mailZone === 'Europe/Berlin') {
-        await expect(notice).toHaveCount(0);
-      } else {
-        await expect(notice).toHaveCount(1);
-        await expect(notice).toContainText('Europe/Berlin');
-        await expect(notice).toContainText(mailZone);
-      }
-      await expectDeadlinesEditable(page);
-      await expect(page.getByTestId('qa-deadline-final')).toContainText('23:00 Uhr');
+    // Assert
+    const notice = page.getByTestId('time-zone-notice');
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText('Europe/Berlin');
+    await expect(notice).toContainText(scenario.config.time_zone);
+    await expectDeadlinesEditable(page);
+    await expect(page.getByTestId('qa-deadline-final')).toContainText('23:00 Uhr');
 
-      // Act
-      await wizard.contactStep().fill(CONTACT);
-      await wizard.contactStep().submit();
+    // Act
+    await wizard.contactStep().fill(CONTACT);
+    await wizard.contactStep().submit();
 
-      // Assert
-      await wizard.contactStep().expectVerificationViewVisible();
-      const state = await new TestDataClient(page).getState();
-      expect(
-        Object.values(state.bookings).map(({ contact_person }) => contact_person.email),
-      ).toEqual([CONTACT.email]);
-    });
-  }
+    // Assert
+    await wizard.contactStep().expectVerificationViewVisible();
+    const state = await new TestDataClient(page).getState();
+    expect(Object.values(state.bookings).map(({ contact_person }) => contact_person.email)).toEqual(
+      [CONTACT.email],
+    );
+  });
 });

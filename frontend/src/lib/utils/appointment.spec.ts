@@ -796,4 +796,46 @@ describe('browser allocation intent', () => {
     expect(candidate.confirmation?.assigned_team).toEqual(team);
     expect(candidate.confirmation?.assigned_time_slot).toEqual(slot);
   });
+
+  const subMinuteSlotStart = '2026-12-06T17:00:42.250Z';
+  const subMinuteSlotDate = new Date(subMinuteSlotStart);
+
+  it.each([
+    ['NoOverrideAndNewClock', '2026-12-06T17:00:00Z', null, { hour_h: 20, minute_min: 15 }],
+    [
+      'NextDayOverrideAndOriginalClock',
+      subMinuteSlotStart,
+      '2026-12-07T18:23:14.125Z',
+      { hour_h: subMinuteSlotDate.getHours(), minute_min: subMinuteSlotDate.getMinutes() },
+    ],
+  ] as const)(
+    'PlanningTimeOverride_%s_Expect_EffectiveLocalDateAndEditedMinutePrecision',
+    (_, originalStart, savedOverride, { hour_h, minute_min }) => {
+      // Arrange
+      const booking = assignedBooking(false, savedOverride);
+      booking.confirmation!.assigned_time_slot = {
+        ...slot,
+        start: originalStart,
+        end: '2026-12-06T17:30:00Z',
+      };
+      const effective = new Date(savedOverride ?? originalStart);
+      const clockTime = [hour_h, minute_min].map((part) => String(part).padStart(2, '0')).join(':');
+
+      // Act
+      const override = planningTimeOverride(booking, clockTime);
+
+      // Assert
+      const edited = new Date(override!);
+      expect([edited.getFullYear(), edited.getMonth(), edited.getDate()]).toEqual([
+        effective.getFullYear(),
+        effective.getMonth(),
+        effective.getDate(),
+      ]);
+      expect(edited.getHours()).toBe(hour_h);
+      expect(edited.getMinutes()).toBe(minute_min);
+      expect(edited.getSeconds()).toBe(0);
+      expect(edited.getMilliseconds()).toBe(0);
+      expect(override).toBe(edited.toISOString());
+    },
+  );
 });

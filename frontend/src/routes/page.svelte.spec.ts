@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser';
+import { cdp, page } from 'vitest/browser';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import Page from './+page.svelte';
@@ -102,6 +102,60 @@ describe('/+page.svelte', () => {
       await expect.element(page.getByTestId('qa-contact-first-name')).toHaveValue('Alex');
       await expect.element(page.getByTestId('qa-contact-submit')).toBeEnabled();
       expect(sendRequest).toHaveBeenCalledExactlyOnceWith({ url: '/api/config?populate=*' });
+    },
+  );
+
+  it.each([
+    ['Europe/Berlin', false],
+    ['Europe/Paris', true],
+    ['Asia/Tokyo', true],
+  ] as const)(
+    'ZoneNotice_BerlinBrowserConfiguredBerlinParisTokyo_Expect_IdentityBasedNoticeAndLocalDeadline(%s)',
+    async (mailZone, notice) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      const initialTime_ms = Date.parse('2030-11-01T12:00:00Z');
+      vi.setSystemTime(initialTime_ms);
+      const deadline = new SvelteDate('2030-12-01T22:00:00Z');
+      // Native Date formatting must use Berlin too, not just zone detection.
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' });
+      try {
+        render(Page, { data: pageData });
+        await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+
+        // Act
+        optionsStore.update({
+          time_zone: mailZone,
+          route_planning_deadline: deadline,
+          final_deadline: deadline,
+        });
+
+        // Assert
+        expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('Europe/Berlin');
+        expect(deadline.getHours()).toBe(23);
+        expect(deadline.getTimezoneOffset()).toBe(-60);
+        expect(Date.now()).toBeLessThan(deadline.getTime());
+        const zoneNotice = page.getByTestId('time-zone-notice');
+        if (notice) {
+          await expect.element(zoneNotice).toHaveTextContent('Europe/Berlin');
+          await expect.element(zoneNotice).toHaveTextContent(mailZone);
+        } else {
+          await expect.element(zoneNotice).not.toBeInTheDocument();
+        }
+        for (const testId of ['qa-deadline-route-planning', 'qa-deadline-final']) {
+          await expect.element(page.getByTestId(testId)).toHaveTextContent('23:00 Uhr');
+          await expect.element(page.getByTestId(testId)).not.toHaveClass(/line-through/);
+        }
+        await page.getByTestId('qa-contact-first-name').fill('Alex');
+        await expect.element(page.getByTestId('qa-contact-first-name')).toHaveValue('Alex');
+        await expect
+          .element(page.getByTestId('qa-contact-first-name'))
+          .not.toHaveAttribute('readonly');
+        await expect.element(page.getByTestId('qa-contact-submit')).toBeEnabled();
+        expect(sendRequest).toHaveBeenCalledExactlyOnceWith({ url: '/api/config?populate=*' });
+      } finally {
+        await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' });
+      }
     },
   );
 
@@ -255,6 +309,89 @@ describe('/+page.svelte', () => {
     // Assert
     await expect.element(page.getByText('Current slot', { exact: true })).toBeVisible();
     await expect.element(page.getByText('Saved slot', { exact: true })).not.toBeInTheDocument();
+  });
+
+  it('TimeSlotSearch_AddressRoundTrip_Expect_QueryAndFilteredRowsRetained', async () => {
+    // Arrange
+    const timeSlots = [
+      {
+        id: 1,
+        documentId: 'slot-1',
+        start: '2099-12-05T17:00:00Z',
+        end: '2099-12-05T18:00:00Z',
+        available_reservations: 2,
+      },
+      {
+        id: 2,
+        documentId: 'slot-2',
+        start: '2099-12-06T19:00:00Z',
+        end: '2099-12-06T20:00:00Z',
+        available_reservations: 2,
+      },
+    ];
+    const savedBooking = {
+      ...bookingStore.booking,
+      documentId: 'saved-booking',
+      contact_person: {
+        first_name: 'Alex',
+        last_name: 'Example',
+        email: 'alex@example.com',
+        phone_number: '+49 123 456789',
+      },
+      location: {
+        street: 'Main Street',
+        house_number: '1',
+        zip_code: '93077',
+        place: 'Bad Abbach',
+      },
+      present_location: 'Behind the garage',
+      time_slots: [timeSlots[0]],
+    };
+    const configuredResponse = vi.mocked(sendRequest).getMockImplementation()!;
+    vi.mocked(sendRequest)
+      .mockImplementationOnce(configuredResponse)
+      .mockResolvedValueOnce({ data: savedBooking })
+      .mockResolvedValue({ data: timeSlots });
+    const originalUrl = window.location.href;
+    const resumeUrl = new URL(originalUrl);
+    resumeUrl.searchParams.set('id', savedBooking.documentId);
+    window.history.replaceState(window.history.state, '', resumeUrl);
+    try {
+      render(Page, { data: pageData });
+      await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
+      optionsStore.update({ show_search_for_time_slots: true });
+      const matchingSlot = page.getByTestId('qa-time-slot-slot-1');
+      const otherSlot = page.getByTestId('qa-time-slot-slot-2');
+      await expect.element(matchingSlot).toBeVisible();
+      await expect.element(otherSlot).toBeVisible();
+      const searchQuery = matchingSlot.element().textContent!.trim();
+
+      // Act
+      await page.getByTestId('qa-time-slot-search').fill(searchQuery);
+
+      // Assert
+      await expect.element(matchingSlot).toBeVisible();
+      await expect.element(otherSlot).not.toBeInTheDocument();
+
+      // Act
+      await page.getByTestId('qa-step-address').click();
+      await expect.element(page.getByTestId('qa-address-form')).toBeVisible();
+      await expect.element(page.getByTestId('qa-time-slot-form')).not.toBeInTheDocument();
+      await page.getByTestId('qa-step-time-slot').click();
+
+      // Assert
+      await expect.element(page.getByTestId('qa-time-slot-search')).toHaveValue(searchQuery);
+      await expect.element(matchingSlot).toBeVisible();
+      await expect.element(otherSlot).not.toBeInTheDocument();
+      await expect.element(matchingSlot.getByRole('checkbox')).toBeChecked();
+      expect(bookingStore.selectedTimeSlotIds).toEqual(['slot-1']);
+      expect(
+        bookingStore.bookingLoadedFromDatabase.time_slots.map((slot) => slot.documentId),
+      ).toEqual(['slot-1']);
+      expect(bookingStore.hasChanges()).toBe(false);
+    } finally {
+      window.history.replaceState(window.history.state, '', originalUrl);
+    }
   });
 
   it.each([
