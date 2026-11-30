@@ -235,3 +235,85 @@ As an administrator I want to configure email timezones beyond the initial 20 so
 - Add focused regression coverage for the reproduced failure, including concurrent requests only if relevant to its cause.
 - Restore the ten-minute access-token lifetime and matching frontend cookie limit after verifying the fix.
 - Retain the existing 24-hour refresh inactivity and seven-day absolute session limits unless separately approved.
+
+<a id="fu-012"></a>
+
+# Bug Description
+
+- **FU-012 — Describe recorded confirmation sending, not receipt**
+- **Former backlog ID:** B001.
+- **Status:** Open; pre-existing, separate from task 0012.
+- **Source:** [Task 0012 final review](0012-admin-overview-workflow-and-language.md), finding O001.
+- **Location:** `frontend/src/routes/admin/assign-slots/+page.svelte`, assignment-change approval warning.
+
+## Steps to reproduce
+
+- Read the assignment-change approval warning for a booking with `confirmation_sent` set.
+
+## Faulty behaviour
+
+- The warning claims that a confirmation email was received; its trigger only checks recorded sending.
+
+## Expected behaviour
+
+- Describe sending in the first sentence, matching the email wizard.
+- Preserve approval and successful-save reset behavior.
+- Verify the displayed warning and existing cancel/approve cases.
+
+<a id="fu-013"></a>
+
+# Task Description
+
+- **FU-013 — Document assignment-page ownership of autosave feedback**
+- **Former backlog ID:** B002.
+- **Status:** Open; pre-existing, separate from task 0012.
+- **Source:** [Task 0012 final review](0012-admin-overview-workflow-and-language.md), finding O002.
+
+As a maintainer I want the component-hierarchy diagram to show the assignment page owning autosave feedback so that it matches the rendered interface.
+
+## Acceptance criteria
+
+- **Given:** The diagram in `tasks/05-SPEC-admin-booking-management.md` places `AutoSaveIndicator` under `TimeSlotGrid`, while the assignment page renders it outside the gated grid.
+  - **When:** The diagram is corrected.
+  - **Then:** The edge is `AssignSlots --> AutoSaveIndicator`, verified against the assignment page, with no runtime changes.
+
+<a id="fu-014"></a>
+
+# Bug Description
+
+- **FU-014 — Accept nullable device IDs in native session listings**
+- **Former backlog ID:** B004.
+- **Status:** Open; pre-existing, separate from task 0014.
+- **Location:** `frontend/src/lib/server/adminAuth.ts`, native session-list validation.
+
+## Steps to reproduce
+
+- A synthetic native login without optional `deviceId` created a valid session with `deviceId: null`.
+- A subsequent portal login rejected the whole session listing despite successful authentication and a valid current session.
+- Logout confirmation also failed validation.
+
+## Faulty behaviour
+
+- Native session-list validation rejects a valid nullable device ID.
+
+## Expected behaviour
+
+- Accept the native nullable field while preserving current-session, identity, expiry and revocation checks.
+- Cover a null-device sibling session during portal login and logout without weakening authorization.
+
+<a id="fu-015"></a>
+
+# Task Description
+
+- **FU-015 — Verify observable cell forwarding behavior**
+- **Former backlog ID:** B005.
+- **Status:** Open; pre-existing, separate from task 0016; not an introduced release blocker.
+- **Source:** [Task 0016 independent release review](0016-compact-admin-planning-release.md), finding O001.
+
+As a maintainer I want the two prop-forwarding cases to verify observable behavior so that broken forwarding fails the tests.
+
+## Acceptance criteria
+
+- **Given:** Both cases in `frontend/src/lib/components/admin/TimeSlotCell.svelte.spec.ts` assert only child-group presence, while existing grid/page coverage protects important forwarding behavior.
+  - **When:** Their assertions are strengthened.
+  - **Then:** Both cases remain and verify visible assignment, loading/hover outcomes and an `onAssign` call carrying the document slot ID.

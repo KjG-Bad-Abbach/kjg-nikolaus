@@ -128,5 +128,5 @@ Record manual checks and unverified behavior.
 - Plan 1 is a prerequisite; do not duplicate unfinished appointment or team rules here.
 - Newly introduced parent fields must be added to handoff coverage when their schema changes.
 - Downloads contain full family and child information; the export control makes that data scope clear.
-- Full consistency when administrators use different browser zones is deferred to [FU-009](follow-ups.md#fu-009); export labels its display zone without changing saved instants or team labels.
+- [x] Follow-up handoff complete: cross-device timezone consistency moved to [FU-009](follow-ups.md#fu-009) and remains deferred there; export labels its display zone without changing saved instants or team labels.
 - Existing multi-admin last-write-wins behavior remains; export is a current read, not a locked multi-request database snapshot.

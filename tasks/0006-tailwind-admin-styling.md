@@ -62,3 +62,4 @@ flowchart LR
 - Final source/test hashes match the inputs used by the full suite; no backend or domain behavior changes, software acquisition, commits, pushes or deployment.
 - Native validation screenshot intermittency from task 0005 remains a known verification risk; retain failure evidence if it recurs.
 - Production release gates and accepted FU-001 deferral remain unchanged.
+- [x] Follow-up handoff complete: [FU-006–FU-008](follow-ups.md) own Firefox enablement and backend testing/coverage work; implementation remains open there.

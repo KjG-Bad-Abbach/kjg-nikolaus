@@ -97,7 +97,9 @@ No production-code, E2E assertion, skip or baseline changes invalidated the reta
 The full frontend unit command passed 3,074 tests across 99 files, including the browser/Node blob merge and unchanged coverage gates.
 Coverage was 98.91% statements, 96.12% branches, 99.59% functions and 99.49% lines.
 Full frontend formatting, lint and typecheck passed with no formatter changes or diagnostics; application builds passed.
-Independent review found no introduced defects; the pre-existing cell-forwarding test concern is recorded separately as B005 in the [backlog](backlog.md#b005-verify-observable-cell-forwarding-behavior).
+Independent review found no introduced defects.
+
+- [x] Follow-up handoff complete: the pre-existing cell-forwarding test concern moved to [FU-015](follow-ups.md#fu-015) (B005); the test improvement remains open there.
 
 ## Technical details
 
@@ -123,5 +125,6 @@ Independent review found no introduced defects; the pre-existing cell-forwarding
 ## Notes / risks / open questions
 
 - PostgreSQL rollout, deployed HTTPS/proxy behavior and real SMTP delivery require separate verification; local fixtures and captured JSON mail do not establish them.
-- Existing Firefox skips and separately tracked B003/B004 remain outside this change unless a demonstrated blocker requires a user decision.
+- Existing Firefox skips and [FU-014](follow-ups.md#fu-014) (B004) remain outside this change unless a demonstrated blocker requires a user decision.
+- [x] B003 is resolved by [task 0018](0018-stable-schema-preservation-comparison.md).
 - The temporary access window does not extend already-issued tokens or prove refresh correctness.
