@@ -204,6 +204,137 @@ describe('TimeSlotGrid', () => {
     }
   });
 
+  it.each([
+    ['BookingEditsDisabled', false, true],
+    ['TeamEditsDisabled', true, false],
+    ['AllEditsDisabled', false, false],
+    ['AllEditsEnabled', true, true],
+  ] as const)(
+    'TimeSlotGrid_ExpandDailyTeamVisits%s_Expect_SelectedDayAndTeamOnlyRoutesWithoutMutations',
+    async (_, canEdit, canEditTeams) => {
+      // Arrange
+      const timeSlot = createMockTimeSlot(
+        'slot',
+        '2026-12-06T18:00:00Z',
+        '2026-12-06T18:30:00Z',
+        3,
+      );
+      const laterTimeSlot = createMockTimeSlot(
+        'slot-later',
+        '2026-12-06T19:00:00Z',
+        '2026-12-06T19:30:00Z',
+        3,
+      );
+      const teams = [
+        { documentId: 'team-north', name: 'North', date: '2026-12-06' },
+        { documentId: 'team-south', name: 'South', date: '2026-12-06' },
+        { documentId: 'team-tomorrow', name: 'Tomorrow', date: '2026-12-07' },
+      ];
+      const routeBookings = teams.slice(0, 2).map((team) => ({
+        ...createMockBooking(`booking-${team.documentId}`, team.name, 'Family', [
+          'slot',
+          'slot-later',
+        ]),
+        confirmation: {
+          id: `confirmation-${team.documentId}`,
+          assigned_time_slot: timeSlot,
+          assigned_team: team,
+          confirmation_sent: false,
+        },
+      }));
+      const callbacks = {
+        onAssign: vi.fn(),
+        onAssignTeam: vi.fn(),
+        onTimeEdit: vi.fn(),
+        onCapacityOverride: vi.fn(),
+        onCreateTeam: vi.fn(),
+        onTeamName: vi.fn(),
+        onDeleteTeam: vi.fn(),
+        onRetryTeam: vi.fn(),
+        onRestoreTeam: vi.fn(),
+      };
+      render(TimeSlotGrid, {
+        ...schedulingProps,
+        ...callbacks,
+        timeSlots: [timeSlot, laterTimeSlot],
+        teams,
+        bookings: [...routeBookings, createMockBooking('optional', 'Optional', 'Family', [])],
+        assignments: new Map(routeBookings.map((booking) => [booking.documentId, 'slot'])),
+        loadingBookings: new Set<string>(),
+        canEdit,
+        canEditTeams,
+        onShowDetails: vi.fn(),
+      });
+      const dayGroups = page.getByTestId('day-group').all();
+      const selectedDay = dayGroups.find(
+        (group) => group.element().getAttribute('data-date') === '2026-12-06',
+      )!;
+      const teamOnlyDay = dayGroups.find(
+        (group) => group.element().getAttribute('data-date') === '2026-12-07',
+      )!;
+      const selectedRoutes = selectedDay.getByTestId('team-route').all();
+      const teamOnlyRoute = teamOnlyDay.getByTestId('team-route');
+      const optionalBookings = page.getByTestId('optional-bookings');
+      const laterSlot = page
+        .getByTestId('time-slot-cell')
+        .all()
+        .find((cell) => cell.element().getAttribute('data-slot-id') === 'slot-later')!;
+      const northBookingDisclosure = laterSlot.getByRole('button', {
+        name: /^(Aufklappen|Einklappen): North Family$/,
+      });
+
+      // Assert
+      expect(selectedRoutes).toHaveLength(2);
+      await expect
+        .element(selectedDay.getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' }))
+        .toBeEnabled();
+      await expect
+        .element(teamOnlyDay.getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-07' }))
+        .toBeEnabled();
+
+      // Act
+      await selectedDay
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' })
+        .click();
+
+      // Assert
+      for (const route of selectedRoutes) await expect.element(route).toHaveAttribute('open');
+      await expect.element(teamOnlyRoute).not.toHaveAttribute('open');
+      await expect.element(optionalBookings).not.toHaveAttribute('open');
+      await expect.element(northBookingDisclosure).toHaveAttribute('aria-expanded', 'false');
+
+      // Act
+      await optionalBookings.getByText('Ohne Wunschzeit – optionale Buchungen (1)').click();
+      await northBookingDisclosure.click();
+      await selectedRoutes[0].getByText('Besuche: 1', { exact: true }).click();
+
+      // Assert
+      await expect.element(selectedRoutes[0]).not.toHaveAttribute('open');
+      await expect.element(optionalBookings).toHaveAttribute('open');
+      await expect.element(northBookingDisclosure).toHaveAttribute('aria-expanded', 'true');
+
+      // Act
+      await selectedDay
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' })
+        .click();
+
+      // Assert
+      for (const route of selectedRoutes) await expect.element(route).toHaveAttribute('open');
+      await expect.element(teamOnlyRoute).not.toHaveAttribute('open');
+      await expect.element(optionalBookings).toHaveAttribute('open');
+      await expect.element(northBookingDisclosure).toHaveAttribute('aria-expanded', 'true');
+
+      // Act
+      await teamOnlyDay
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-07' })
+        .click();
+
+      // Assert
+      await expect.element(teamOnlyRoute).toHaveAttribute('open');
+      for (const callback of Object.values(callbacks)) expect(callback).not.toHaveBeenCalled();
+    },
+  );
+
   it('TimeSlotGrid_TeamSelection_Expect_ChronologicalNativeGroupsUniqueSavedCountsAndRowIdentity', async () => {
     // Arrange
     useBrowserTimeZone('America/Los_Angeles');
