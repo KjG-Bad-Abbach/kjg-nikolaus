@@ -355,12 +355,7 @@
               </label>
             {/if}
           </div>
-          <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
-            {#if isFilled(booking.additional_notes)}
-              <span class="text-xs font-medium text-amber-800" data-testid="booking-notes-cue">
-                Hinweise vorhanden
-              </span>
-            {/if}
+          <div class="mt-1 flex flex-wrap items-center gap-2">
             <button
               type="button"
               class="text-blue-700 underline hover:text-blue-900"
@@ -369,6 +364,11 @@
             >
               Details
             </button>
+            {#if isFilled(booking.additional_notes)}
+              <span class="text-xs font-medium text-amber-800" data-testid="booking-notes-cue">
+                Hinweise vorhanden
+              </span>
+            {/if}
           </div>
         {/if}
       </div>
