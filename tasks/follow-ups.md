@@ -317,3 +317,37 @@ As a maintainer I want the two prop-forwarding cases to verify observable behavi
 - **Given:** Both cases in `frontend/src/lib/components/admin/TimeSlotCell.svelte.spec.ts` assert only child-group presence, while existing grid/page coverage protects important forwarding behavior.
   - **When:** Their assertions are strengthened.
   - **Then:** Both cases remain and verify visible assignment, loading/hover outcomes and an `onAssign` call carrying the document slot ID.
+
+<a id="fu-016"></a>
+
+# Task Description
+
+- **FU-016 — Separate follow-up for previously confirmed bookings without a slot**
+- **Status:** Requested follow-up; implementation pending.
+- **Source:** [Confirmation eligibility](../frontend/src/lib/stores/derivedBookingStores.svelte.ts), [assignment changes](../backend/src/api/booking-confirmation/services/assignment.ts) and [confirmation dispatch](../backend/src/api/booking-confirmation/services/booking-confirmation.ts).
+
+As an administrator I want separate attention for bookings whose previously emailed timeslot is no longer assigned so that parents are notified without mixing these notices into ordinary confirmation batches.
+
+## Acceptance criteria
+
+- **Given:** A timeslot confirmation was sent to the parents.
+  - **When:** The booking no longer has an assigned timeslot.
+  - **Then:** A distinct, actionable admin indication persists across reloads until the required parent notification is sent or a timeslot is reassigned.
+- **Given:** A booking needs an unassigned notification.
+  - **When:** Administrators prepare or send an ordinary confirmation batch.
+  - **Then:** That notification is excluded; it requires separate admin review and an explicit send action explaining that no timeslot is currently assigned.
+- **Given:** A booking has never had a timeslot confirmation sent.
+  - **When:** It has no assigned timeslot.
+  - **Then:** It is not classified as a previously confirmed booking needing an unassigned notification.
+- **Given:** The last confirmation sent to parents and its confirmed appointment.
+  - **When:** Administrators edit the booking or its assignment.
+  - **Then:** Those recorded sent details remain unchanged; only a successfully recorded send updates them, preserving existing uncertain-delivery safeguards.
+- **Given:** An unassigned notification was successfully recorded as sent.
+  - **When:** The booking remains unassigned and the page reloads.
+  - **Then:** The resolved notification is not shown as pending again.
+
+## Notes / risks / open questions
+
+- The current `confirmation_sent` flag resets on family-visible edits; eligibility also requires an assigned slot, so neither preserves the required last-sent state alone.
+- Evaluate storing both when the last confirmation was sent and which appointment timestamp it confirmed; a send timestamp alone does not identify the appointment communicated to parents.
+- [NEEDS CLARIFICATION] Define treatment of existing bookings without recorded last-sent details; do not infer a confirmed appointment from the current edited assignment.
