@@ -16,14 +16,14 @@
    *   {allowCapacityOverride}
    *   {onCapacityOverride}
    *   {canEdit}
-   *   hoveredBookingId={hoveredId}
+   *   activeBookingId={activeId}
    *   onAssign={handleAssign}
    *   {onTimeEdit}
    *   {teams}
    *   {teamCounts}
    *   {onAssignTeam}
    *   onShowDetails={handleShowDetails}
-   *   onHoverChange={handleHover}
+   *   onActivateBooking={activateBooking}
    * />
    * ```
    */
@@ -56,8 +56,8 @@
     onCapacityOverride: (slotId: string, enabled: boolean) => void;
     /** Whether assignment controls are enabled */
     canEdit: boolean;
-    /** Currently hovered booking ID */
-    hoveredBookingId?: string | null;
+    /** Currently active booking ID */
+    activeBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
     onAssignTeam: (bookingId: string, timeSlotId: string | null, teamId: string | null) => void;
@@ -69,8 +69,8 @@
     ) => void;
     /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;
-    /** Callback when hover state changes */
-    onHoverChange: (bookingId: string | null) => void;
+    /** Callback when a booking activates */
+    onActivateBooking: (bookingId: string) => void;
   }
 
   let {
@@ -87,12 +87,12 @@
     allowCapacityOverride,
     onCapacityOverride,
     canEdit,
-    hoveredBookingId = null,
+    activeBookingId = null,
     onAssign,
     onAssignTeam,
     onTimeEdit,
     onShowDetails,
-    onHoverChange,
+    onActivateBooking,
   }: Props = $props();
 
   // Format time slot label
@@ -135,11 +135,11 @@
     {allowCapacityOverride}
     {onCapacityOverride}
     {canEdit}
-    {hoveredBookingId}
+    {activeBookingId}
     {onAssign}
     {onAssignTeam}
     {onTimeEdit}
     {onShowDetails}
-    {onHoverChange}
+    {onActivateBooking}
   />
 </div>

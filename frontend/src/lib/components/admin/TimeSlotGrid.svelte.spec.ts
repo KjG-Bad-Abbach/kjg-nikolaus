@@ -621,6 +621,14 @@ describe('TimeSlotGrid', () => {
     // Assert
     expect(document.activeElement?.getAttribute('data-booking-id')).toBe('remaining');
     expect(remainingGroup.element().contains(document.activeElement)).toBe(true);
+    await expect
+      .element(remainingGroup.getByTestId('planning-work-item'))
+      .toHaveClass('bg-blue-50');
+    for (const cell of cells.slice(0, 2)) {
+      await expect
+        .element(cell.getByRole('group', { name: 'Remaining Family', exact: true }))
+        .toHaveClass('bg-blue-50');
+    }
 
     // Act
     await teamless.click();
@@ -628,12 +636,13 @@ describe('TimeSlotGrid', () => {
     // Assert
     expect(document.activeElement?.getAttribute('data-booking-id')).toBe('flagged');
     expect(teamlessGroup.element().contains(document.activeElement)).toBe(true);
+    await expect.element(teamlessGroup.getByTestId('planning-work-item')).toHaveClass('bg-blue-50');
 
     // Act
     await teamlessGroup
       .getByRole('button', { name: 'Details: Flagged Family', exact: true })
       .click();
-    await remainingGroup.getByTestId('planning-work-item').hover();
+    await remainingGroup.getByTestId('planning-work-item').getByText('Remaining Family').click();
 
     // Assert
     expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('flagged');
@@ -652,7 +661,10 @@ describe('TimeSlotGrid', () => {
 
     // Act
     await optional.click();
-    await cells[1].getByRole('group', { name: 'Optional Assigned', exact: true }).hover();
+    await cells[1]
+      .getByRole('group', { name: 'Optional Assigned', exact: true })
+      .getByTestId('booking-address')
+      .click();
 
     // Assert
     const supplementary = page.getByTestId('optional-bookings');
@@ -852,7 +864,7 @@ describe('TimeSlotGrid', () => {
 
     // Assert
     await expect.element(cells[1].getByTestId('booking-checkbox')).not.toBeDisabled();
-    await cells[1].getByTestId('booking-checkbox-item').hover();
+    await cells[1].getByTestId('booking-address').click();
     for (const item of aliceItems) {
       await expect.element(item).toHaveClass('bg-blue-50');
     }
@@ -874,7 +886,7 @@ describe('TimeSlotGrid', () => {
         cell
           .getByRole('checkbox', { name: 'Alice Smith' })
           .element()
-          .closest('label')
+          .closest('[data-booking-id]')
           ?.querySelector('svg.animate-spin'),
       ).toBeInTheDocument();
     }
@@ -1171,7 +1183,7 @@ describe('TimeSlotGrid', () => {
     await expect.element(checkbox).toBeChecked();
     await expect.element(checkbox).not.toBeDisabled();
     expect(
-      checkbox.element().closest('label')?.querySelector('svg.animate-spin'),
+      checkbox.element().closest('[data-booking-id]')?.querySelector('svg.animate-spin'),
     ).toBeInTheDocument();
   });
 
@@ -1389,7 +1401,7 @@ describe('TimeSlotGrid', () => {
     expect(items).toHaveLength(1);
   });
 
-  it('TimeSlotGrid_HoverSharedBooking_Expect_HighlightAllOccurrencesUntilLeave', async () => {
+  it('TimeSlotGrid_ActivateSharedBooking_Expect_PersistentHighlightWithoutHoverActivation', async () => {
     // Arrange
     const timeSlots = [
       createMockTimeSlot('slot-1', '2024-12-05T19:00:00+01:00', '2024-12-05T19:30:00+01:00', 3),
@@ -1415,11 +1427,23 @@ describe('TimeSlotGrid', () => {
 
     // Assert
     for (const item of items) {
+      await expect.element(item).not.toHaveClass('bg-blue-50');
+    }
+
+    // Act
+    await items[0].getByTestId('booking-address').click();
+
+    // Assert
+    for (const item of items) {
       await expect.element(item).toHaveClass('bg-blue-50');
     }
+
+    // Act
     await page.getByTestId('day-label').hover();
+
+    // Assert
     for (const item of items) {
-      await expect.element(item).not.toHaveClass('bg-blue-50');
+      await expect.element(item).toHaveClass('bg-blue-50');
     }
   });
 

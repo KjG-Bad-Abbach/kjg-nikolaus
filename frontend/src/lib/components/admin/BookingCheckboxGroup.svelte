@@ -15,14 +15,14 @@
    *   {allowCapacityOverride}
    *   {onCapacityOverride}
    *   {canEdit}
-   *   hoveredBookingId={hoveredId}
+   *   activeBookingId={activeId}
    *   onAssign={handleAssign}
    *   {onTimeEdit}
    *   {teams}
    *   {teamCounts}
    *   {onAssignTeam}
    *   onShowDetails={handleShowDetails}
-   *   onHoverChange={handleHover}
+   *   onActivateBooking={activateBooking}
    * />
    * ```
    */
@@ -64,8 +64,8 @@
     onCapacityOverride: (slotId: string, enabled: boolean) => void;
     /** Whether assignment controls are enabled */
     canEdit: boolean;
-    /** Currently hovered booking ID */
-    hoveredBookingId?: string | null;
+    /** Currently active booking ID */
+    activeBookingId?: string | null;
     /** Callback when assignment changes */
     onAssign: (bookingId: string, timeSlotId: string | null) => void;
     onAssignTeam: (bookingId: string, timeSlotId: string | null, teamId: string | null) => void;
@@ -77,8 +77,8 @@
     ) => void;
     /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;
-    /** Callback when hover state changes */
-    onHoverChange: (bookingId: string | null) => void;
+    /** Callback when a booking activates */
+    onActivateBooking: (bookingId: string) => void;
   }
 
   let {
@@ -94,12 +94,12 @@
     allowCapacityOverride,
     onCapacityOverride,
     canEdit,
-    hoveredBookingId = null,
+    activeBookingId = null,
     onAssign,
     onAssignTeam,
     onTimeEdit,
     onShowDetails,
-    onHoverChange,
+    onActivateBooking,
   }: Props = $props();
 
   const expandedBookings = new SvelteSet<string>();
@@ -157,22 +157,23 @@
   }
 </script>
 
-{#snippet bookingIdentity(booking: AdminBooking, isElsewhere: boolean, isLoading: boolean)}
-  <span class="flex min-w-0 flex-1 items-center gap-2">
-    <span
-      class="min-w-0 flex-1 truncate"
-      class:line-through={isElsewhere}
-      title={getBookingName(booking)}
-    >
-      {getBookingName(booking)}
-    </span>
-    <span
-      class="min-w-0 flex-1 truncate text-right text-xs"
-      title={formatBookingAddress(booking.location)}
-      data-testid="booking-address"
-    >
-      {formatBookingAddress(booking.location)}
-    </span>
+{#snippet bookingName(booking: AdminBooking, isElsewhere: boolean)}
+  <span
+    class="min-w-0 flex-1 truncate"
+    class:line-through={isElsewhere}
+    title={getBookingName(booking)}
+  >
+    {getBookingName(booking)}
+  </span>
+{/snippet}
+
+{#snippet bookingAddress(booking: AdminBooking, isLoading: boolean)}
+  <span
+    class="min-w-0 flex-1 truncate text-right text-xs"
+    title={formatBookingAddress(booking.location)}
+    data-testid="booking-address"
+  >
+    {formatBookingAddress(booking.location)}
   </span>
   {#if isLoading}
     <svg
@@ -202,7 +203,7 @@
       {@const isElsewhere = isAssignedElsewhere(bookingId)}
       {@const isCollapsed = isElsewhere && !expandedBookings.has(bookingId)}
       {@const isLoading = loadingBookings.has(bookingId)}
-      {@const isHovered = hoveredBookingId === bookingId}
+      {@const isActive = activeBookingId === bookingId}
       {@const isDisabled = isCheckboxDisabled(bookingId)}
       {@const input = schedulingInputs.get(bookingId)}
       {@const confirmation = booking.confirmation}
@@ -210,37 +211,41 @@
       {#if timeSlotId !== null && index > 0}
         <hr class="mx-auto w-3/4 border-gray-200" />
       {/if}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Row activation is also provided by descendant focus and programmatic row focus; retain native child controls.) -->
       <div
         role="group"
         tabindex="-1"
         aria-label={getBookingName(booking)}
         class="min-w-0 rounded px-2 py-1 text-sm transition-colors focus:ring-2 focus:ring-amber-500"
-        class:bg-blue-50={isHovered}
+        class:bg-blue-50={isActive}
         class:text-gray-400={isElsewhere && !isAssigned}
         class:opacity-50={isLoading}
         data-testid={timeSlotId === null ? 'optional-booking-item' : 'booking-checkbox-item'}
         data-booking-id={bookingId}
-        onmouseenter={() => onHoverChange(bookingId)}
-        onmouseleave={() => onHoverChange(null)}
+        onclick={() => onActivateBooking(bookingId)}
+        onfocusin={() => onActivateBooking(bookingId)}
       >
         <div class="flex min-w-0 items-center gap-2">
           {#if timeSlotId !== null && !isCollapsed}
-            <label class="flex min-w-0 flex-1 items-center gap-2">
-              <input
-                type="checkbox"
-                aria-label={getBookingName(booking)}
-                checked={isAssigned}
-                disabled={isDisabled}
-                onchange={(e) => handleChange(bookingId, e.currentTarget)}
-                class="h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                data-testid="booking-checkbox"
-              />
+            <div class="min-w-0 flex-1">
+              <label class="inline-flex max-w-full items-center gap-2">
+                <input
+                  type="checkbox"
+                  aria-label={getBookingName(booking)}
+                  checked={isAssigned}
+                  disabled={isDisabled}
+                  onchange={(e) => handleChange(bookingId, e.currentTarget)}
+                  class="h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  data-testid="booking-checkbox"
+                />
 
-              {@render bookingIdentity(booking, isElsewhere, isLoading)}
-            </label>
+                {@render bookingName(booking, isElsewhere)}
+              </label>
+            </div>
           {:else}
-            {@render bookingIdentity(booking, isElsewhere, isLoading && !isCollapsed)}
+            {@render bookingName(booking, isElsewhere)}
           {/if}
+          {@render bookingAddress(booking, isLoading && !isCollapsed)}
           {#if isElsewhere}
             <button
               type="button"

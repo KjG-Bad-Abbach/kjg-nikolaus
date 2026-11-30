@@ -118,8 +118,8 @@
     onShowDetails,
   }: Props = $props();
 
-  // Hovered booking ID for highlighting across slots
-  let hoveredBookingId = $state<string | null>(null);
+  // Active booking ID for persistent highlighting across slots
+  let activeBookingId = $state<string | null>(null);
   let planningGrid: HTMLDivElement;
   let optionalSection = $state<HTMLDetailsElement>();
   const work = $derived(getPlanningWork(bookings, assignments));
@@ -247,8 +247,8 @@
       .sort(compareBookingLocations);
   }
 
-  function handleHoverChange(bookingId: string | null): void {
-    hoveredBookingId = bookingId;
+  function activateBooking(bookingId: string): void {
+    activeBookingId = bookingId;
   }
 
   function revealBooking(
@@ -376,14 +376,15 @@
     <h2 class="font-semibold text-gray-900">{title} ({entries.length})</h2>
     <ul class="mt-3 space-y-2">
       {#each entries as booking (booking.documentId)}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Row activation is also provided by descendant focus and programmatic row focus; retain native child controls.) -->
         <li
           tabindex="-1"
           class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-amber-500"
-          class:bg-blue-50={hoveredBookingId === booking.documentId}
+          class:bg-blue-50={activeBookingId === booking.documentId}
           data-booking-id={booking.documentId}
           data-testid="planning-work-item"
-          onmouseenter={() => handleHoverChange(booking.documentId)}
-          onmouseleave={() => handleHoverChange(null)}
+          onclick={() => activateBooking(booking.documentId)}
+          onfocusin={() => activateBooking(booking.documentId)}
         >
           <span class="min-w-0 font-medium break-words">{getBookingName(booking)}</span>
           <span class="min-w-0 break-words">{formatBookingAddress(booking.location)}</span>
@@ -659,12 +660,12 @@
                   allowCapacityOverride={capacityOverrides.has(slot.documentId)}
                   {onCapacityOverride}
                   {canEdit}
-                  {hoveredBookingId}
+                  {activeBookingId}
                   onAssign={handleAssign}
                   onAssignTeam={handleAssignTeam}
                   onTimeEdit={handleTimeEdit}
                   {onShowDetails}
-                  onHoverChange={handleHoverChange}
+                  onActivateBooking={activateBooking}
                 />
               </div>
             {/each}
@@ -703,12 +704,12 @@
         allowCapacityOverride={false}
         {onCapacityOverride}
         {canEdit}
-        {hoveredBookingId}
+        {activeBookingId}
         onAssign={handleAssign}
         onAssignTeam={handleAssignTeam}
         onTimeEdit={handleTimeEdit}
         {onShowDetails}
-        onHoverChange={handleHoverChange}
+        onActivateBooking={activateBooking}
       />
     </details>
   {/if}

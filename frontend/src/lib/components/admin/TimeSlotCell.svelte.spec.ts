@@ -60,7 +60,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('time-slot-label')).toHaveTextContent('Abend 1');
@@ -84,7 +84,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('time-slot-label')).toHaveTextContent('03:00 - 03:30');
@@ -101,7 +101,7 @@ describe('TimeSlotCell', () => {
     const assignments = new Map([['1', '1']]);
     const loadingBookings = new Set(['1']);
     const onAssign = vi.fn();
-    const onHoverChange = vi.fn();
+    const onActivateBooking = vi.fn();
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -113,9 +113,9 @@ describe('TimeSlotCell', () => {
       allBookings: bookings,
       assignments,
       loadingBookings,
-      hoveredBookingId: '1',
+      activeBookingId: '1',
       onAssign,
-      onHoverChange,
+      onActivateBooking,
     });
 
     await expect.element(page.getByTestId('booking-checkbox-group')).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect
@@ -165,7 +165,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     const cell = page.getByTestId('time-slot-cell');
@@ -194,7 +194,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     // Assert
@@ -222,7 +222,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('time-slot-label')).toHaveTextContent('22:30 - 23:00');
@@ -245,7 +245,7 @@ describe('TimeSlotCell', () => {
     ]);
     const loadingBookings = new Set(['1']);
     const onAssign = vi.fn();
-    const onHoverChange = vi.fn();
+    const onActivateBooking = vi.fn();
 
     render(TimeSlotCell, {
       ...schedulingProps,
@@ -257,9 +257,9 @@ describe('TimeSlotCell', () => {
       allBookings: bookings,
       assignments,
       loadingBookings,
-      hoveredBookingId: '2',
+      activeBookingId: '2',
       onAssign,
-      onHoverChange,
+      onActivateBooking,
     });
 
     const group = page.getByTestId('booking-checkbox-group');
@@ -286,7 +286,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     // Assert
@@ -294,7 +294,7 @@ describe('TimeSlotCell', () => {
     await expect.element(label).toHaveTextContent('16:15 - 17:45');
   });
 
-  it('handles null hoveredBookingId', async () => {
+  it('handles null activeBookingId', async () => {
     const slot = createMockTimeSlot(
       '1',
       '2024-12-05T19:00:00+01:00',
@@ -311,15 +311,15 @@ describe('TimeSlotCell', () => {
       bookings: [],
       assignments: new Map(),
       loadingBookings: new Set<string>(),
-      hoveredBookingId: null,
+      activeBookingId: null,
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('time-slot-cell')).toBeInTheDocument();
   });
 
-  it('handles undefined hoveredBookingId with default', async () => {
+  it('handles undefined activeBookingId with default', async () => {
     const slot = createMockTimeSlot(
       '1',
       '2024-12-05T19:00:00+01:00',
@@ -337,7 +337,7 @@ describe('TimeSlotCell', () => {
       assignments: new Map(),
       loadingBookings: new Set<string>(),
       onAssign: vi.fn(),
-      onHoverChange: vi.fn(),
+      onActivateBooking: vi.fn(),
     });
 
     await expect.element(page.getByTestId('time-slot-cell')).toBeInTheDocument();

@@ -105,6 +105,16 @@ function bookingCopies(page: Page, bookingId: string): Locator {
   return page.getByTestId('booking-checkbox-group').locator(`[data-booking-id="${bookingId}"]`);
 }
 
+async function expectActiveBooking(page: Page, bookingId: string): Promise<void> {
+  const copies = page.locator(`[data-booking-id="${bookingId}"]`);
+  await expect(copies).not.toHaveCount(0);
+  for (const copy of await copies.all()) await expect(copy).toHaveClass(/bg-blue-50/);
+  await expect(
+    page.locator(`[data-booking-id]:not([data-booking-id="${bookingId}"]).bg-blue-50`),
+  ).toHaveCount(0);
+  await expect(page.locator('[data-testid="team-route-visit"].bg-blue-50')).toHaveCount(0);
+}
+
 async function expandBookingCopies(page: Page, bookingId: string): Promise<void> {
   const copies = bookingCopies(page, bookingId);
   await expect(copies).not.toHaveCount(0);
@@ -1033,6 +1043,7 @@ adminTest.describe('Persistent assignment', () => {
         await expectSavedAssignment('admin-booking-grace', 'admin-slot-2', 1);
         await expect(checkbox).toBeChecked();
         await expect(checkbox).toBeFocused();
+        await expectActiveBooking(page, 'admin-booking-grace');
         const oldRow = slotCell(page, 'admin-slot-1').getByRole('group', {
           name: 'Grace Bravo',
           exact: true,
@@ -1264,6 +1275,28 @@ adminTest.describe('Persistent assignment', () => {
         await expect(page.getByTestId('optional-bookings')).not.toHaveAttribute('open');
         await expect(page.getByTestId('time-zone-notice')).toHaveCount(1);
         await expect(page.getByTestId('time-zone-notice')).toContainText('America/New_York');
+        // Act
+        await slotCell(page, 'admin-slot-1')
+          .locator('[data-booking-id="admin-booking-linus"]')
+          .getByTestId('booking-address')
+          .click();
+        await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).click();
+        // Assert
+        await expectActiveBooking(page, 'admin-booking-linus');
+        // Act
+        await slotCell(page, 'admin-slot-1')
+          .locator('[data-booking-id="admin-booking-ada"]')
+          .getByTestId('booking-address')
+          .click();
+        // Assert
+        await expectActiveBooking(page, 'admin-booking-ada');
+        // Act
+        await page.getByTestId('optional-bookings').getByTestId('booking-address').click();
+        // Assert
+        await expectActiveBooking(page, 'admin-booking-linus');
+        await expect(linus).not.toHaveClass(/bg-blue-50/);
+        // Act
+        await page.getByTestId('optional-bookings').locator('summary').click();
         if (reload) continue;
         // Act
         await todayRoute.locator('summary').click();
@@ -1576,6 +1609,7 @@ adminTest.describe('Persistent assignment', () => {
         await expect(approval).toHaveCount(0);
         await expect(select).toHaveValue('');
         await expect(select).toBeFocused();
+        await expectActiveBooking(page, 'admin-booking-grace');
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
         expect((await adminBackend({ action: 'snapshot' })).bookings[1].confirmation).toEqual(
           scenario.bookings[1].confirmation,
@@ -1588,6 +1622,7 @@ adminTest.describe('Persistent assignment', () => {
         // Assert
         await expect(select).toHaveValue('team-tomorrow');
         await expect(select).toBeFocused();
+        await expectActiveBooking(page, 'admin-booking-grace');
         const saved = await adminBackend({ action: 'snapshot' });
         expect(assignmentRequests(saved).map(({ body }) => body)).toEqual([
           {
@@ -1842,6 +1877,7 @@ adminTest.describe('Persistent assignment', () => {
       await expect(
         row.getByLabel('Geplante Uhrzeit: Linus Charlie', { exact: true }),
       ).toBeFocused();
+      await expectActiveBooking(page, 'admin-booking-linus');
       await expectAppointmentCopies(
         page,
         'admin-booking-linus',
@@ -2515,12 +2551,13 @@ adminTest.describe('Persistent assignment', () => {
   }
 
   adminTest(
-    'renders nonempty paginated inventory with document identities and existing selections',
+    'renders nonempty paginated inventory with existing selections and persistent booking activation',
     async ({ page, adminBackend, isMobile }) => {
       // Arrange
       await adminBackend({ action: 'reset', scenario: assignmentScenario() });
       // Act
-      await openAssignment(page);
+      await loginAdmin(page);
+      await page.goto('/admin/assign-slots');
       // Assert
       await expect(
         page.getByRole('heading', { name: 'Zeitslot-Zuweisung', exact: true }),
@@ -2533,8 +2570,7 @@ adminTest.describe('Persistent assignment', () => {
         '20:00 - 20:30',
       ]);
       await expect(page.getByTestId('booking-checkbox-item')).toHaveCount(9);
-      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
-      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).not.toBeChecked();
+      await expect(page.locator('[data-booking-id].bg-blue-50')).toHaveCount(0);
       const adaElsewhere = slotCell(page, 'admin-slot-1').locator(
         '[data-booking-id="admin-booking-ada"]',
       );
@@ -2543,11 +2579,59 @@ adminTest.describe('Persistent assignment', () => {
         /line-through/,
       );
       if (!isMobile) {
+        // Act
         await adaElsewhere.hover();
-        await expect(bookingCopies(page, 'admin-booking-ada')).toHaveCount(3);
-        for (const item of await page.locator('[data-booking-id="admin-booking-ada"]').all())
-          await expect(item).toHaveClass(/bg-blue-50/);
+        // Assert
+        await expect(page.locator('[data-booking-id].bg-blue-50')).toHaveCount(0);
       }
+      // Act
+      const address = adaElsewhere.getByTestId('booking-address');
+      if (isMobile) await address.tap();
+      else await address.click();
+      // Assert
+      await expect(adaElsewhere.getByRole('checkbox')).toHaveCount(0);
+      await expect(bookingCopies(page, 'admin-booking-ada')).toHaveCount(3);
+      await expectActiveBooking(page, 'admin-booking-ada');
+      // Act
+      const scrollBefore_px = await page.evaluate(() => window.scrollY);
+      await page.evaluate(() => window.scrollBy(0, window.innerHeight));
+      // Assert
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore_px);
+      await expectActiveBooking(page, 'admin-booking-ada');
+      // Act
+      if (!isMobile) {
+        await bookingCopies(page, 'admin-booking-grace').first().hover();
+        // Assert
+        await expectActiveBooking(page, 'admin-booking-ada');
+        // Act
+        await page.getByTestId('day-label').hover();
+      }
+      await page.getByRole('heading', { name: 'Zeitslot-Zuweisung', exact: true }).click();
+      await page.getByRole('button', { name: /Ohne Wunschzeit \(optional\):/ }).focus();
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-ada');
+      // Act
+      if (isMobile) await address.tap();
+      else await address.click();
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-ada');
+      // Act
+      await bookingCheckbox(page, 'admin-slot-1', 'admin-booking-grace').focus();
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-grace');
+      // Act
+      const teamlessName = page.getByTestId('teamless-bookings').getByText('Ada Alpha', {
+        exact: true,
+      });
+      if (isMobile) await teamlessName.tap();
+      else await teamlessName.click();
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-ada');
+      // Act
+      await expandSchedulingRows(page);
+      // Assert
+      await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
+      await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-ada')).not.toBeChecked();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       const snapshot = await adminBackend({ action: 'snapshot' });
       // Login loads the overview inventory before assignment loads the same native pages.
@@ -2557,6 +2641,63 @@ adminTest.describe('Persistent assignment', () => {
           .map((request) => new URLSearchParams(request.query).get('pagination[page]')),
       ).toEqual(['1', '2', '1', '2']);
       expect(assignmentRequests(snapshot)).toEqual([]);
+    },
+  );
+
+  adminTest(
+    'compact name and checkbox each assign once while address and trailing whitespace only activate',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      scenario.bookings[1].contact_person.first_name = 'G';
+      scenario.bookings[1].contact_person.last_name = 'B';
+      await adminBackend({ action: 'reset', scenario });
+      await openAssignment(page);
+      const row = slotCell(page, 'admin-slot-1').locator('[data-booking-id="admin-booking-grace"]');
+      const checkbox = row.getByTestId('booking-checkbox');
+      const name = row.getByText('G B', { exact: true });
+      // Act
+      await row.getByTestId('booking-address').click();
+      await startImmediateSave(page);
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-grace');
+      await expect(checkbox).not.toBeChecked();
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      // Act
+      await bookingCopies(page, 'admin-booking-ada').first().getByTestId('booking-address').click();
+      await name.scrollIntoViewIfNeeded();
+      const label = checkbox.locator('..');
+      const labelBounds = (await label.boundingBox())!;
+      const wrapperBounds = (await label.locator('..').boundingBox())!;
+      const labelRight_px = labelBounds.x + labelBounds.width;
+      const wrapperRight_px = wrapperBounds.x + wrapperBounds.width;
+      const minimumBlankWidth_px = 4;
+      // Assert
+      expect(wrapperRight_px - labelRight_px).toBeGreaterThan(minimumBlankWidth_px);
+      // Act
+      await page.mouse.click(
+        (labelRight_px + wrapperRight_px) / 2,
+        labelBounds.y + labelBounds.height / 2,
+      );
+      await startImmediateSave(page);
+      // Assert
+      await expectActiveBooking(page, 'admin-booking-grace');
+      await expect(checkbox).not.toBeChecked();
+      expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toEqual([]);
+      // Act
+      await name.click();
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', 'admin-slot-1', 1);
+      await expect(checkbox).toBeChecked();
+      await expectActiveBooking(page, 'admin-booking-grace');
+      // Act
+      await checkbox.click();
+      await startImmediateSave(page);
+      // Assert
+      await expectSavedAssignment('admin-booking-grace', null, 2);
+      await expect(checkbox).not.toBeChecked();
+      await expectActiveBooking(page, 'admin-booking-grace');
     },
   );
 

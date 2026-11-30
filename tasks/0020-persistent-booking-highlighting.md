@@ -10,13 +10,13 @@
 
 ## Acceptance criteria (AC)
 
-- [ ] Activation highlights every matching occurrence across the sibling family below.
-- [ ] Child-control focus and programmatic navigation/restoration activate the corresponding booking.
-- [ ] Highlight persists through scrolling, pointer movement, and focus loss; another activation switches it.
-- [ ] Background clicks, focus on unrelated controls, and reactivating the same booking do not clear the highlight.
-- [ ] Hover alone neither activates nor clears highlighting.
-- [ ] Only the compact checkbox/name label toggles the slot assignment; trailing whitespace, the address, and other card areas do not.
-- [ ] Existing styling, other assignment actions, and focus management remain unchanged.
+- [x] Activation highlights every matching occurrence across the sibling family below.
+- [x] Child-control focus and programmatic navigation/restoration activate the corresponding booking.
+- [x] Highlight persists through scrolling, pointer movement, and focus loss; another activation switches it.
+- [x] Background clicks, focus on unrelated controls, and reactivating the same booking do not clear the highlight.
+- [x] Hover alone neither activates nor clears highlighting.
+- [x] Only the compact checkbox/name label toggles the slot assignment; trailing whitespace, the address, and other card areas do not.
+- [x] Existing styling, other assignment actions, and focus management remain unchanged.
 
 ## Technical details
 
@@ -45,3 +45,9 @@
 ## Out of Scope
 
 - Clear button, details-dialog or email-selection changes.
+
+## Test changes
+
+- Repurposed obsolete hover cases for click/focus activation, persistent highlighting, and hover nonactivation; no independent test cases deleted or merged.
+- Renamed component props and SSR fixtures to the active-booking contract; no SSR interaction tests added.
+- Extended browser coverage for sibling switching, focus restoration, mobile taps/scrolling, and compact native checkbox/name targets, including address and trailing-whitespace non-toggle regressions.
