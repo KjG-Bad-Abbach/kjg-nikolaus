@@ -4,6 +4,7 @@ import {
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 import { normalizeTeam } from './adminBookingReads';
+import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
 import type { BookingCustomization, SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
 import type { AssignmentPatch } from '$lib/types/admin';
 
@@ -22,6 +23,7 @@ function savedTimeSlot(value: unknown): SavedAssignment['assigned_time_slot'] {
   ) {
     throw new Error('Invalid assignment response');
   }
+  requirePositiveTimeSlotDuration(value.start, value.end);
   return { documentId: value.documentId, start: value.start, end: value.end };
 }
 

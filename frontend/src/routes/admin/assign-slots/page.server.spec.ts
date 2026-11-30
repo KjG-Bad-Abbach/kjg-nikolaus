@@ -106,6 +106,40 @@ afterEach(() => {
 });
 
 describe('assignment server load', () => {
+  it.each(['inventory', 'preferences', 'assigned'] as const)(
+    'Load_NonpositiveDurationIn%s_Expect_CorrectionAndReloadGuidanceWithoutPartialResourceOrUpstreamDetails',
+    async (source) => {
+      // Arrange
+      const invalidSlot = { ...slot, end: slot.start, private: 'private-jwt public-secret' };
+      const loadedBooking = booking('first');
+      if (source === 'preferences') loadedBooking.time_slots = [invalidSlot];
+      if (source === 'assigned') {
+        loadedBooking.confirmation = {
+          ...(loadedBooking.confirmation as Record<string, unknown>),
+          assigned_time_slot: invalidSlot,
+        };
+      }
+      const event = request('private-jwt', [
+        Response.json(user),
+        Response.json(page([loadedBooking])),
+        Response.json({ data: configuration }),
+        Response.json(page([source === 'inventory' ? invalidSlot : slot])),
+      ]);
+
+      // Act
+      const result = await loadPage(event);
+
+      // Assert
+      const message =
+        source === 'inventory' ? ('error' in result ? result.error : null) : result.bookingsError;
+      expect(message).toMatch(/Ende.*Beginn/);
+      expect(message).toMatch(/korrigier/i);
+      expect(message).toMatch(/neu/);
+      expect(result).toMatchObject({ [source === 'inventory' ? 'timeSlots' : 'bookings']: [] });
+      expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+    },
+  );
+
   it.each(['teams', 'slots'] as const)(
     'Load_%sReadFailure_Expect_HealthyResourceRetainedAndDistinctSafeError',
     async (resource) => {
@@ -558,6 +592,47 @@ function actionRequest(
 }
 
 describe('assignment server action', () => {
+  it.each([
+    [slot.start, false],
+    ['2026-12-05T23:44:59.999Z', false],
+    ['2026-12-06T00:45:00+01:00', false],
+    ['2026-12-05T23:15:00-01:00', true],
+  ] as const)(
+    'SaveAssignment_SavedSlotEnd%s_Expect_RejectNonpositiveDurationWithoutFalseAcknowledgmentOrTimestampRewrite',
+    async (end, valid) => {
+      // Arrange
+      const response = assignmentResponse(slot.documentId, false);
+      response.data.assigned_time_slot = { ...slot, end, jwt: 'private-jwt public-secret' };
+      const event = actionRequest(
+        'private-jwt',
+        [Response.json(user), Response.json(response)],
+        assignmentFields,
+      );
+
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+
+      // Assert
+      if (valid) {
+        expect(result).toMatchObject({
+          assignment: {
+            assigned_time_slot: { documentId: slot.documentId, start: slot.start, end },
+          },
+        });
+      } else {
+        expect(result).toMatchObject({
+          status: 502,
+          data: { error: expect.stringMatching(/Ende.*Beginn/) },
+        });
+        expect(result).not.toHaveProperty('assignment');
+        expect(JSON.stringify(result)).toMatch(/korrigier/i);
+        expect(JSON.stringify(result)).toMatch(/neu/);
+      }
+      expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([undefined, false, true])(
     'SaveAssignment_CapacityOverride%j_Expect_ExplicitRequestOnlyBooleanAndSanitizedAcknowledgment',
     async (allowCapacityOverride) => {
@@ -1225,6 +1300,36 @@ describe('assignment server action', () => {
 });
 
 describe('assignment refresh action', () => {
+  it('RefreshAssignment_NonpositiveSlotDuration_Expect_CorrectionAndReloadGuidanceWithoutAcknowledgmentOrWrite', async () => {
+    // Arrange
+    const loadedBooking = booking(assignmentFields.bookingId);
+    loadedBooking.time_slots = [{ ...slot, end: slot.start, private: 'private-jwt public-secret' }];
+    const event = actionRequest(
+      'private-jwt',
+      [Response.json(user), Response.json(page([loadedBooking]))],
+      { bookingId: assignmentFields.bookingId },
+    );
+
+    // Act
+    const result = await assignmentPage.actions.refreshAssignment(event);
+
+    // Assert
+    expect(result).toMatchObject({
+      status: 502,
+      data: { error: expect.stringMatching(/Ende.*Beginn/) },
+    });
+    expect(result).not.toHaveProperty('assignment');
+    expect(JSON.stringify(result)).toMatch(/korrigier/i);
+    expect(JSON.stringify(result)).toMatch(/neu/);
+    expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+    expect(event.fetch).toHaveBeenCalledTimes(2);
+    expect(
+      vi
+        .mocked(event.fetch)
+        .mock.calls.every(([, options]) => !options?.method || options.method === 'GET'),
+    ).toBe(true);
+  });
+
   it.each(['team', 'teamless', 'no confirmation'] as const)(
     'RefreshAssignment_%s_Expect_FilteredProtectedReadAndSanitizedCompleteStateWithoutWrites',
     async (state) => {

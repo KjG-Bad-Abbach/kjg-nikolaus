@@ -1,6 +1,7 @@
 import type { LayoutServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { authenticateAdmin, requireAdmin } from '$lib/server/adminAuth';
+import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
 import type { AdminBooking, AdminUser } from '$lib/types/admin';
 import type { AdminBusinessConfig } from '$lib/server/adminBookingReads';
 import {
@@ -43,10 +44,12 @@ export const load: LayoutServerLoad = async (event): Promise<AdminLayoutData> =>
   const context = await createAdminReadContext(event);
   const bookingData = await readAdminBookings(context, null)
     .then((bookings) => ({ bookings, bookingsError: null }))
-    .catch(() => ({
+    .catch((error: unknown) => ({
       // Upstream errors can include credentials; only return a fixed, actionable message.
       bookings: [],
-      bookingsError: 'Buchungen konnten nicht geladen werden. Bitte versuche es erneut.',
+      bookingsError:
+        timeSlotDurationErrorMessage(error) ??
+        'Buchungen konnten nicht geladen werden. Bitte versuche es erneut.',
     }));
   const configData = await readAdminConfig(context)
     .then((config) => ({ config, configError: null }))

@@ -63,15 +63,21 @@ describe('BookingCheckboxGroup', () => {
         assigned_time_slot_overwrite: '2026-12-07T18:45:00.000Z',
         confirmation_sent: true,
       };
+      const overlap = {
+        ...structuredClone(booking),
+        id: 'raw-overlap',
+        documentId: 'overlap',
+      };
       const onAssignTeam = vi.fn();
       const onShowDetails = vi.fn();
       render(BookingCheckboxGroup, {
         ...schedulingProps,
         bookings: [booking],
+        allBookings: [booking, overlap],
         timeSlot:
           sourceSlotId === null ? null : { ...timeSlot, documentId: sourceSlotId, max_bookings: 1 },
         teams: catalogAvailable ? [team] : null,
-        teamCounts: new Map([['team-a', 1]]),
+        teamCounts: new Map([['team-a', 2]]),
         assignments: new Map([
           ['1', 'slot-1'],
           ['2', 'slot-2'],
@@ -107,6 +113,9 @@ describe('BookingCheckboxGroup', () => {
       expect(
         element.querySelector<HTMLOptionElement>(`option[value="${team.documentId}"]`)!.disabled,
       ).toBe(true);
+      expect(
+        element.querySelector<HTMLOptionElement>(`option[value="${team.documentId}"]`)!.textContent,
+      ).toContain('Zeitkonflikte: 1');
       await expect.element(select).toHaveValue(sourceSlotId === null ? team.documentId : '');
 
       // Act
@@ -155,6 +164,7 @@ describe('BookingCheckboxGroup', () => {
       // Act
       render(BookingCheckboxGroup, {
         bookings,
+        allBookings: bookings,
         timeSlot,
         assignments: new Map([
           ['1', 'slot-2'],
@@ -289,6 +299,7 @@ describe('BookingCheckboxGroup', () => {
       render(BookingCheckboxGroup, {
         ...schedulingProps,
         bookings: [booking],
+        allBookings: [booking],
         timeSlot: { ...timeSlot, max_bookings: 1 },
         assignments: new Map(),
         loadingBookings: new Set<string>(),
@@ -328,6 +339,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings: [],
+      allBookings: [],
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -352,6 +364,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -386,6 +399,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments,
       loadingBookings: new Set<string>(),
@@ -413,6 +427,7 @@ describe('BookingCheckboxGroup', () => {
         canEdit: true,
         onShowDetails: vi.fn(),
         bookings,
+        allBookings: bookings,
         timeSlot,
         assignments,
         loadingBookings: new Set<string>(),
@@ -485,6 +500,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments,
       loadingBookings: new Set<string>(),
@@ -518,6 +534,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments,
       loadingBookings: new Set<string>(),
@@ -547,6 +564,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments,
       loadingBookings: new Set<string>(),
@@ -569,6 +587,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot: { ...timeSlot, max_bookings: 1 },
       assignments,
       loadingBookings: new Set<string>(),
@@ -590,6 +609,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -613,6 +633,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments,
       loadingBookings: new Set<string>(),
@@ -635,6 +656,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -657,6 +679,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -678,6 +701,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),
@@ -699,6 +723,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings,
@@ -722,6 +747,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings,
+      allBookings: bookings,
       timeSlot,
       assignments: new Map(),
       loadingBookings,
@@ -750,6 +776,7 @@ describe('BookingCheckboxGroup', () => {
       canEdit: true,
       onShowDetails: vi.fn(),
       bookings: [booking],
+      allBookings: [booking],
       timeSlot,
       assignments: new Map(),
       loadingBookings: new Set<string>(),

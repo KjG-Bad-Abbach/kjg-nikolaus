@@ -5,6 +5,7 @@ import TimeSlotCell from './TimeSlotCell.svelte';
 import type { AdminBooking, AssignmentInput, PlanningTimeSlot } from '$lib/types/admin';
 
 const schedulingProps = {
+  allBookings: [],
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
   allowCapacityOverride: false,
@@ -109,6 +110,7 @@ describe('TimeSlotCell', () => {
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings,
+      allBookings: bookings,
       assignments,
       loadingBookings,
       hoveredBookingId: '1',
@@ -252,6 +254,7 @@ describe('TimeSlotCell', () => {
       timeSlot: slot,
       timeZone: 'Asia/Tokyo',
       bookings,
+      allBookings: bookings,
       assignments,
       loadingBookings,
       hoveredBookingId: '2',

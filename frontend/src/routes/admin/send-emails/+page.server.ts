@@ -5,6 +5,7 @@ import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelt
 import { authenticateAdmin, requireAdmin } from '$lib/server/adminAuth';
 import { createAdminReadContext, readAdminBookings } from '$lib/server/adminBookingReads';
 import { savedCustomization } from '$lib/server/savedCustomization';
+import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
 import { projectEmailSendResults, UNCERTAIN_DELIVERY_MESSAGE } from '$lib/utils/emailDelivery';
 
 export const load: PageServerLoad = async (event) => {
@@ -13,7 +14,8 @@ export const load: PageServerLoad = async (event) => {
   if (bookingsError || configError || config === null) {
     throw error(
       500,
-      'Buchungen oder Konfiguration konnten nicht geladen werden. Bitte versuche es erneut.',
+      timeSlotDurationErrorMessage(bookingsError) ??
+        'Buchungen oder Konfiguration konnten nicht geladen werden. Bitte versuche es erneut.',
     );
   }
   const requestedBookingId = event.url.searchParams.get('bookingId');
@@ -179,9 +181,10 @@ export const actions = {
             ]),
         ),
       };
-    } catch {
+    } catch (error) {
       return fail(502, {
         error:
+          timeSlotDurationErrorMessage(error) ??
           'Der Versandstatus konnte nicht geprüft werden. Prüfe deine Verbindung und wiederhole die Statusprüfung vor einem erneuten Versand.',
       });
     }
@@ -234,9 +237,10 @@ export const actions = {
           payload.customization,
         ),
       };
-    } catch {
+    } catch (error) {
       return fail(502, {
         error:
+          timeSlotDurationErrorMessage(error) ??
           'Die Anpassungen konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.',
       });
     }

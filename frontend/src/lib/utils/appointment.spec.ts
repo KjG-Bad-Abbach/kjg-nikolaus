@@ -10,6 +10,9 @@ import {
   planningTimeOverride,
   hasFamilyVisiblePlanningChange,
   getSavedTeamRoutes,
+  getPlanningWork,
+  getSavedSlotAssignments,
+  getPlanningConflicts,
 } from './bookingPlanning';
 
 type AppointmentPatch = Parameters<typeof installedAppointment.resolveAppointmentPatch>[0] & {
@@ -231,6 +234,7 @@ describe('browser allocation intent', () => {
     ...slot,
     documentId: 'slot-b',
     start: new Date(2026, 11, 6, 19).toISOString(),
+    end: new Date(2026, 11, 6, 19, 30).toISOString(),
   };
   const team: DailyTeam = { documentId: 'team-a', name: 'North', date: '2026-12-07' };
   const otherTeam: DailyTeam = { ...team, documentId: 'team-b', name: 'South' };
@@ -251,6 +255,195 @@ describe('browser allocation intent', () => {
       },
     };
   }
+
+  it.each([true, false])(
+    'GetPlanningConflicts_EmptyProjectedCandidate%s_Expect_NoOverlapForEitherEmptySideOrSavedFlags',
+    (candidateEmpty) => {
+      // Arrange
+      const shortSlot = {
+        ...slot,
+        documentId: 'short-slot',
+        start: '2026-12-06T18:00:00.000Z',
+        end: '2026-12-06T18:00:00.001Z',
+      };
+      const candidate = assignedBooking(
+        false,
+        candidateEmpty ? '2026-12-08T20:15:00.000Z' : '2026-12-08T20:00:00.000Z',
+      );
+      const other = assignedBooking(
+        false,
+        candidateEmpty ? '2026-12-08T20:00:00.000Z' : '2026-12-08T20:15:00.000Z',
+      );
+      other.documentId = 'other';
+      Object.assign(candidate.confirmation!, {
+        assigned_team: team,
+        assigned_time_slot: candidateEmpty ? shortSlot : nextSlot,
+      });
+      Object.assign(other.confirmation!, {
+        assigned_team: team,
+        assigned_time_slot: candidateEmpty ? nextSlot : shortSlot,
+      });
+      const inventory = [candidate, other];
+
+      // Act
+      const conflicts = getPlanningConflicts(candidate, inventory);
+      const work = getPlanningWork(inventory, getSavedSlotAssignments(inventory));
+
+      // Assert
+      expect(conflicts).toEqual([]);
+      expect(work.flagged).toEqual([]);
+      expect(work.conflicts.size).toBe(0);
+    },
+  );
+
+  it.each([
+    [
+      'sent preserved across row change',
+      true,
+      nextSlot,
+      new Date(2026, 11, 8, 20, 50).toISOString(),
+      true,
+    ],
+    ['unsent reset', false, nextSlot, new Date(2026, 11, 8, 20, 50).toISOString(), false],
+    ['current relation no-op', false, slot, new Date(2026, 11, 8, 20, 50).toISOString(), true],
+    [
+      'same team other row composed day',
+      false,
+      nextSlot,
+      new Date(2026, 11, 7, 19, 5).toISOString(),
+      true,
+    ],
+    [
+      'composed endpoint touching',
+      false,
+      nextSlot,
+      new Date(2026, 11, 7, 19, 30).toISOString(),
+      false,
+    ],
+  ] as const)(
+    'GetPlanningConflicts_Candidate%s_Expect_ExistingAssignmentIntentSelfExclusionAndUniqueFlagUnion',
+    (_name, sent, targetSlot, blockerStart, overlap) => {
+      // Arrange
+      const booking = assignedBooking(sent, new Date(2026, 11, 8, 20, 45).toISOString());
+      booking.time_slots = [slot];
+      booking.confirmation!.assigned_team = team;
+      const blocker = {
+        ...assignedBooking(false, blockerStart),
+        documentId: 'blocker',
+        time_slots: [],
+      };
+      Object.assign(blocker.confirmation!, { assigned_time_slot: nextSlot, assigned_team: team });
+      const inventory = [booking, blocker, { ...blocker, id: 'raw-copy' }];
+      const before = structuredClone(inventory);
+
+      // Act
+      const patch = planningAssignmentPatch(booking, targetSlot, team);
+      const candidate = planningCandidate(booking, patch, [slot, nextSlot], [team]);
+      const conflicts = getPlanningConflicts(candidate, inventory);
+      const saved = [candidate, blocker, blocker];
+      const work = getPlanningWork(saved, getSavedSlotAssignments(saved));
+
+      // Assert
+      expect(conflicts.map((conflict) => conflict.documentId)).toEqual(overlap ? ['blocker'] : []);
+      expect(work.flagged.map((flagged) => flagged.documentId)).toEqual(
+        overlap ? ['booking-a', 'blocker'] : targetSlot === nextSlot ? ['booking-a'] : [],
+      );
+      expect(inventory).toEqual(before);
+    },
+  );
+
+  it.each([
+    ['inside shifted duration', '2026-12-09T00:18:59.999Z', true, false, true],
+    ['exact endpoint', '2026-12-09T00:19:18.877Z', true, false, false],
+    ['same endpoint minute', '2026-12-09T00:19:00.000Z', true, false, false],
+    ['before start touching', '2026-12-08T23:35:59.999Z', true, false, false],
+    ['before start overlapping', '2026-12-08T23:36:00.000Z', true, false, true],
+    ['different team', '2026-12-09T00:18:00.000Z', false, false, false],
+    ['self', '2026-12-09T00:18:00.000Z', true, true, false],
+  ] as const)(
+    'GetPlanningWork_Overlap%s_Expect_EffectiveUtcMinuteIntervalsOriginalDurationAndUniqueOptionalFlags',
+    (_name, otherStart, sameTeam, self, overlap) => {
+      // Arrange
+      const preferred = assignedBooking(false, '2026-12-08T23:50:01.000Z');
+      preferred.time_slots = [slot];
+      Object.assign(preferred.confirmation!, {
+        assigned_time_slot: {
+          ...slot,
+          start: '2026-12-06T18:00:42.123Z',
+          end: '2026-12-06T18:30:00.000Z',
+        },
+        assigned_team: team,
+      });
+      const optional = {
+        ...assignedBooking(false, otherStart),
+        documentId: self ? preferred.documentId : 'optional',
+        time_slots: [],
+      };
+      Object.assign(optional.confirmation!, {
+        assigned_time_slot: {
+          ...nextSlot,
+          start: '2026-12-07T09:00:00.000Z',
+          end: '2026-12-07T09:15:00.000Z',
+        },
+        assigned_team: sameTeam ? { ...team, date: '2026-12-01' } : otherTeam,
+      });
+      const input = self
+        ? [preferred, preferred]
+        : [preferred, optional, { ...optional, id: 'raw-copy' }];
+      const before = structuredClone(input);
+
+      // Act
+      const work = getPlanningWork(input, getSavedSlotAssignments(input));
+
+      // Assert
+      expect(work.flagged.map((booking) => booking.documentId)).toEqual(
+        overlap ? ['booking-a', 'optional'] : [],
+      );
+      expect(work.remaining).toEqual([]);
+      expect(work.teamless).toEqual([]);
+      expect(work.optional).toHaveLength(self ? 0 : 1);
+      expect(input).toEqual(before);
+    },
+  );
+
+  it('GetPlanningWork_RepeatedDocumentIdentities_Expect_UniqueSavedGroupsAndOptionalSeparation', () => {
+    // Arrange
+    const preferred = { ...assignedBooking(false, null), time_slots: [slot, slot] };
+    const remaining = {
+      ...preferred,
+      documentId: 'remaining',
+      confirmation: undefined,
+    };
+    const complete = {
+      ...preferred,
+      documentId: 'complete',
+      confirmation: { ...preferred.confirmation!, assigned_team: team },
+    };
+    const optional = { ...remaining, documentId: 'optional', time_slots: [] };
+    const optionalAssigned = { ...preferred, documentId: 'optional-assigned', time_slots: [] };
+    const flagged = {
+      ...preferred,
+      documentId: 'flagged',
+      time_slots: [{ ...slot, documentId: 'other-slot' }],
+    };
+    const bookings = [remaining, preferred, complete, optional, optionalAssigned, flagged];
+    const input = [...bookings, ...bookings.map((booking) => ({ ...booking, id: 'raw-copy' }))];
+    const before = structuredClone(input);
+
+    // Act
+    const work = getPlanningWork(input, getSavedSlotAssignments(input));
+
+    // Assert
+    expect(work.remaining.map((booking) => booking.documentId)).toEqual(['remaining']);
+    expect(work.teamless.map((booking) => booking.documentId)).toEqual(['booking-a', 'flagged']);
+    expect(work.optional.map((booking) => booking.documentId)).toEqual([
+      'optional',
+      'optional-assigned',
+    ]);
+    expect(work.optionalUnassignedCount).toBe(1);
+    expect(work.flagged.map((booking) => booking.documentId)).toEqual(['flagged']);
+    expect(input).toEqual(before);
+  });
 
   it.each(['UTC', 'Europe/Berlin', 'America/Los_Angeles'])(
     'GetSavedTeamRoutes_DeviceZone%s_Expect_UniqueMembershipEffectiveLocalMinuteAndGermanIdentityOrder',
@@ -554,6 +747,36 @@ describe('browser allocation intent', () => {
     expect(compose).toThrow('Provide a valid saved appointment.');
     expect(booking.confirmation?.assigned_time_slot).toEqual(slot);
   });
+
+  it.each([null, team])(
+    'PlanningAssignmentPatch_SentWithoutAppointmentTeam%j_Expect_NewSlotCompositionWithoutMutatingSentFlag',
+    (selectedTeam) => {
+      // Arrange
+      const booking = assignedBooking(true, null);
+      booking.confirmation!.assigned_time_slot = null;
+      const before = structuredClone(booking);
+
+      // Act
+      const patch = planningAssignmentPatch(booking, nextSlot, selectedTeam);
+      const candidate = planningCandidate(booking, patch, [nextSlot], [team]);
+
+      // Assert
+      expect(patch).toEqual({
+        assigned_time_slot: nextSlot.documentId,
+        ...(selectedTeam
+          ? { assigned_team: team.documentId, assigned_time_slot_overwrite: composed }
+          : {}),
+      });
+      expect(candidate.confirmation).toMatchObject({
+        assigned_time_slot: nextSlot,
+        assigned_team: selectedTeam,
+        assigned_time_slot_overwrite: selectedTeam ? composed : null,
+        confirmation_sent: true,
+      });
+      expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(true);
+      expect(booking).toEqual(before);
+    },
+  );
 
   it('PlanningTimeOverride_OriginalClockOnTeamDay_Expect_RetainedEffectiveDateAndVisibleMismatchOnSlotReset', () => {
     // Arrange

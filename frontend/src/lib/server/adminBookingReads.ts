@@ -12,6 +12,7 @@ import type {
 } from '$lib/types/admin';
 import { compareTimeSlotStarts, withDocumentIdentity } from '$lib/utils/bookingInventory';
 import { collectPages } from '$lib/utils/pagination';
+import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
 
 interface AdminReadContext {
   fetch: RequestEvent['fetch'];
@@ -56,6 +57,7 @@ function validDate(value: unknown): value is string {
 function normalizeSlot(value: unknown): TimeSlot & { id: string } {
   const slot = documentRecord(value);
   if (!validDate(slot.start) || !validDate(slot.end)) throw new Error('Invalid time slot');
+  requirePositiveTimeSlotDuration(slot.start, slot.end);
   return { ...slot, start: slot.start, end: slot.end };
 }
 

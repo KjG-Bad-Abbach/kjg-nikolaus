@@ -144,6 +144,39 @@ afterEach(() => {
 });
 
 describe('send emails server load', () => {
+  it.each(['preferences', 'assigned'] as const)(
+    'Load_NonpositiveDurationIn%s_Expect_ParentCorrectionAndReloadGuidanceWithoutPartialPageOrSecrets',
+    async (source) => {
+      // Arrange
+      const invalidSlot = { ...slot, end: slot.start, private: 'private-jwt public-secret' };
+      const invalidBooking = {
+        ...loadedBooking,
+        ...(source === 'preferences'
+          ? { time_slots: [invalidSlot] }
+          : {
+              confirmation: { ...loadedBooking.confirmation, assigned_time_slot: invalidSlot },
+            }),
+      };
+      const event = loadRequest([
+        Response.json(page([invalidBooking])),
+        Response.json({ data: emailConfig }),
+      ]);
+
+      // Act
+      const result = load(event);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: 500,
+        body: { message: expect.stringMatching(/Ende.*Beginn.*korrigier.*neu/) },
+      });
+      await expect(result).rejects.not.toMatchObject({
+        body: { message: expect.stringMatching(/private-jwt|public-secret/) },
+      });
+      expect(event.fetch).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it.each([
     ['booking-a', 'booking-a', false],
     ['unknown-booking', null, true],
@@ -1007,6 +1040,44 @@ describe('reconcile sent status action', () => {
     }
   });
 
+  it('ReconcileSentStatus_NonpositiveSlotDuration_Expect_CorrectionAndReloadGuidanceWithoutFlagsOrWrite', async () => {
+    // Arrange
+    const event = request(
+      'private-jwt',
+      [
+        Response.json(user),
+        Response.json(
+          page([
+            {
+              ...loadedBooking,
+              time_slots: [{ ...slot, end: slot.start, private: 'private-jwt public-secret' }],
+            },
+          ]),
+        ),
+      ],
+      { bookingIds: fields.bookingIds },
+    );
+
+    // Act
+    const result = await actions.reconcileSentStatus(event);
+
+    // Assert
+    expect(result).toMatchObject({
+      status: 502,
+      data: { error: expect.stringMatching(/Ende.*Beginn/) },
+    });
+    expect(result).not.toHaveProperty('sentStatuses');
+    expect(JSON.stringify(result)).toMatch(/korrigier/i);
+    expect(JSON.stringify(result)).toMatch(/neu/);
+    expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+    expect(event.fetch).toHaveBeenCalledTimes(2);
+    expect(
+      vi
+        .mocked(event.fetch)
+        .mock.calls.every(([, options]) => !options?.method || options.method === 'GET'),
+    ).toBe(true);
+  });
+
   it.each([
     new Error('private-jwt'),
     new Response('{'),
@@ -1072,6 +1143,53 @@ const customizationError =
   'Die Anpassungen konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
 
 describe('save customization action', () => {
+  it.each([
+    [slot.start, false],
+    ['2026-12-06T16:59:59.999Z', false],
+    ['2026-12-06T18:00:00+01:00', false],
+    ['2026-12-06T18:30:00+01:00', true],
+  ] as const)(
+    'SaveCustomization_SavedSlotEnd%s_Expect_RejectNonpositiveDurationWithoutFalseAcknowledgmentOrTimestampRewrite',
+    async (end, valid) => {
+      // Arrange
+      const event = request(
+        'private-jwt',
+        [
+          Response.json(user),
+          Response.json({
+            data: {
+              ...savedConfirmation,
+              assigned_time_slot: { ...slot, end, jwt: 'private-jwt public-secret' },
+            },
+          }),
+        ],
+        customizationFields,
+      );
+
+      // Act
+      const result = await actions.saveCustomization(event);
+
+      // Assert
+      if (valid) {
+        expect(result).toMatchObject({
+          customization: {
+            assigned_time_slot: { documentId: slot.documentId, start: slot.start, end },
+          },
+        });
+      } else {
+        expect(result).toMatchObject({
+          status: 502,
+          data: { error: expect.stringMatching(/Ende.*Beginn/) },
+        });
+        expect(result).not.toHaveProperty('customization');
+        expect(JSON.stringify(result)).toMatch(/korrigier/i);
+        expect(JSON.stringify(result)).toMatch(/neu/);
+      }
+      expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+      expect(event.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('SaveCustomization_PreviousAccountOwner_Expect_ConflictBeforeUpstreamMutation', async () => {
     // Arrange
     const event = request('private-jwt', [Response.json({ ...user, id: 42 })], customizationFields);

@@ -160,12 +160,16 @@ Slot identity and override representation remain family-visible because customiz
 Team-only changes with unchanged slot, override and hint are audited without resetting the sent flag.
 A database-write failure rolls back that operation; an unchanged existing confirmation retains its identity and sent flag without a change-history entry.
 Approval for editing an already-sent confirmation belongs to the admin interaction; this API does not accept or verify an approval flag.
+Team-overlap review also belongs to the portal interaction, not a backend capacity rule; it neither bypasses slot limits nor persists an approval flag.
+See the [effective-interval calculation and its limits](../docs/admin-booking-management.md#team-conflicts-use-effective-appointment-intervals).
 Accepting a dialog or requesting preview does not reset sent status.
 
 Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, the populated assigned slot's `documentId`, `start` and `end`, and the populated team's `documentId`, `name` and `date`.
 Each absent relation is `null`.
 Changed writes and no-ops return the same authoritative projection, including any override cleanup; use these saved fields rather than reconstructing the result from the submitted patch.
 Do not assume a full populated booking is returned.
+The portal rejects protected read data and save acknowledgments when a returned slot's end is not after its start, with correction/reload guidance.
+This frontend interval check does not repair stored slots or add a new backend mutation rule.
 
 For example, a saved assigned confirmation has this response shape (native numeric IDs may also be present):
 

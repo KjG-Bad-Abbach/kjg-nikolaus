@@ -57,6 +57,28 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('overview server load', () => {
+  it('Load_NonpositiveSlotDuration_Expect_CorrectionAndReloadGuidanceWithoutPartialInventory', async () => {
+    // Arrange
+    const event = request('private-jwt', [
+      Response.json(user),
+      Response.json(
+        page([{ ...slot, end: slot.start, private: 'private-jwt public-secret' }], 1, 1),
+      ),
+    ]);
+
+    // Act
+    const result = await load(event);
+
+    // Assert
+    expect(result).toMatchObject({
+      timeSlots: [],
+      inventoryError: expect.stringMatching(/Ende.*Beginn/),
+    });
+    expect(result?.inventoryError).toMatch(/korrigier/i);
+    expect(result?.inventoryError).toMatch(/neu/);
+    expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret/);
+  });
+
   it.each(['missing', 'invalid', 'nonadmin'])(
     'Load_%sAuthentication_Expect_RedirectWithoutInventoryReads',
     async (state) => {

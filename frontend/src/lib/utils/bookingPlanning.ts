@@ -1,5 +1,6 @@
 import type {
   AdminBooking,
+  AssignmentInput,
   AssignmentPatch,
   DailyTeam,
   PlanningTimeSlot,
@@ -77,6 +78,21 @@ export function canAssignToSlot(
   return true;
 }
 
+export function canEditSlotAssignment(
+  bookingId: string,
+  slot: PlanningTimeSlot | null,
+  assignments: Map<string, string>,
+  allowCapacityOverride: boolean,
+  canEdit: boolean,
+  input: AssignmentInput | undefined,
+): boolean {
+  return (
+    canEdit &&
+    input === undefined &&
+    canAssignToSlot(bookingId, slot, assignments, allowCapacityOverride)
+  );
+}
+
 export function formatPlanningSlot(slot: TimeSlot, timeZone: string): string {
   const date = new Date(slot.start).toLocaleString('de-DE', {
     timeZone,
@@ -90,7 +106,7 @@ export function formatPlanningSlot(slot: TimeSlot, timeZone: string): string {
   return slot.label ? `${date} · ${slot.label}` : date;
 }
 
-function getPlanningAppointment(booking: AdminBooking): string | undefined {
+export function getPlanningAppointment(booking: AdminBooking): string | undefined {
   return (
     booking.confirmation?.assigned_time_slot_overwrite ??
     booking.confirmation?.assigned_time_slot?.start
@@ -123,8 +139,8 @@ export function planningAssignmentPatch(
   }
   if (!Object.keys(patch).length) return patch;
   let override: string | null;
-  if (current?.confirmation_sent) {
-    const effective = getPlanningAppointment(booking);
+  const effective = getPlanningAppointment(booking);
+  if (current?.confirmation_sent && effective !== undefined) {
     if (!isAppointmentTimestamp(effective)) {
       throw new TypeError('Provide a valid saved appointment.');
     }
@@ -210,7 +226,7 @@ export function hasFamilyVisiblePlanningChange(
   );
 }
 
-function planningDate(timestamp: string | undefined): string | null {
+export function planningDate(timestamp: string | undefined): string | null {
   if (!isAppointmentTimestamp(timestamp)) return null;
   const date = new Date(timestamp);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -298,10 +314,88 @@ function comparePlanningAppointments(a: AdminBooking, b: AdminBooking): number {
   );
 }
 
+function getUniqueBookings(bookings: AdminBooking[]): Iterable<AdminBooking> {
+  return new Map(bookings.map((booking) => [booking.documentId, booking])).values();
+}
+
+export interface PlanningInterval {
+  start_min: number;
+  end_min: number;
+}
+
+const millisecondsPerMinute_ms = 60_000;
+
+export function getPlanningInterval(booking: AdminBooking): PlanningInterval | null {
+  const slot = booking.confirmation?.assigned_time_slot;
+  const appointment = getPlanningAppointment(booking);
+  if (!slot || !isAppointmentTimestamp(appointment)) return null;
+  const start_ms = Date.parse(appointment);
+  const duration_ms = Date.parse(slot.end) - Date.parse(slot.start);
+  // Shift the original duration before reducing the effective endpoints to UTC minutes.
+  return {
+    start_min: Math.floor(start_ms / millisecondsPerMinute_ms),
+    end_min: Math.floor((start_ms + duration_ms) / millisecondsPerMinute_ms),
+  };
+}
+
+export function getPlanningConflicts(
+  candidate: AdminBooking,
+  bookings: AdminBooking[],
+): AdminBooking[] {
+  const teamId = candidate.confirmation?.assigned_team?.documentId;
+  const interval = getPlanningInterval(candidate);
+  if (!teamId || !interval || interval.start_min === interval.end_min) return [];
+  return [...getUniqueBookings(bookings)]
+    .filter((booking) => {
+      if (
+        booking.documentId === candidate.documentId ||
+        booking.confirmation?.assigned_team?.documentId !== teamId
+      )
+        return false;
+      const other = getPlanningInterval(booking);
+      return (
+        other !== null &&
+        other.start_min !== other.end_min &&
+        interval.start_min < other.end_min &&
+        other.start_min < interval.end_min
+      );
+    })
+    .sort(comparePlanningAppointments);
+}
+
+export function formatPlanningInterval(interval: PlanningInterval, timeZone: string): string {
+  return `${formatAppointmentTimestamp(new Date(interval.start_min * millisecondsPerMinute_ms).toISOString(), timeZone)} – ${formatAppointmentTimestamp(new Date(interval.end_min * millisecondsPerMinute_ms).toISOString(), timeZone)}`;
+}
+
+export const planningConflictExplanation =
+  'Berechnet mit der Dauer des ursprünglichen Zeitslots. Fahrtzeiten, Verfügbarkeit und Pausen sind nicht geprüft.';
+
+export function planningOverlapWarning(
+  candidate: AdminBooking,
+  bookings: AdminBooking[],
+  timeZone: string,
+): string | null {
+  const conflicts = getPlanningConflicts(candidate, bookings);
+  if (conflicts.length === 0) return null;
+  const visits = conflicts.map(
+    (booking) =>
+      `${getBookingName(booking)}: ${formatPlanningInterval(getPlanningInterval(booking)!, timeZone)}`,
+  );
+  return `Zeitkonflikt im Team ${candidate.confirmation!.assigned_team!.name}.\nGeplanter Besuch: ${formatPlanningInterval(getPlanningInterval(candidate)!, timeZone)}\n${visits.join('\n')}\n\n${planningConflictExplanation}\nMöchtest du diese Überschneidung trotzdem zuweisen?`;
+}
+
+function getSavedPlanningConflicts(bookings: AdminBooking[]): Map<string, AdminBooking[]> {
+  const conflicts = new Map<string, AdminBooking[]>();
+  for (const booking of getUniqueBookings(bookings)) {
+    const overlaps = getPlanningConflicts(booking, bookings);
+    if (overlaps.length > 0) conflicts.set(booking.documentId, overlaps);
+  }
+  return conflicts;
+}
+
 export function getSavedTeamRoutes(bookings: AdminBooking[]): Map<string, AdminBooking[]> {
   const routes = new Map<string, AdminBooking[]>();
-  const uniqueBookings = new Map(bookings.map((booking) => [booking.documentId, booking]));
-  for (const booking of uniqueBookings.values()) {
+  for (const booking of getUniqueBookings(bookings)) {
     const teamId = booking.confirmation?.assigned_team?.documentId;
     if (!teamId) continue;
     const visits = routes.get(teamId);
@@ -312,29 +406,42 @@ export function getSavedTeamRoutes(bookings: AdminBooking[]): Map<string, AdminB
   return routes;
 }
 
+export function getTeamRouteCounts(routes: Map<string, AdminBooking[]>): Map<string, number> {
+  return new Map([...routes].map(([teamId, visits]) => [teamId, visits.length]));
+}
+
 export function getPlanningWork(
   bookings: AdminBooking[],
   assignments: Map<string, string>,
 ): {
   remaining: AdminBooking[];
+  teamless: AdminBooking[];
   optional: AdminBooking[];
   optionalUnassignedCount: number;
   flagged: AdminBooking[];
+  conflicts: Map<string, AdminBooking[]>;
 } {
   const remaining: AdminBooking[] = [];
+  const teamless: AdminBooking[] = [];
   const optional: AdminBooking[] = [];
   const flagged: AdminBooking[] = [];
   let optionalUnassignedCount = 0;
-  for (const booking of bookings) {
+  const conflicts = getSavedPlanningConflicts(bookings);
+  for (const booking of getUniqueBookings(bookings)) {
     const assignedSlotId = assignments.get(booking.documentId);
     if (!hasBookingPreferences(booking)) {
       optional.push(booking);
       if (!assignedSlotId) optionalUnassignedCount++;
     } else if (!assignedSlotId) {
       remaining.push(booking);
-    } else if (isOutsidePreferences(booking, assignedSlotId)) {
+    } else {
+      if (!booking.confirmation?.assigned_team?.documentId) teamless.push(booking);
+    }
+    if (isOutsidePreferences(booking, assignedSlotId) || conflicts.has(booking.documentId)) {
       flagged.push(booking);
     }
   }
-  return { remaining, optional, optionalUnassignedCount, flagged };
+  remaining.sort(compareBookingLocations);
+  teamless.sort(compareBookingLocations);
+  return { remaining, teamless, optional, optionalUnassignedCount, flagged, conflicts };
 }

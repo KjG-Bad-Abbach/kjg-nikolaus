@@ -117,6 +117,7 @@ describe('AssignmentPage SSR', () => {
       canEdit: true,
       onShowDetails: (): void => {},
       bookings: [booking],
+      allBookings: [booking],
       timeSlot: {
         documentId: 'slot-a',
         start: '2026-12-06T17:00:00Z',
@@ -139,7 +140,7 @@ describe('AssignmentPage SSR', () => {
     // Act
     const selected = render(BookingCheckboxGroup, { props });
     const empty = render(BookingCheckboxGroup, {
-      props: { ...props, bookings: [], assignments: new Map() },
+      props: { ...props, bookings: [], allBookings: [], assignments: new Map() },
     });
 
     // Assert
