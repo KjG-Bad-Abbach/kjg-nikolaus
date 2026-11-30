@@ -595,7 +595,8 @@ Record and resolve any required contract differences before implementing them.
 
 - Frozen-feature audits and all corrective source rechecks are complete, with no introduced open findings.
   Local regression, builds, SQLite rehearsal, supplemental grid timing and release-document reconciliation are complete; deployment and production-performance criteria remain open.
-  Existing risks remain in [FU-001–FU-005](follow-ups.md); the observed native-validation screenshot intermittency and first supplemental preflight failure remain disclosed in verification evidence.
+  The observed native-validation screenshot intermittency and first supplemental preflight failure remain disclosed in verification evidence.
+- [x] Follow-up handoff complete: [FU-001–FU-005](follow-ups.md) own the deferred preview-isolation case and pre-existing dispatch, logging and HTTP-fixture findings; implementation remains open there.
 - Complete work verifiable locally; do not run hosted CI, deploy, send real email, or write remote data as part of local completion.
   Production rollout requires a restored PostgreSQL rehearsal with representative records and matching application artifacts; see [database recovery and rehearsal guidance](../backend/database/README.md).
 - Final canonical unit collection preserves all configured thresholds and source inventory under the [verification policy](#verification-policy); the complete browser rerun passes without source, baseline or tolerance changes.

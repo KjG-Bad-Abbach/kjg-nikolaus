@@ -167,4 +167,4 @@ The full configured E2E suite passed 469 cases across three projects, with five 
 Typecheck, full lint/format and production build passed; CSS bundle hashes and screenshot baselines remained unchanged.
 The final whole-feature review is complete: good to go, with comments; no introduced findings or outstanding review checks.
 Semgrep was unavailable; no live-deployment or actual email-delivery verification was performed.
-Two pre-existing wording/documentation findings are recorded separately in [the backlog](backlog.md); they are not introduced feature defects.
+- [x] Follow-up handoff complete: pre-existing wording/documentation findings moved to [FU-012](follow-ups.md#fu-012) (B001) and [FU-013](follow-ups.md#fu-013) (B002); fixes remain open there.

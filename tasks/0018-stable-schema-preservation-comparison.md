@@ -23,7 +23,7 @@ Do not change database state, table definitions, nested schema arrays or product
 The only test change belongs in `backend/tests/integration/relationTransition.test.ts`.
 Normalize both expected and actual snapshots through one small local helper without mutating Strapi's live schema.
 Sort only the top-level `tables` list, retaining duplicate entries and the complete schema object.
-The caller owns this plan, backlog updates and commits.
+The caller owns this plan, follow-up tracking and commits.
 
 ## Out of Scope
 

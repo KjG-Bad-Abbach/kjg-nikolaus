@@ -592,8 +592,8 @@ Record checks performed and unverified behavior.
 - Address order aids local human knowledge; it does not establish geographic proximity or a feasible route.
 - Overlap checks use slot duration as an internal approximation, not a new promised visit duration.
 - The configured email zone is limited to the schema's 20 values; unsupported values fail visibly rather than expanding the list or substituting another zone.
-  Broader timezone support is deferred to [FU-010](follow-ups.md#fu-010).
-- Email-zone changes preserve stored UTC timestamps and team labels; initial multi-device UI/mail consistency is deferred as [FU-009](follow-ups.md#fu-009), with non-blocking notices in this plan.
+- [x] Follow-up handoff complete: broader configured-zone support moved to [FU-010](follow-ups.md#fu-010), and multi-device UI/mail consistency moved to [FU-009](follow-ups.md#fu-009); both remain deferred there.
+- Email-zone changes preserve stored UTC timestamps and team labels; this plan provides non-blocking mismatch notices only.
 - Existing custom templates can still imply an exact arrival; operator review is a release requirement because startup must not overwrite them.
 - Native browser DST behavior is an accepted simplification, not a pending requirement for a custom resolver.
 - Existing last-write-wins and no-live-collaboration limitations remain; partial patches preserve unrelated fields but do not prevent two administrators overwriting the same field.

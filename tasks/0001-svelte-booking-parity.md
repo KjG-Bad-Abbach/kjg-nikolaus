@@ -153,4 +153,4 @@ Runtime API configuration follows the [explicit configuration contract](0008-run
 
 ### Pre-existing findings outside this parity change
 
-- Remaining security and completion-rule findings and live-stack verification are tracked in [Svelte parity follow-ups](0002-svelte-parity-follow-ups.md).
+- [x] Security and completion-rule findings and public live-stack verification are resolved in [Svelte parity follow-ups](0002-svelte-parity-follow-ups.md); admin deployment verification remains in [task 0005](0005-admin-booking-management.md#phase-5-deployed-admin-operation).
