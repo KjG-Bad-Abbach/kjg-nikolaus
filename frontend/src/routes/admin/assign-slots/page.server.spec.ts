@@ -211,6 +211,7 @@ describe('assignment server load', () => {
     // Arrange
     const earlier = { ...slot, documentId: 'earlier', start: '2026-12-06T00:30:00+02:00' };
     const tied = { ...slot, documentId: 'a-tied' };
+    const publicBase = `https://booking.example.test/${'familyvisits'.repeat(6)}`;
     const savedBooking = (documentId: string): Record<string, unknown> => {
       const entry = booking(documentId);
       return {
@@ -226,7 +227,12 @@ describe('assignment server load', () => {
       Response.json(page([savedBooking('first')], 1, 2)),
       Response.json(page([savedBooking('later')], 2, 2)),
       Response.json({
-        data: { ...configuration, api_token: 'public-secret', email_template: 'private-template' },
+        data: {
+          ...configuration,
+          external_frontend_url: publicBase,
+          api_token: 'public-secret',
+          email_template: 'private-template',
+        },
       }),
       Response.json(page([slot], 1, 3)),
       Response.json(page([earlier], 2, 3)),
@@ -237,7 +243,7 @@ describe('assignment server load', () => {
     // Assert
     expect(result).toMatchObject({
       error: null,
-      config: configuration,
+      config: { ...configuration, external_frontend_url: publicBase },
       bookings: ['first', 'later'].map((documentId) => ({
         id: documentId,
         documentId,

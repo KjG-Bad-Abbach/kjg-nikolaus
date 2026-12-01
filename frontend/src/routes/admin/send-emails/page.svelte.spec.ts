@@ -72,6 +72,7 @@ const data: PageData = {
 };
 const uncertainMessage =
   'Die E-Mail-Zustellung konnte nicht bestätigt werden. Prüfe vor einem erneuten Versand den Versandstatus.';
+const previewError = 'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.';
 const filterBookings: AdminBooking[] = [
   bookings[0],
   {
@@ -142,16 +143,27 @@ async function openSendConfirmation(): Promise<void> {
 }
 
 function previewed(): Response {
+  return previewResponse({
+    subject: 'Canonical subject',
+    html: '<!doctype html><html lang="de"><head></head><body><p>Canonical body</p></body></html>',
+    text: 'Canonical body',
+  });
+}
+
+function previewResponse({
+  subject,
+  html,
+  text,
+}: {
+  subject: string;
+  html: string;
+  text: string;
+}): Response {
   return new Response(
     JSON.stringify({
       type: 'success',
       status: 200,
-      data: JSON.stringify([
-        { subject: 1, html: 2, text: 3 },
-        'Canonical subject',
-        '<!doctype html><html lang="de"><head></head><body><p>Canonical body</p></body></html>',
-        'Canonical body',
-      ]),
+      data: JSON.stringify([{ subject: 1, html: 2, text: 3 }, subject, html, text]),
     }),
   );
 }
@@ -1253,6 +1265,34 @@ describe('sent status reconciliation callback', () => {
 });
 
 describe('canonical preview callback', () => {
+  const selectedBooking = bookings[1];
+  const selectedPreview = {
+    subject: 'Selected booking subject',
+    html: '<!doctype html><html lang="de"><head></head><body><p>Selected booking HTML</p></body></html>',
+    text: 'Selected booking plain text',
+  };
+
+  async function openSelectedBookingPreview(pageData: PageData): Promise<void> {
+    render(SendEmailsPage, { data: pageData });
+    await page.getByRole('checkbox').nth(1).click();
+    const next = page.getByRole('button', { name: 'Weiter', exact: true });
+    await next.click();
+    await next.click();
+  }
+
+  async function expectSelectedCanonicalPreview(): Promise<void> {
+    await expect
+      .element(page.getByTestId('email-preview-subject'))
+      .toHaveTextContent(/^Selected booking subject$/);
+    await expect
+      .element(page.getByTestId('email-preview-text'))
+      .toHaveTextContent(/^Selected booking plain text$/);
+    const htmlPreview = page.getByTitle('HTML-E-Mail-Vorschau');
+    await expect.element(htmlPreview).toBeVisible();
+    expect(htmlPreview.element().getAttribute('srcdoc')).toContain('<p>Selected booking HTML</p>');
+    await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
+  }
+
   it('HandlePreviewEmail_SelectedBookingAndCustomization_Expect_ConfiguredZoneEnvelopeAndBrowserLocalDetails', async () => {
     // Arrange
     mockRequests(async () => previewed());
@@ -1309,15 +1349,20 @@ describe('canonical preview callback', () => {
       'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.',
     ],
     [
-      'error',
-      { type: 'error', status: 500, error: { message: 'private-upstream-error' } },
-      'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.',
+      'unavailable upstream',
+      {
+        type: 'failure',
+        status: 502,
+        data: JSON.stringify([{ error: 1 }, previewError]),
+      },
+      previewError,
     ],
     [
-      'redirect',
-      { type: 'redirect', status: 303, location: '/admin/login' },
-      'Die E-Mail-Vorschau konnte nicht geladen werden. Bitte versuche es erneut.',
+      'error',
+      { type: 'error', status: 500, error: { message: 'private-upstream-error' } },
+      previewError,
     ],
+    ['redirect', { type: 'redirect', status: 303, location: '/admin/login' }, previewError],
   ])(
     'HandlePreviewEmail_%sAction_Expect_VisibleFailureAndExplicitRetryWithoutReplay',
     async (_, result, message) => {
@@ -1325,42 +1370,52 @@ describe('canonical preview callback', () => {
       const preview = vi
         .fn()
         .mockResolvedValueOnce(new Response(JSON.stringify(result)))
-        .mockResolvedValueOnce(previewed());
+        .mockResolvedValueOnce(previewResponse(selectedPreview));
       mockRequests(preview);
       // Act
-      await openPreview();
+      await openSelectedBookingPreview(structuredClone(data));
       // Assert
-      await expect.element(page.getByRole('alert')).toHaveTextContent(message);
+      const alert = page.getByRole('alert');
+      await expect.element(alert).toBeVisible();
+      await expect.element(alert).toHaveTextContent(message);
       await expect
         .element(page.getByRole('button', { name: 'Weiter', exact: true }))
         .toBeDisabled();
-      await expect.element(page.getByTestId('email-preview-body')).not.toBeInTheDocument();
+      const htmlPreview = page.getByTitle('HTML-E-Mail-Vorschau');
+      await expect.element(htmlPreview).not.toBeInTheDocument();
       expect(previewRequests()).toHaveLength(1);
       // Act
       await page.getByRole('button', { name: 'Vorschau aktualisieren' }).click();
       // Assert
-      await expect
-        .element(page.getByTestId('email-preview-subject'))
-        .toHaveTextContent('Canonical subject');
-      await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
-      expect(previewRequests()).toHaveLength(2);
+      await expectSelectedCanonicalPreview();
+      await expect.element(alert).not.toBeInTheDocument();
+      const requests = previewRequests();
+      expect(requests).toHaveLength(2);
+      expect(requests.map(([, options]) => (options?.body as FormData).get('bookingId'))).toEqual([
+        selectedBooking.documentId,
+        selectedBooking.documentId,
+      ]);
+      expect(sendRequests()).toHaveLength(0);
     },
   );
 
-  it('HandlePreviewEmail_NoOverride_Expect_OmittedCustomizationAndNoCredentialFields', async () => {
+  it('HandlePreviewEmail_DefaultTemplatesWithoutOverride_Expect_WarningAndCanonicalPreview', async () => {
     // Arrange
-    mockRequests(async () => previewed());
-    render(SendEmailsPage, { data: structuredClone(data) });
+    mockRequests(async () => previewResponse(selectedPreview));
+    const defaultTemplateData = structuredClone(data);
+    defaultTemplateData.config.usesDefaultTemplates = true;
     // Act
-    await page.getByRole('checkbox').first().click();
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await openSelectedBookingPreview(defaultTemplateData);
     // Assert
-    await expect
-      .element(page.getByTestId('email-preview-subject'))
-      .toHaveTextContent('Canonical subject');
+    const warning = page.getByTestId('email-template-warning');
+    await expect.element(warning).toBeVisible();
+    await expect.element(warning).toHaveTextContent('Standardvorlagen');
+    await expectSelectedCanonicalPreview();
+    expect(previewRequests()).toHaveLength(1);
+    expect(sendRequests()).toHaveLength(0);
     const form = previewRequests()[0][1]?.body as FormData;
     expect([...form.keys()]).toEqual(['bookingId', 'timeZone']);
+    expect(form.get('bookingId')).toBe(selectedBooking.documentId);
     expect(form.get('timeZone')).toBe(data.config.time_zone);
   });
 });

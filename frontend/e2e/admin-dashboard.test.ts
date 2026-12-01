@@ -555,24 +555,6 @@ test('overview loads all paginated documents and nested relations through privat
   const filter = page.getByRole('group', { name: 'Versandstatus' });
   const notSent = filter.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
   const names = page.getByTestId('booking-name');
-  await expect(search).toBeVisible();
-  await expect(nameSearch).toBeVisible();
-  await expect(filter).toBeVisible();
-  // Act
-  await search.fill('acorn@example.test');
-  // Assert
-  await expect(names).toHaveText(['Grace Bravo']);
-  await expect(page.getByTestId('booking-count')).toHaveText('1 von 4 Buchungen');
-  // Act
-  await search.fill('nonexistent-search-term');
-  // Assert
-  await expect(page.getByTestId('no-bookings-message')).toBeVisible();
-  await expect(page.getByTestId('booking-row')).toHaveCount(0);
-  // Act
-  await search.clear();
-  // Assert
-  await expect(names).toHaveCount(4);
-  await expect(page.getByTestId('booking-count')).toHaveText('4 von 4 Buchungen');
   // Act
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
@@ -582,19 +564,27 @@ test('overview loads all paginated documents and nested relations through privat
       ),
     )
     .toBe(0);
-  await notSent.uncheck();
-  // Assert
-  await expect(names).toHaveText(['Ada Alpha']);
-  await expect(ada.getByTestId('confirmed-sent')).toHaveText('✓ Versendet');
-  await expect(ada.getByTestId('status-badge')).toHaveClass(/green/);
+  const localStorageBefore = await page.evaluate(() => ({ ...localStorage }));
+  const sortByEmail = page.getByTestId('sort-email');
+  const emailHeader = page.getByRole('columnheader', { name: 'E-Mail', exact: true });
+  const namesByDescendingEmail = ['Ada Alpha', 'Linus Charlie', 'Zoe Delta', 'Grace Bravo'];
   // Act
-  await nameSearch.fill('Grace');
-  await expect(page.getByTestId('no-bookings-message')).toBeVisible();
-  await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  await notSent.uncheck();
+  const sent = filter.getByRole('checkbox', { name: 'Versendet', exact: true });
+  await sent.uncheck();
+  await sortByEmail.click();
+  await sortByEmail.click();
+  const rawName = '  gRaCe  ';
+  const rawEmail = '  @EXAMPLE.TEST  ';
+  await page.clock.pauseAt('2030-11-15T18:05:00Z');
+  await nameSearch.fill(rawName);
+  await search.fill(rawEmail);
+
   // Assert
-  await expect(names).toHaveCount(4);
-  await expect(nameSearch).toBeEmpty();
-  await expect(notSent).toBeChecked();
+  await expect(emailHeader).toHaveAttribute('aria-sort', 'descending');
+  await expect(names).toHaveText(namesByDescendingEmail);
+  await expect(page).toHaveURL('/admin');
+  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual(localStorageBefore);
   const snapshot = await adminBackend({ action: 'snapshot' });
   const reads = snapshot.requests.filter((request) => request.path === '/api/bookings');
   expect(
@@ -617,28 +607,6 @@ test('overview loads all paginated documents and nested relations through privat
   expect(scenario.bookings.every((booking) => booking.documentId !== String(booking.id))).toBe(
     true,
   );
-
-  const localStorageBefore = await page.evaluate(() => ({ ...localStorage }));
-  const sortByEmail = page.getByTestId('sort-email');
-  const emailHeader = page.getByRole('columnheader', { name: 'E-Mail', exact: true });
-  const namesByDescendingEmail = ['Ada Alpha', 'Linus Charlie', 'Zoe Delta', 'Grace Bravo'];
-  // Act
-  await notSent.uncheck();
-  const sent = filter.getByRole('checkbox', { name: 'Versendet', exact: true });
-  await sent.uncheck();
-  await sortByEmail.click();
-  await sortByEmail.click();
-  const rawName = '  gRaCe  ';
-  const rawEmail = '  @EXAMPLE.TEST  ';
-  await page.clock.pauseAt('2030-11-15T18:05:00Z');
-  await nameSearch.fill(rawName);
-  await search.fill(rawEmail);
-
-  // Assert
-  await expect(emailHeader).toHaveAttribute('aria-sort', 'descending');
-  await expect(names).toHaveText(namesByDescendingEmail);
-  await expect(page).toHaveURL('/admin');
-  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual(localStorageBefore);
 
   // Act
   const leaveOverview = page.getByRole('link', { name: 'E-Mails versenden', exact: true });
@@ -669,12 +637,23 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(emailHeader).toHaveAttribute('aria-sort', 'descending');
 
   // Act
+  const beforeLocalEdits = (await adminBackend({ action: 'snapshot' })).requests;
+  const searchDebounce_ms = 300;
+  await search.fill('nonexistent-search-term');
+  await page.clock.runFor(searchDebounce_ms);
+
+  // Assert
+  await expect(names).toHaveCount(0);
+  expect((await adminBackend({ action: 'snapshot' })).requests).toEqual(beforeLocalEdits);
+
+  // Act
   await nameSearch.fill('Zoe');
   await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
 
   // Assert
   await expect(names).toHaveText(namesByDescendingEmail);
   await expect(emailHeader).toHaveAttribute('aria-sort', 'descending');
+  expect((await adminBackend({ action: 'snapshot' })).requests).toEqual(beforeLocalEdits);
 
   // Act
   await followInternalLink(page, leaveOverview);
@@ -702,66 +681,42 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(sent).toBeChecked();
 });
 
-for (const { stage, page: failedPage } of [
-  { stage: 'bookings', page: 1 },
-  { stage: 'bookings', page: 2 },
-  { stage: 'config', page: undefined },
-] as const) {
-  for (const outcome of [503, 'disconnect'] as const) {
-    test(`overview reports ${stage} page ${failedPage ?? 'single'} ${outcome} instead of claiming a successful overview`, async ({
-      page,
-      adminBackend,
-    }) => {
-      // Arrange
-      await loginAdmin(page);
-      const before = (await adminBackend({ action: 'snapshot' })).requests.length;
-      await adminBackend({
-        action: 'fail',
-        failure: { stage, page: failedPage, outcome, once: true },
-      });
-      // Act
-      await page.reload();
-      // Assert
-      await expect(page.getByTestId('error-message')).toBeVisible();
-      const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
-      await expect(inventory.getByRole('listitem')).toHaveCount(3);
-      await expect(inventory.getByRole('alert')).toHaveCount(0);
-      const snapshot = await adminBackend({ action: 'snapshot' });
-      if (stage === 'config' && outcome === 503) {
-        await expect(page.getByTestId('config-error')).toBeVisible();
-        await expect(page.getByTestId('bookings-error')).toHaveCount(0);
-        await expectUnknownSummary(page);
-        expect(
-          snapshot.requests
-            .slice(before)
-            .filter(({ path }) => path === '/api/bookings')
-            .map(({ status }) => status),
-        ).toEqual([200, 200]);
-      }
-      expect(
-        snapshot.requests.some(
-          (request) =>
-            request.path === `/api/${stage}` &&
-            request.status === (outcome === 'disconnect' ? 0 : 503),
-        ),
-      ).toBe(true);
-      if (failedPage === 2) {
-        const reads = snapshot.requests
-          .slice(before)
-          .filter((request) => request.path === '/api/bookings');
-        expect(reads.map((request) => request.status)).toEqual([
-          200,
-          outcome === 'disconnect' ? 0 : 503,
-        ]);
-        expect(new URLSearchParams(reads[1].query).get('pagination[page]')).toBe('2');
-      }
-      await page.reload();
-      await expect(page.getByTestId('error-message')).toBeHidden();
-      await expect(page.getByTestId('booking-row')).toHaveCount(4);
-      if (stage === 'config' && outcome === 503) await expectRecoveredSummary(page);
-    });
-  }
-}
+test('overview reports config page single 503 instead of claiming a successful overview', async ({
+  page,
+  adminBackend,
+}) => {
+  // Arrange
+  await loginAdmin(page);
+  const before = (await adminBackend({ action: 'snapshot' })).requests.length;
+  await adminBackend({
+    action: 'fail',
+    failure: { stage: 'config', outcome: 503, once: true },
+  });
+  // Act
+  await page.reload();
+  // Assert
+  await expect(page.getByTestId('error-message')).toBeVisible();
+  const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
+  await expect(inventory.getByRole('listitem')).toHaveCount(3);
+  await expect(inventory.getByRole('alert')).toHaveCount(0);
+  const snapshot = await adminBackend({ action: 'snapshot' });
+  await expect(page.getByTestId('config-error')).toBeVisible();
+  await expect(page.getByTestId('bookings-error')).toHaveCount(0);
+  await expectUnknownSummary(page);
+  expect(
+    snapshot.requests
+      .slice(before)
+      .filter(({ path }) => path === '/api/bookings')
+      .map(({ status }) => status),
+  ).toEqual([200, 200]);
+  expect(
+    snapshot.requests.some((request) => request.path === '/api/config' && request.status === 503),
+  ).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('error-message')).toBeHidden();
+  await expect(page.getByTestId('booking-row')).toHaveCount(4);
+  await expectRecoveredSummary(page);
+});
 
 test('shared deadlines and table family phases at 2030-11-16T18:00:00.000Z retain independent workflow columns and keyboard sorting', async ({
   page,

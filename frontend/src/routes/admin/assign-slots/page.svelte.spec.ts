@@ -113,13 +113,18 @@ const compactAddress = {
   place: 'Bad Abbach',
 };
 const alignmentTolerance_px = 1;
+const assignmentViewportHeight_px = 900;
 
-async function withAssignmentViewport(width_px: number, run: () => Promise<void>): Promise<void> {
-  const height_px = 900;
+async function withAssignmentViewport(
+  width_px: number,
+  height_px: number,
+  run: () => Promise<void>,
+): Promise<void> {
   const originalViewport = { width_px: window.innerWidth, height_px: window.innerHeight };
   await page.viewport(width_px, height_px);
   try {
     expect(window.innerWidth).toBe(width_px);
+    expect(window.innerHeight).toBe(height_px);
     await run();
   } finally {
     await page.viewport(originalViewport.width_px, originalViewport.height_px);
@@ -6624,7 +6629,7 @@ describe('AssignmentPage', () => {
   it.each([1440, 375])(
     'AssignmentPage_OpenSavedRoutesAt%ipx_Expect_IndependentDisclosureDetailsAndDayLayoutAfterRemount',
     async (width_px) => {
-      await withAssignmentViewport(width_px, async () => {
+      await withAssignmentViewport(width_px, assignmentViewportHeight_px, async () => {
         // Arrange
         const data = structuredClone(requestData);
         const firstDay = '2026-12-06';
@@ -6850,7 +6855,7 @@ describe('AssignmentPage', () => {
   it.each([1440, 375])(
     'AssignmentPage_UnevenTeamCardsAt%ipx_Expect_DayColumnsOrDayMajorStackWithoutOverflow',
     async (width_px) => {
-      await withAssignmentViewport(width_px, async () => {
+      await withAssignmentViewport(width_px, assignmentViewportHeight_px, async () => {
         // Arrange
         const data = structuredClone(requestData);
         const firstDayDate = '2026-12-06';
@@ -6921,7 +6926,7 @@ describe('AssignmentPage', () => {
   it.each([1440, 375])(
     'AssignmentPage_KeyboardReassignmentAt%ipx_Expect_OneAcknowledgedWriteAndExclusiveActivationWithFocus',
     async (width_px) => {
-      await withAssignmentViewport(width_px, async () => {
+      await withAssignmentViewport(width_px, assignmentViewportHeight_px, async () => {
         // Arrange
         const data = confirmedData();
         data.bookings[0].confirmation!.confirmation_sent = false;
@@ -7023,7 +7028,7 @@ describe('AssignmentPage', () => {
   it.each([1440, 393])(
     'AssignmentPage_CompactMouseTargetsAt%ipx_Expect_ActivationWithoutWriteAndOneAcknowledgmentPerToggle',
     async (width_px) => {
-      await withAssignmentViewport(width_px, async () => {
+      await withAssignmentViewport(width_px, assignmentViewportHeight_px, async () => {
         // Arrange
         const data = structuredClone(requestData);
         data.bookings[0].contact_person.first_name = 'G';
@@ -7751,6 +7756,83 @@ describe('AssignmentPage', () => {
     await expect.element(details).not.toHaveTextContent('Unbenannt');
     expect(fetch).not.toHaveBeenCalled();
     expect(unloadPrevented()).toBe(false);
+  });
+
+  it('AssignmentPage_ManualBookingLinkAt320By256_Expect_KeyboardAccessAndScrollableDetails', async () => {
+    // Arrange
+    const width_px = 320;
+    const height_px = 256;
+    const data = confirmedData();
+    const publicBase = `https://booking.example.test/${'familyvisits'.repeat(6)}`;
+    data.config!.external_frontend_url = publicBase;
+    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined!);
+    render(AssignmentPage, { data });
+    await expandBookingCopies();
+    const assignedCell = page
+      .getByTestId('time-slot-cell')
+      .all()
+      .find((cell) => cell.element().getAttribute('data-slot-id') === slot.documentId);
+    const trigger = assignedCell!.getByRole('button', {
+      name: 'Details: Alex Family',
+      exact: true,
+    });
+
+    await withAssignmentViewport(width_px, height_px, async () => {
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      const region = dialog.getByRole('region', { name: 'Buchungsangaben' });
+      const copy = dialog.getByRole('button', { name: 'Buchungslink kopieren', exact: true });
+
+      // Act
+      (copy.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard('{Enter}');
+
+      // Assert
+      await expect
+        .element(dialog.getByRole('status'))
+        .toHaveTextContent(/^Markiere den Buchungslink und kopiere ihn manuell\.$/);
+      await expect.element(copy).toHaveFocus();
+      expect(region.element().clientHeight).toBeGreaterThan(0);
+      region.element().scrollIntoView({ block: 'center', inline: 'nearest' });
+      await expect.element(region).toBeInViewport();
+
+      // Act
+      await userEvent.tab();
+
+      // Assert
+      const field = dialog.getByRole('textbox', { name: 'Buchungslink', exact: true });
+      await expect.element(field).toHaveFocus();
+      await expect.element(field).toHaveValue(`${publicBase}/?id=booking-a`);
+      await expect.element(field).toBeInViewport();
+      expect(field.element().scrollWidth).toBe(field.element().clientWidth);
+
+      const chooser = dialog.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
+      const close = dialog.getByRole('button', { name: 'Schließen', exact: true });
+      const panel = dialog.getByTestId('booking-details').element();
+
+      // Act & Assert
+      for (const previousTabStop of [copy, close, region]) {
+        await userEvent.tab({ shift: true });
+        await expect.element(previousTabStop).toHaveFocus();
+      }
+      await expect.element(chooser).not.toBeInViewport();
+      const beforeHome_px = panel.scrollTop;
+
+      // Act
+      await userEvent.keyboard('{Home}');
+
+      // Assert
+      await expect.poll(() => panel.scrollTop).toBeLessThan(beforeHome_px);
+      await expect.element(region).toHaveFocus();
+      await expect.element(chooser).toBeInViewport();
+
+      // Act
+      await close.click();
+
+      // Assert
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(trigger).toHaveFocus();
+    });
   });
 
   beforeEach(() => {

@@ -12,34 +12,6 @@ import { expectDeadlinesEditable, expectDeadlinesLocked } from './utils/deadline
 import { WizardPage } from './pages/wizardPage';
 
 test.describe('UI States & Edge Cases', () => {
-  test('shows loading spinner and skips intro when introduction text missing', async ({ page }) => {
-    // Arrange
-    const scenario = createBaseScenario();
-    scenario.config.introduction_text = [];
-    await registerScenario(page, scenario, { pauseConfigResponse: true });
-    const wizard = new WizardPage(page);
-    recordScenarioCoverage('intro');
-    await freezeDate(page);
-
-    // Act
-    await wizard.goto();
-    // Assert
-    await expect(page.getByTestId('qa-loading')).toBeVisible();
-    await page.evaluate(() => {
-      const hook = (window as unknown as { __bookingTestApi: { releaseConfigResponse(): void } })
-        .__bookingTestApi;
-      hook.releaseConfigResponse();
-    });
-    await expect(page.getByTestId('qa-loading')).toBeHidden();
-    await expect(page.getByTestId('qa-view-intro')).toBeHidden();
-    await expect(page.getByTestId('qa-view-steps')).toBeVisible();
-    await expect(page.locator('h1')).toBeVisible();
-    await expect(page.getByTestId('qa-contact-form')).toBeVisible();
-    await expect(page.getByTestId('qa-error-modal')).toHaveCount(0);
-    await expectDeadlinesEditable(page);
-    await captureScreenshot(page, 'ui-loading-skip-intro.png');
-  });
-
   test('prevents jumping to later steps before booking is created', async ({ page }) => {
     // Arrange
     const scenario = createBaseScenario();

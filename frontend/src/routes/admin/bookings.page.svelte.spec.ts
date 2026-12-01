@@ -381,6 +381,24 @@ describe('AdminPage bookings', () => {
     // Assert
     expect(count.element().textContent).toContain('1 von 2 Buchungen');
     expect(page.getByTestId('booking-name').element().textContent).toContain('Robin');
+
+    // Act
+    await email.fill('nonexistent-search-term');
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms + debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    await expect.element(page.getByTestId('no-bookings-message')).toBeVisible();
+    expect(page.getByTestId('booking-row').elements()).toHaveLength(0);
+
+    // Act
+    await email.fill('');
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms + debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    expect(page.getByTestId('booking-row').elements()).toHaveLength(2);
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
   });
 
   it('AdminPage_PendingSearchAcrossInstancesAndUnmount_Expect_IsolatedQueriesAndSurvivingDebounce', async () => {
@@ -475,7 +493,6 @@ describe('AdminPage bookings', () => {
     },
     {
       ...requestData,
-      bookings: [],
       config: null,
       configError: 'Failed to load configuration. Please retry.',
     },
@@ -483,16 +500,28 @@ describe('AdminPage bookings', () => {
     'AdminPage_EmptyRequestWithBookingsError$bookingsErrorAndConfigError$configError_Expect_EmptyStateAndRecoveryFromRequestData',
     async (data) => {
       // Arrange
+      const timeSlots = [
+        assignedSlot,
+        { ...assignedSlot, id: 'slot-2', documentId: 'slot-2' },
+        { ...assignedSlot, id: 'slot-3', documentId: 'slot-3' },
+      ].map((slot) => ({ ...slot, available_reservations: 1 }));
+
       // Act
-      const { rerender } = render(AdminPage, { data });
+      const { rerender } = render(AdminPage, { data: { ...data, timeSlots } });
 
       // Assert
       await expect.element(page.getByRole('heading', { name: 'Buchungsübersicht' })).toBeVisible();
       await expect.element(page.getByTestId('booking-row')).not.toBeInTheDocument();
+      const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
+      await expect.element(inventory.getByRole('listitem').nth(2)).toBeVisible();
+      expect(inventory.getByRole('listitem').elements()).toHaveLength(3);
+      await expect.element(inventory.getByRole('alert')).not.toBeInTheDocument();
       const error = data.bookingsError ?? data.configError;
       if (error) {
+        const errorMessage = page.getByTestId('error-message');
+        await expect.element(errorMessage).toBeVisible();
         await expect
-          .element(page.getByTestId('error-message'))
+          .element(errorMessage)
           .toHaveTextContent('Buchungsübersicht nicht verfügbar. Bitte Daten neu laden.');
         await expect.element(page.getByTestId('booking-table')).not.toBeInTheDocument();
         await expect.element(page.getByTestId('booking-count')).not.toBeInTheDocument();
@@ -509,12 +538,13 @@ describe('AdminPage bookings', () => {
       await expect.element(page.getByTestId('deadline-summary')).not.toBeInTheDocument();
 
       // Act
-      await rerender({ data: requestData });
+      await rerender({ data: { ...requestData, timeSlots } });
 
       // Assert
       await expect.element(page.getByTestId('error-message')).not.toBeInTheDocument();
       await expect.element(page.getByTestId('deadline-summary')).not.toBeInTheDocument();
       await expect.element(page.getByTestId('no-bookings-message')).not.toBeInTheDocument();
+      expect(page.getByTestId('booking-row').elements()).toHaveLength(requestData.bookings.length);
       await expect
         .element(page.getByTestId('booking-count'))
         .toHaveTextContent('2 von 2 Buchungen');
@@ -983,6 +1013,7 @@ describe('AdminPage bookings', () => {
 
   it('AdminPage_AllAndNoBinaryChoices_Expect_UnrestrictedRowsAndRetainedChoices', async () => {
     // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const unsent = { ...routePlanning, confirmation: undefined };
     render(AdminPage, { data: { ...requestData, bookings: [complete, unsent] } });
     const delivery = page.getByRole('group', { name: 'Versandstatus', exact: true });
@@ -990,6 +1021,8 @@ describe('AdminPage bookings', () => {
     const notSent = delivery.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
     const indicator = delivery.getByText('1 ausgewählt');
     const count = page.getByTestId('booking-count');
+    const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const searchDebounce_ms = 300;
     await expect.element(sent).toBeChecked();
     await expect.element(notSent).toBeChecked();
     await expect.element(indicator).not.toBeInTheDocument();
@@ -1029,5 +1062,22 @@ describe('AdminPage bookings', () => {
     await expect.element(notSent).toBeChecked();
     await expect.element(delivery.getByText(/\d+ ausgewählt/)).not.toBeInTheDocument();
     await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
+
+    // Act
+    await notSent.click();
+    await nameSearch.fill('Robin');
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+    flushSync();
+
+    // Assert
+    await expect.element(page.getByTestId('no-bookings-message')).toBeVisible();
+
+    // Act
+    await page.getByRole('button', { name: 'Alle Filter zurücksetzen', exact: true }).click();
+
+    // Assert
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
+    await expect.element(nameSearch).toHaveValue('');
+    await expect.element(notSent).toBeChecked();
   });
 });

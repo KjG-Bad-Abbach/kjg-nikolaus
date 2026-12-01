@@ -414,7 +414,11 @@ describe('AdminLayout', () => {
       const { rerender } = render(AdminLayout, { data, children });
 
       // Assert
-      await expect.element(page.getByTestId(`${failedRead}-error`)).toHaveTextContent(message);
+      const error = page.getByTestId(`${failedRead}-error`);
+      await expect.element(error).toBeVisible();
+      await expect.element(error).toHaveTextContent(message);
+      const healthyRead = failedRead === 'bookings' ? 'config' : 'bookings';
+      await expect.element(page.getByTestId(`${healthyRead}-error`)).not.toBeInTheDocument();
       await expect.element(page.getByTestId('deadline-summary')).toBeVisible();
       await expect.element(page.getByText('Admin route content')).toBeVisible();
       for (const card of ['planning-deadline-card', 'final-deadline-card']) {
