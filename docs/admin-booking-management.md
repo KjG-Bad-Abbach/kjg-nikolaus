@@ -247,10 +247,36 @@ Queued saves can start and running saves can finish while the destination loads;
 
 ## Table controls and approval dialogs support keyboard use
 
-Overview search matches the displayed full name, partial names, and email.
-Overview and email-page inputs update immediately; their shared instance-owned helper applies text searches after 300 ms, cancelling replaced queries and timers on unmount.
-Status filters and inventory updates remain immediate and retain each page's existing matching rules.
-Native sort buttons expose the active direction through `aria-sort`.
+```mermaid
+flowchart LR
+    Data["Loaded bookings and<br>preference requirement"]
+    Completion["Shared completion states"]
+    Filters["Overview header filters"]
+    Search["Separate name and email<br>queries after 300 ms"]
+    Match["Match all active filters"]
+    Sort["Sort matching rows"]
+    Data --> Completion
+    Completion --> Match
+    Filters -->|Checkboxes immediately| Match
+    Filters --> Search
+    Search --> Match
+    Match --> Sort
+```
+
+The overview places labelled searches and always-visible checkboxes under their column headings, outside the sort buttons.
+Name matches the displayed full name and email matches only the email address, using trimmed, case-insensitive substrings.
+Inputs update immediately; the instance-owned debounce helper applies text queries after 300 ms and cancels replaced queries and timers on unmount.
+The email page keeps its own search and matching rules.
+
+Choices combine with OR inside one group and AND across groups and searches.
+Selecting all or clearing every choice leaves that group unrestricted.
+Planning covers street address and preferred slots; Details covers contact, gift location and children.
+Assignment and delivery use the saved assigned-slot relation and sent flag, not email receipt.
+Reset clears both searches and restores every checkbox immediately, including when a search is pending.
+No matches leave the controls and matching/total count visible.
+
+Sorting never changes filters; the most recently used columns break ties in order and retain their directions.
+Only the primary header exposes its direction through `aria-sort`.
 Assigned-slot dates remain neutral during SSR, then use the mounted browser's explicit IANA zone.
 
 The shared confirmation component uses a controlled native modal dialog.

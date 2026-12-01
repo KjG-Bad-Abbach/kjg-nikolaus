@@ -440,10 +440,13 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(
     page.getByTestId('planning-deadline-card').getByTestId('countdown-timer'),
   ).toContainText(/\d+ T/);
-  const search = page.getByLabel('Nach Name oder E-Mail suchen');
-  const filter = page.getByLabel('Nach Status filtern');
+  const search = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+  const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+  const filter = page.getByRole('group', { name: 'Versandstatus' });
+  const notSent = filter.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
   const names = page.getByTestId('booking-name');
   await expect(search).toBeVisible();
+  await expect(nameSearch).toBeVisible();
   await expect(filter).toBeVisible();
   // Act
   await search.fill('acorn@example.test');
@@ -461,11 +464,27 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(names).toHaveCount(4);
   await expect(page.getByTestId('booking-count')).toHaveText('4 von 4 Buchungen');
   // Act
-  await filter.selectOption('confirmed');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(0);
+  await notSent.uncheck();
   // Assert
   await expect(names).toHaveText(['Ada Alpha']);
   await expect(ada.getByTestId('confirmed-sent')).toHaveText('✓ Versendet');
   await expect(ada.getByTestId('status-badge')).toHaveClass(/green/);
+  // Act
+  await nameSearch.fill('Grace');
+  await expect(page.getByTestId('no-bookings-message')).toBeVisible();
+  await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  // Assert
+  await expect(names).toHaveCount(4);
+  await expect(nameSearch).toBeEmpty();
+  await expect(notSent).toBeChecked();
   const snapshot = await adminBackend({ action: 'snapshot' });
   const reads = snapshot.requests.filter((request) => request.path === '/api/bookings');
   expect(
@@ -590,8 +609,8 @@ test('shared deadlines and table family phases at 2030-11-16T18:00:00.000Z retai
   await expect(fullBadge).toHaveClass(/bg-green-100/);
   // Act
   const sort = page.getByTestId('sort-name');
-  // Enter from the adjacent sort button, independent of native scroll-container tab stops.
-  await page.getByTestId('sort-email').focus();
+  // Enter from the adjacent search field, independent of native scroll-container tab stops.
+  await page.getByRole('searchbox', { name: 'Nach Name suchen' }).focus();
   await page.keyboard.press('Shift+Tab');
   // Assert
   await expect(sort).toBeFocused();

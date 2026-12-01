@@ -163,28 +163,21 @@ describe('AdminPage', () => {
     await expect
       .element(page.getByRole('link', { name: 'Zu den Buchungen' }))
       .toHaveAttribute('href', '/admin#bookings');
-    await expect
-      .element(page.getByRole('searchbox', { name: 'Nach Name oder E-Mail suchen' }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole('searchbox'))
-      .toHaveAttribute('placeholder', 'Nach Name oder E-Mail suchen …');
-    await expect.element(page.getByRole('combobox', { name: 'Nach Status filtern' })).toBeVisible();
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .map((option) => ({
-          label: option.textContent,
-          value: (option as HTMLOptionElement).value,
-        })),
-    ).toEqual([
-      { label: 'Alle Status', value: 'all' },
-      { label: 'Vollständig', value: 'complete' },
-      { label: 'Planungsangaben vollständig', value: 'route-planning' },
-      { label: 'Unvollständig', value: 'incomplete' },
-      { label: 'Versendet', value: 'confirmed' },
-    ]);
-    await expect.element(page.getByTestId('booking-table')).toBeVisible();
+    const bookingsRegion = page.getByRole('region', { name: 'Buchungsübersicht' });
+    expect(bookingsRegion.getByRole('searchbox').elements()).toHaveLength(2);
+    await expect.element(bookingsRegion.getByRole('combobox')).not.toBeInTheDocument();
+    for (const name of ['Nach Name suchen', 'Nach E-Mail suchen']) {
+      const search = bookingsRegion.getByRole('searchbox', { name });
+      await expect.element(search).toBeVisible();
+      await expect.element(search).toHaveAttribute('placeholder', 'Suchen …');
+    }
+    for (const groupName of ['Planung', 'Details']) {
+      const group = bookingsRegion.getByRole('group', { name: groupName, exact: true });
+      for (const checkboxName of ['Leer', 'Teilweise', 'Vollständig'])
+        await expect
+          .element(group.getByRole('checkbox', { name: checkboxName, exact: true }))
+          .toBeChecked();
+    }
+    await expect.element(bookingsRegion.getByTestId('booking-table')).toBeVisible();
   });
 });

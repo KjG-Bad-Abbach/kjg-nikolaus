@@ -7,13 +7,21 @@
   import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getAdminWorkFocus } from '$lib/utils/adminWorkFocus';
+  import { createBookingFilters, normalizeBookingSearch } from '$lib/utils/adminOverview';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
 
-  let searchQuery = $state('');
-  const appliedSearchQuery = useDebouncedSearchQuery(() => searchQuery);
-  let statusFilter = $state('all');
+  let filters = $state(createBookingFilters());
+  const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
+  const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
+  const searches = $derived({ name: nameSearch.value, email: emailSearch.value });
+
+  function resetFilters(): void {
+    filters = createBookingFilters();
+    nameSearch.applyImmediately();
+    emailSearch.applyImmediately();
+  }
 
   const clock = useAdminDeadlineClock();
   const focus = $derived(getAdminWorkFocus(data, clock.timestamp_ms));
@@ -134,41 +142,6 @@
     <div>
       <h2 id="bookings-heading" class="mb-6 text-3xl font-bold text-gray-900">Buchungsübersicht</h2>
 
-      <!-- Search and Filter -->
-      <div class="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:gap-6">
-        <div class="flex-1">
-          <label for="search" class="mb-2 block text-sm font-medium text-gray-700">
-            Nach Name oder E-Mail suchen
-          </label>
-          <input
-            id="search"
-            type="search"
-            placeholder="Nach Name oder E-Mail suchen …"
-            bind:value={searchQuery}
-            class="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
-            data-testid="search-input"
-          />
-        </div>
-
-        <div>
-          <label for="status-filter" class="mb-2 block text-sm font-medium text-gray-700">
-            Nach Status filtern
-          </label>
-          <select
-            id="status-filter"
-            bind:value={statusFilter}
-            class="rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
-            data-testid="status-filter"
-          >
-            <option value="all">Alle Status</option>
-            <option value="complete">Vollständig</option>
-            <option value="route-planning">Planungsangaben vollständig</option>
-            <option value="incomplete">Unvollständig</option>
-            <option value="confirmed">Versendet</option>
-          </select>
-        </div>
-      </div>
-
       {#if data.bookingsError || data.configError}
         <div
           class="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800"
@@ -181,8 +154,9 @@
         <!-- Determine max_time_slots from config -->
         <BookingTable
           bookings={data.bookings}
-          searchQuery={appliedSearchQuery.value}
-          {statusFilter}
+          bind:filters
+          {searches}
+          {resetFilters}
           maxTimeSlots={data.config.max_time_slots}
           routePlanningDeadline={data.config.route_planning_deadline}
           finalDeadline={data.config.final_deadline}

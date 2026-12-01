@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 import BookingTable from './BookingTable.svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { createBookingFilters } from '$lib/utils/adminOverview';
 
 describe('BookingTable SSR', () => {
   it('BookingTable_UTCServer_Expect_NeutralAssignedSlotUntilBrowserZoneIsKnown', () => {
@@ -32,6 +33,9 @@ describe('BookingTable SSR', () => {
           bookings: [booking],
           routePlanningDeadline: '2026-12-01T18:00:00Z',
           finalDeadline: '2026-12-03T18:00:00Z',
+          filters: createBookingFilters(),
+          searches: { name: '', email: '' },
+          resetFilters: vi.fn(),
         },
       });
 
@@ -40,7 +44,9 @@ describe('BookingTable SSR', () => {
       expect(result.body).toMatch(/data-testid="assigned-slot">\s*<\/span>/);
       expect(result.body).not.toContain('5.12.2026');
       expect(result.body).not.toContain('6.12.2026');
-      expect(result.body).not.toContain('Nicht zugewiesen');
+      const row = result.body.match(/<tr\b[^>]*data-testid="booking-row"[^>]*>[\s\S]*?<\/tr>/)?.[0];
+      expect(row).toBeDefined();
+      expect(row).not.toContain('Nicht zugewiesen');
       expect(format).not.toHaveBeenCalled();
       expect(result.body).toContain('Familienbearbeitungsphase unbekannt');
       expect(result.body).not.toMatch(/<th\b[^>]*>.*?Familienbearbeitung geschlossen/);

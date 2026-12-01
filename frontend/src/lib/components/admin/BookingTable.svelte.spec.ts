@@ -1,8 +1,31 @@
 import { page, userEvent } from 'vitest/browser';
 import { describe, it, expect, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
+import { render as renderComponent } from 'vitest-browser-svelte';
+import type { ComponentProps } from 'svelte';
 import BookingTable from './BookingTable.svelte';
 import type { AdminBooking, ContactPerson } from '$lib/types/admin';
+import {
+  createBookingFilters,
+  normalizeBookingSearch,
+  type BookingFilters,
+} from '$lib/utils/adminOverview';
+
+type TableProps = ComponentProps<typeof BookingTable>;
+
+function render(
+  component: typeof BookingTable,
+  props: Omit<TableProps, 'filters' | 'searches' | 'resetFilters'> & {
+    filters?: BookingFilters;
+    searches?: TableProps['searches'];
+  },
+): ReturnType<typeof renderComponent<typeof BookingTable>> {
+  return renderComponent(component, {
+    filters: createBookingFilters(),
+    searches: { name: '', email: '' },
+    resetFilters: vi.fn(),
+    ...props,
+  });
+}
 
 /**
  * Unit tests for BookingTable component
@@ -385,13 +408,18 @@ describe('BookingTable', () => {
   );
 
   it.each(['jOhN dOe', '  jOhN dOe \t', ' ohN ', ' dOe ', ' JOHN@EXAMPLE ', ' \t '])(
-    'BookingTable_NormalizedSearch_Expect_DisplayedNameOrEmailMatches (%s)',
+    'BookingTable_AppliedSearch_Expect_SelectedFieldMatches (%s)',
     async (searchQuery) => {
       // Arrange
       const bookings = [mockBooking1, mockBooking2];
 
       // Act
-      render(BookingTable, { ...deadlineProps, bookings, searchQuery });
+      const field = searchQuery.includes('@') ? 'email' : 'name';
+      render(BookingTable, {
+        ...deadlineProps,
+        bookings,
+        searches: { name: '', email: '', [field]: normalizeBookingSearch(searchQuery) },
+      });
 
       // Assert
       await expect.element(page.getByText('John Doe')).toBeInTheDocument();
@@ -420,9 +448,26 @@ describe('BookingTable', () => {
 
       try {
         // Act
-        for (const [index, name] of ['Name', 'E-Mail', 'Gesamtstatus'].entries()) {
+        for (const [index, [predecessor, button]] of [
+          [
+            page
+              .getByRole('group', { name: 'Gewählte Zeitfenster' })
+              .getByRole('checkbox', { name: 'Vollständig' }),
+            page.getByTestId('sort-name'),
+          ],
+          [
+            page.getByRole('searchbox', { name: 'Nach Name suchen' }),
+            page.getByTestId('sort-email'),
+          ],
+          [
+            page
+              .getByRole('group', { name: 'Kinder' })
+              .getByRole('checkbox', { name: 'Vollständig' }),
+            page.getByTestId('sort-status'),
+          ],
+        ].entries()) {
+          (predecessor.element() as HTMLElement).focus();
           await userEvent.tab();
-          const button = page.getByRole('button', { name });
 
           // Assert
           await expect.element(button).toHaveFocus();
@@ -467,6 +512,238 @@ describe('BookingTable', () => {
     await expect
       .element(page.getByRole('columnheader', { name: 'Name' }))
       .toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it.each([
+    { column: 'address', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'timeSlots', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'contact', ascending: ['B', 'C', 'A'], descending: ['A', 'C', 'B'] },
+    { column: 'gift', ascending: ['B', 'C', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'children', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'assignment', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'delivery', ascending: ['B', 'C', 'A'], descending: ['A', 'B', 'C'] },
+  ])(
+    'BookingTable_SortColumn_Expect_ColumnValuesInBothDirections ($column)',
+    async ({ column, ascending, descending }) => {
+      // Arrange
+      const savedSlot = mockBooking1.confirmation!.assigned_time_slot!;
+      const emptyContact = { first_name: '', last_name: '', email: '' };
+      const bookings: AdminBooking[] = [
+        {
+          ...mockBooking1,
+          time_slots: [
+            ...mockBooking1.time_slots!,
+            { ...savedSlot, id: 'fourth', documentId: 'fourth' },
+          ],
+        },
+        {
+          ...mockBooking2,
+          time_slots: mockBooking1.time_slots,
+          contact_person: emptyContact,
+          location: { ...mockBooking1.location!, street: '' },
+          children: [{}],
+          confirmation: {
+            id: 'early',
+            confirmation_sent: false,
+            assigned_time_slot: { ...savedSlot, start: '2024-12-05T19:45+02:00' },
+          },
+        },
+        {
+          id: '3',
+          documentId: 'doc-3',
+          contact_person: { ...emptyContact, email: 'partial@test.example' },
+        },
+      ];
+      const fixtureOrder = ['A', 'B', 'C'];
+      function currentOrder(): string[] {
+        return page
+          .getByTestId('booking-row')
+          .elements()
+          .map((row) => {
+            const email = row.querySelector('[data-testid="booking-email"]')?.textContent?.trim();
+            return fixtureOrder[
+              bookings.findIndex((booking) => booking.contact_person.email === email)
+            ];
+          });
+      }
+
+      render(BookingTable, { ...deadlineProps, bookings });
+      const header = page.getByTestId(`sort-${column}`);
+
+      // Act
+      await header.click();
+
+      // Assert
+      expect(currentOrder()).toEqual(ascending);
+
+      // Act
+      await header.click();
+
+      // Assert
+      expect(currentOrder()).toEqual(descending);
+    },
+  );
+
+  it('BookingTable_FreshHeaderFilters_Expect_AllNamedChoicesInitiallyChecked', async () => {
+    // Arrange
+    const completion = ['Leer', 'Teilweise', 'Vollständig'];
+    const expectedGroups = [
+      { label: 'Adresse', choices: completion },
+      { label: 'Gewählte Zeitfenster', choices: completion },
+      { label: 'Kontakt', choices: completion },
+      { label: 'Geschenkablage', choices: ['Leer', 'Ausgefüllt'] },
+      { label: 'Kinder', choices: completion },
+      { header: 'Gesamtstatus', label: 'Planung', choices: completion },
+      { header: 'Gesamtstatus', label: 'Details', choices: completion },
+      { label: 'Zugewiesener Zeitslot', choices: ['Nicht zugewiesen', 'Zugewiesen'] },
+      { label: 'Versandstatus', choices: ['Nicht versendet', 'Versendet'] },
+    ];
+
+    // Act
+    render(BookingTable, { ...deadlineProps, bookings: [mockBooking1] });
+
+    // Assert
+    expect(page.getByRole('group').elements()).toHaveLength(expectedGroups.length);
+    for (const { header, label, choices } of expectedGroups) {
+      const group = page
+        .getByRole('columnheader', { name: header ?? label, exact: true })
+        .getByRole('group', { name: label, exact: true });
+      expect(group.getByRole('checkbox').elements()).toHaveLength(choices.length);
+      for (const name of choices) {
+        await expect.element(group.getByRole('checkbox', { name, exact: true })).toBeChecked();
+      }
+    }
+  });
+
+  it('BookingTable_HeaderControls_Expect_TopTitlesAndBottomControlsInNarrowTable', async () => {
+    // Arrange
+    const { container } = render(BookingTable, { ...deadlineProps, bookings: [mockBooking1] });
+    const narrowWidth_px = 320;
+    container.style.width = `${narrowWidth_px}px`;
+    const address = page.getByRole('group', { name: 'Adresse', exact: true });
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const planning = page.getByRole('group', { name: 'Planung', exact: true });
+    await expect.element(search).toBeVisible();
+    const addressSort = page.getByTestId('sort-address').element().getBoundingClientRect();
+    const nameSort = page.getByTestId('sort-name').element().getBoundingClientRect();
+    const overallSort = page.getByTestId('sort-status').element().getBoundingClientRect();
+    const smallGroup = page.getByRole('group', { name: 'Versandstatus', exact: true });
+
+    // Act
+    const scrollRegion = page.getByRole('table').element().parentElement!;
+    const searchBox = search.element().getBoundingClientRect();
+    const addressBox = address.element().getBoundingClientRect();
+    const planningBox = planning.element().getBoundingClientRect();
+    const deliveryBox = smallGroup.element().getBoundingClientRect();
+
+    // Assert
+    expect(scrollRegion.scrollWidth).toBeGreaterThan(scrollRegion.clientWidth);
+    expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth);
+    expect(addressSort.top).toBe(nameSort.top);
+    expect(nameSort.top).toBe(overallSort.top);
+    expect(searchBox.bottom).toBeGreaterThan(planningBox.bottom);
+    expect(addressBox.bottom).toBeCloseTo(planningBox.bottom);
+    expect(deliveryBox.bottom).toBeCloseTo(planningBox.bottom);
+    expect(deliveryBox.height).toBeLessThan(planningBox.height);
+    expect(getComputedStyle(search.element()).backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(searchBox.left).toBeGreaterThan(nameSort.left);
+  });
+
+  it('BookingTable_ClosedPhaseSearchFocus_Expect_OutlineInsideWhiteInput', async () => {
+    // Arrange
+    render(BookingTable, {
+      bookings: [mockBooking1],
+      routePlanningDeadline: '2000-12-01T18:00:00Z',
+      finalDeadline: '2000-12-03T18:00:00Z',
+    });
+    const header = page.getByRole('columnheader', { name: 'Name', exact: true });
+    const search = header.getByRole('searchbox', { name: 'Nach Name suchen' });
+    await expect.element(header).toHaveAttribute('data-phase', 'closed');
+
+    // Act
+    (header.getByRole('button').element() as HTMLButtonElement).focus();
+    await userEvent.tab();
+
+    // Assert
+    await expect.element(search).toHaveFocus();
+    const input = search.element() as HTMLInputElement;
+    const style = getComputedStyle(input);
+    expect(style.backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(style.outlineStyle).toBe('solid');
+    const outlineWidth_px = parseFloat(style.outlineWidth);
+    const outlineOffset_px = parseFloat(style.outlineOffset);
+    expect(outlineWidth_px).toBeGreaterThan(0);
+    expect(outlineOffset_px).toBeLessThanOrEqual(-outlineWidth_px);
+    input.style.color = 'var(--color-blue-700)';
+    expect(style.outlineColor).toBe(style.color);
+    input.style.removeProperty('color');
+  });
+
+  it('BookingTable_PreviousSortPromotion_Expect_MostRecentTiesAndRetainedDirections', async () => {
+    // Arrange
+    const bookings = [
+      {
+        ...mockBooking1,
+        confirmation: undefined,
+        contact_person: { first_name: 'Ada', last_name: 'Alpha', email: 'z@test.example' },
+      },
+      {
+        ...mockBooking2,
+        confirmation: undefined,
+        contact_person: { first_name: 'Bea', last_name: 'Bravo', email: 'a@test.example' },
+      },
+      {
+        ...mockBooking2,
+        id: '3',
+        confirmation: undefined,
+        contact_person: { first_name: 'Cam', last_name: 'Charlie', email: 'a@test.example' },
+      },
+    ];
+    render(BookingTable, { ...deadlineProps, bookings });
+    const name = page.getByTestId('sort-name');
+    const email = page.getByTestId('sort-email');
+    const delivery = page.getByTestId('sort-delivery');
+    const names = page.getByTestId('booking-name');
+    const nameHeader = page.getByRole('columnheader', { name: 'Name' });
+    const emailHeader = page.getByRole('columnheader', { name: 'E-Mail' });
+
+    // Act
+    await name.click();
+    await email.click();
+    await email.click();
+    await delivery.click();
+
+    // Assert
+    expect(names.elements().map((element) => element.textContent?.trim())).toEqual([
+      'Ada Alpha',
+      'Cam Charlie',
+      'Bea Bravo',
+    ]);
+    await expect.element(emailHeader).not.toHaveAttribute('aria-sort');
+    await expect.element(email).toHaveTextContent('↕');
+    await expect.element(name).toHaveTextContent('↕');
+
+    // Act
+    await name.click();
+
+    // Assert
+    await expect.element(nameHeader).toHaveAttribute('aria-sort', 'descending');
+    expect(names.elements().map((element) => element.textContent?.trim())).toEqual([
+      'Cam Charlie',
+      'Bea Bravo',
+      'Ada Alpha',
+    ]);
+
+    // Act
+    await email.click();
+
+    // Assert
+    await expect.element(emailHeader).toHaveAttribute('aria-sort', 'descending');
+    expect(names.elements().map((element) => element.textContent?.trim())).toEqual([
+      'Ada Alpha',
+      'Cam Charlie',
+      'Bea Bravo',
+    ]);
   });
 
   it('BookingTable_MountedTokyoZone_Expect_GermanAssignedSlotOnBrowserDay', async () => {
@@ -544,15 +821,25 @@ describe('BookingTable', () => {
 
       // Assert
       await expect.element(badge).toHaveTextContent(label);
-      await screen.rerender({ statusFilter: 'complete' });
+      await screen.rerender({
+        filters: { ...createBookingFilters(), planning: ['complete'], details: ['complete'] },
+      });
       await expect
         .element(page.getByTestId('booking-count'))
         .toHaveTextContent('0 von 1 Buchungen');
-      await screen.rerender({ statusFilter: 'incomplete' });
+      await screen.rerender({
+        filters: { ...createBookingFilters(), planning: ['empty', 'partial'] },
+      });
       await expect
         .element(page.getByTestId('booking-count'))
         .toHaveTextContent(`${Number(incomplete)} von 1 Buchungen`);
-      await screen.rerender({ statusFilter: 'route-planning' });
+      await screen.rerender({
+        filters: {
+          ...createBookingFilters(),
+          planning: ['complete'],
+          details: ['empty', 'partial'],
+        },
+      });
       await expect
         .element(page.getByTestId('booking-count'))
         .toHaveTextContent(`${Number(!incomplete)} von 1 Buchungen`);
@@ -584,12 +871,13 @@ describe('BookingTable', () => {
         await expect.element(badges.nth(index)).toHaveTextContent(label);
       }
     }
-    for (const [statusFilter, label] of [
-      ['complete', 'Vollständig'],
-      ['route-planning', 'Planungsangaben vollständig'],
-      ['incomplete', 'Unvollständig'],
-    ]) {
-      await screen.rerender({ statusFilter });
+    const restrictions: [Partial<BookingFilters>, string][] = [
+      [{ planning: ['complete'], details: ['complete'] }, 'Vollständig'],
+      [{ planning: ['complete'], details: ['empty', 'partial'] }, 'Planungsangaben vollständig'],
+      [{ planning: ['empty', 'partial'] }, 'Unvollständig'],
+    ];
+    for (const [restriction, label] of restrictions) {
+      await screen.rerender({ filters: { ...createBookingFilters(), ...restriction } });
       await expect
         .element(page.getByTestId('booking-count'))
         .toHaveTextContent('1 von 3 Buchungen');
@@ -677,7 +965,7 @@ describe('BookingTable', () => {
     const second = render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), planning: ['complete'], details: ['complete'] },
     });
     const firstTable = page.getByTestId('booking-table').nth(0);
     const secondTable = page.getByTestId('booking-table').nth(1);
@@ -693,7 +981,7 @@ describe('BookingTable', () => {
       .element(secondTable.getByTestId('booking-count'))
       .toHaveTextContent('1 von 2 Buchungen');
     await expect.element(secondTable.getByTestId('sort-name')).toHaveTextContent('↑');
-    await first.rerender({ searchQuery: 'Jane' });
+    await first.rerender({ searches: { name: 'jane', email: '' } });
     await expect
       .element(firstTable.getByTestId('booking-count'))
       .toHaveTextContent('1 von 2 Buchungen');
@@ -711,8 +999,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -732,8 +1018,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -745,8 +1029,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'John',
-      statusFilter: 'all',
+      searches: { name: 'john', email: '' },
       maxTimeSlots: 3,
     });
 
@@ -758,8 +1041,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'jane@example.com',
-      statusFilter: 'all',
+      searches: { name: '', email: 'jane@example.com' },
       maxTimeSlots: 3,
     });
 
@@ -771,8 +1053,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), planning: ['complete'], details: ['complete'] },
       maxTimeSlots: 3,
     });
 
@@ -784,8 +1065,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'incomplete',
+      filters: { ...createBookingFilters(), planning: ['empty', 'partial'] },
       maxTimeSlots: 3,
     });
 
@@ -801,8 +1081,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2, withoutConfirmation],
-      searchQuery: '',
-      statusFilter: 'confirmed',
+      filters: { ...createBookingFilters(), delivery: ['sent'] },
       maxTimeSlots: 3,
     });
 
@@ -816,8 +1095,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'nonexistent',
-      statusFilter: 'all',
+      searches: { name: 'nonexistent', email: '' },
       maxTimeSlots: 3,
     });
 
@@ -828,8 +1106,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -840,20 +1116,16 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
-    await expect.element(page.getByText('Nicht versendet')).toBeInTheDocument();
+    await expect.element(page.getByTestId('not-confirmed')).toHaveTextContent('Nicht versendet');
   });
 
   it('should display assigned time slot formatted in German locale', async () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -865,8 +1137,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -877,8 +1147,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking2, mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -895,8 +1163,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking2, mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -919,8 +1185,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -932,8 +1196,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -944,8 +1206,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: 'JOHN',
-      statusFilter: 'all',
+      searches: { name: normalizeBookingSearch('JOHN'), email: '' },
       maxTimeSlots: 3,
     });
 
@@ -956,8 +1217,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -972,8 +1231,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1002,8 +1259,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, incompleteBooking],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1020,8 +1275,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1054,8 +1307,6 @@ describe('BookingTable', () => {
         bookings: missingFirst
           ? [bookingNoContact, mockBooking1]
           : [mockBooking1, bookingNoContact],
-        searchQuery: '',
-        statusFilter: 'all',
         maxTimeSlots: 3,
       });
 
@@ -1082,8 +1333,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'Jane',
-      statusFilter: 'all',
+      searches: { name: 'jane', email: '' },
       maxTimeSlots: 3,
     });
 
@@ -1094,8 +1344,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'Smith',
-      statusFilter: 'all',
+      searches: { name: 'smith', email: '' },
       maxTimeSlots: 3,
     });
 
@@ -1107,8 +1356,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1135,8 +1382,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [partialContact],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1188,8 +1433,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [partialLocation],
-      searchQuery: '',
-      statusFilter: 'incomplete',
+      filters: { ...createBookingFilters(), address: ['partial'] },
       maxTimeSlots: 3,
     });
 
@@ -1220,8 +1464,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [incompleteChildren],
-      searchQuery: '',
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), children: ['complete'] },
       maxTimeSlots: 3,
     });
 
@@ -1248,8 +1491,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [emptyChildren],
-      searchQuery: '',
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), children: ['complete'] },
       maxTimeSlots: 3,
     });
 
@@ -1276,8 +1518,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [insufficientSlots],
-      searchQuery: '',
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), timeSlots: ['complete'] },
       maxTimeSlots: 3,
     });
 
@@ -1289,8 +1530,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1308,8 +1547,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1332,8 +1569,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1352,8 +1587,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1382,8 +1615,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [noStartDate],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1394,23 +1625,24 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: 'John',
-      statusFilter: 'all',
+      searches: { name: 'john', email: '' },
       maxTimeSlots: 3,
     });
 
     await expect.element(page.getByText(/1 von 2 Buchungen/)).toBeInTheDocument();
   });
 
-  it('should handle unknown status filter gracefully', async () => {
+  it('BookingTable_NoStatusOptions_Expect_UnrestrictedRows', async () => {
+    // Arrange
+    // Act
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searchQuery: '',
-      statusFilter: 'unknown' as 'all' | 'complete' | 'incomplete' | 'pending',
+      filters: { ...createBookingFilters(), planning: [], details: [] },
       maxTimeSlots: 3,
     });
 
+    // Assert
     await expect.element(page.getByText('John Doe')).toBeInTheDocument();
     await expect.element(page.getByText('Jane Smith')).toBeInTheDocument();
   });
@@ -1431,8 +1663,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, booking3],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1462,8 +1692,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [routePlanningOnly],
-      searchQuery: '',
-      statusFilter: 'complete',
+      filters: { ...createBookingFilters(), planning: ['complete'], details: ['complete'] },
       maxTimeSlots: 3,
     });
 
@@ -1475,8 +1704,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1487,8 +1714,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking2],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
@@ -1532,8 +1757,6 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [incompleteBooking, routePlanningBooking, completeBooking],
-      searchQuery: '',
-      statusFilter: 'all',
       maxTimeSlots: 3,
     });
 
