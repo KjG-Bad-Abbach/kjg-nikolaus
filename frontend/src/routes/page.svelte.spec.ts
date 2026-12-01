@@ -175,12 +175,39 @@ describe('/+page.svelte', () => {
       .toBeInTheDocument();
   });
 
-  it('should initialize and render steps view when no intro text', async () => {
+  it('Initialization_PendingConfigWithoutIntro_Expect_LoadingThenContactForm', async () => {
+    // Arrange
+    const configReady = Promise.withResolvers<void>();
+    const configUrl = '/api/config?populate=*';
+    const configuredResponse = vi.mocked(sendRequest).getMockImplementation()!;
+    vi.mocked(sendRequest).mockImplementation(async (request) => {
+      if (request.url === configUrl) await configReady.promise;
+      return configuredResponse(request);
+    });
+
+    // Act
     render(Page, { data: pageData });
 
-    // Should show the booking root container
+    // Assert
+    try {
+      await expect.element(page.getByTestId('qa-loading')).toBeVisible();
+      expect(sendRequest).toHaveBeenCalledWith({ url: configUrl });
+    } finally {
+      configReady.resolve();
+    }
+
+    await expect.element(page.getByTestId('qa-loading')).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('qa-view-intro')).not.toBeInTheDocument();
     const root = page.getByTestId('qa-booking-root');
-    await expect.element(root).toBeInTheDocument();
+    await expect.element(root.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect.element(root.getByTestId('qa-view-steps')).toBeVisible();
+    await expect.element(root.getByTestId('qa-contact-form')).toBeVisible();
+    await expect.element(page.getByTestId('qa-error-modal')).not.toBeInTheDocument();
+    for (const testId of ['qa-deadline-route-planning', 'qa-deadline-final']) {
+      const deadline = page.getByTestId(testId);
+      await expect.element(deadline).toBeVisible();
+      await expect.element(deadline).not.toHaveClass(/line-through/);
+    }
   });
 
   it('should render deadline banner', async () => {

@@ -379,12 +379,12 @@ describe('send emails server load', () => {
 
   it.each([
     [
-      'empty inventory and templates',
+      'empty inventory and blank subject with empty body templates',
       page([], 1, 0),
       {
         data: {
           ...emailConfig,
-          confirmation_email_subject_template: '',
+          confirmation_email_subject_template: '  ',
           confirmation_email_body_template: [],
           final_deadline: '',
         },
@@ -1260,6 +1260,21 @@ describe('save customization action', () => {
       },
     ],
     [
+      'cleared hint with retained overwrite',
+      { additional_hint_text: '' },
+      { ...savedConfirmation, additional_hint_text: '' },
+    ],
+    [
+      'appointment-only with authoritative reassignment',
+      { assigned_time_slot_overwrite: appointmentTimestamp },
+      {
+        ...savedConfirmation,
+        assigned_time_slot: { ...slot, documentId: 'reassigned-slot' },
+        assigned_time_slot_overwrite: appointmentTimestamp,
+        additional_hint_text: 'Keep this hint',
+      },
+    ],
+    [
       'omitted hint',
       { assigned_time_slot_overwrite: null },
       {
@@ -1381,7 +1396,7 @@ describe('save customization action', () => {
       403,
       'Prüfe deine Admin-Berechtigungen und die Routenplanungsfrist. Lade die Buchungen neu und versuche es erneut.',
     ],
-    [500, 502, customizationError],
+    [503, 502, customizationError],
   ])(
     'SaveCustomization_UpstreamStatus%s_Expect_SafeFailureWithoutReplay',
     async (status, expected, error) => {
@@ -1687,6 +1702,7 @@ describe('preview email action', () => {
     [403, 403, 'Prüfe deine Admin-Berechtigungen, bevor du die E-Mail-Vorschau öffnest.'],
     [404, 502, previewError],
     [500, 502, previewError],
+    [503, 502, previewError],
   ])(
     'Preview_UpstreamStatus%s_Expect_FixedSafeFailureWithoutReplay',
     async (status, expected, error) => {

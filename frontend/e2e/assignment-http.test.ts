@@ -1,6 +1,9 @@
 import { createRequire } from 'node:module';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
-import type { SavedAssignment } from '../src/lib/stores/emailSelectionStore.svelte';
+import type {
+  BookingCustomization,
+  SavedAssignment,
+} from '../src/lib/stores/emailSelectionStore.svelte';
 import type { AdminBooking } from '../src/lib/types/admin';
 import {
   ADMIN_CREDENTIALS,
@@ -11,6 +14,9 @@ import {
 import { controlAdminBackend } from './fixtures/adminTest';
 
 const assignmentPath = '/admin/assign-slots';
+const emailPath = '/admin/send-emails';
+const previewPath = '/api/booking-confirmations/preview-email';
+const sendPath = '/api/booking-confirmations/send-emails';
 const bookingId = 'admin-booking-grace';
 const editedTime = '2030-12-06T23:30:00.000Z';
 const teamDate = '2030-12-05';
@@ -73,7 +79,7 @@ async function postAction(
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
   // Playwright's multipart encoder skips empty strings, but the browser sends them to clear fields.
   const body = new Response(form);
-  const path = action === 'saveCustomization' ? '/admin/send-emails' : assignmentPath;
+  const path = action === 'saveCustomization' ? emailPath : assignmentPath;
   return request.post(`${path}?/${action}`, {
     headers: {
       Accept: 'application/json',
@@ -144,21 +150,22 @@ function expectWrites(snapshot: AdminSnapshot, writes: ExpectedAssignmentWrite[]
   );
 }
 
-interface AssignmentRead {
+interface AdminRead {
   data: unknown[];
   requests: AdminSnapshot['requests'];
   snapshot: AdminSnapshot;
 }
 
-async function readAssignmentData(request: APIRequestContext): Promise<AssignmentRead> {
+async function readAdminData(request: APIRequestContext, path: string): Promise<AdminRead> {
   const before = await controlAdminBackend({ action: 'snapshot' });
-  const response = await request.get(`${assignmentPath}/__data.json`, { maxRedirects: 0 });
+  const response = await request.get(`${path}/__data.json`, { maxRedirects: 0 });
   expect(response.status()).toBe(200);
   const payload = (await response.json()) as {
     type: string;
     nodes: Array<{ type: string; data?: unknown[] } | null>;
   };
   expect(payload.type).toBe('data');
+  if (path === emailPath) expect(payload.nodes.at(-1)?.type).toBe('data');
   const data = await Promise.all(
     payload.nodes.flatMap((node) => (node?.type === 'data' ? [unflatten(node.data!)] : [])),
   );
@@ -167,7 +174,7 @@ async function readAssignmentData(request: APIRequestContext): Promise<Assignmen
 }
 
 function expectLoadedConfirmation(
-  read: AssignmentRead,
+  read: AdminRead,
   expected: Confirmation | null,
   expectedBookingId: string,
 ): void {
@@ -213,7 +220,7 @@ async function rereadAssignment(
   expected: Confirmation | null,
   expectedBookingId: string,
 ): Promise<AdminSnapshot> {
-  const read = await readAssignmentData(request);
+  const read = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(read, expected, expectedBookingId);
   return read.snapshot;
 }
@@ -247,6 +254,30 @@ async function expectAssignmentFailure(response: APIResponse): Promise<void> {
   await expectAction(response, 'failure', 502, {
     error:
       'Die Zuweisung konnte nicht gespeichert werden. Versuche es erneut oder wähle einen anderen Zeitslot.',
+  });
+}
+
+function postCustomization(
+  request: APIRequestContext,
+  origin: string,
+  snapshot: AdminSnapshot,
+  bookingId: string,
+  patch: BookingCustomization,
+): Promise<APIResponse> {
+  return postAction(request, origin, 'saveCustomization', {
+    bookingId,
+    expectedOwnerId: String(snapshot.sessions[0].userId),
+    customization: JSON.stringify(patch),
+  });
+}
+
+async function expectCustomizationAck(
+  response: APIResponse,
+  bookingId: string,
+  confirmation: Confirmation,
+): Promise<void> {
+  await expectAction(response, 'success', 200, {
+    customization: assignmentProjection(bookingId, confirmation),
   });
 }
 
@@ -295,8 +326,8 @@ async function rereadTeams(
   request: APIRequestContext,
   expected: StoredTeam[],
   pages: string[],
-): Promise<AssignmentRead> {
-  const read = await readAssignmentData(request);
+): Promise<AdminRead> {
+  const read = await readAdminData(request, assignmentPath);
   expect(read.data).toContainEqual(
     expect.objectContaining({
       teams: expected.map(({ documentId, name, date }) => ({ documentId, name, date })),
@@ -550,17 +581,11 @@ test('failed team-only removal rereads the independently saved hint twice before
   expect(unchanged.bookings).toEqual(scenario.bookings);
 
   // Act
-  const hintSave = await postAction(request, origin, 'saveCustomization', {
-    bookingId,
-    expectedOwnerId: String(unchanged.sessions[0].userId),
-    customization: JSON.stringify(hint),
-  });
+  const hintSave = await postCustomization(request, origin, unchanged, bookingId, hint);
   const hintSaved = await controlAdminBackend({ action: 'snapshot' });
 
   // Assert
-  await expectAction(hintSave, 'success', 200, {
-    customization: assignmentProjection(bookingId, refreshed),
-  });
+  await expectCustomizationAck(hintSave, bookingId, refreshed);
   const beforeRetry = [
     failedWrite,
     { method: 'POST', status: 201, body: { data: { booking: bookingId, ...hint } } },
@@ -801,6 +826,82 @@ test('writes only the non-null time override, then explicitly clears it on a slo
   });
 });
 
+test('email customization serializes a rejected write, an empty hint and an explicit null override', async ({
+  request,
+  baseURL,
+}) => {
+  // Arrange
+  const origin = new URL(baseURL!).origin;
+  const scenario = assignedScenario(0, editedTime);
+  const original = scenario.bookings[1].confirmation!;
+  original.additional_hint_text = 'Original hint';
+  await signIn(request, origin, scenario);
+  const before = await controlAdminBackend({ action: 'snapshot' });
+  const hint = { additional_hint_text: '' };
+  const override = { assigned_time_slot_overwrite: null };
+  await controlAdminBackend({
+    action: 'fail',
+    failure: { stage: 'assignment', outcome: 503, once: true },
+  });
+
+  // Act
+  const rejected = await postCustomization(request, origin, before, bookingId, hint);
+
+  // Assert
+  await expectAction(rejected, 'failure', 502, {
+    error:
+      'Die Anpassungen konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.',
+  });
+
+  // Act
+  const emptyHint = await postCustomization(request, origin, before, bookingId, hint);
+  const clearedOverride = await postCustomization(request, origin, before, bookingId, override);
+
+  // Assert
+  await expectCustomizationAck(emptyHint, bookingId, { ...original, ...hint });
+  await expectCustomizationAck(clearedOverride, bookingId, { ...original, ...hint, ...override });
+  expect(assignmentWrites(await controlAdminBackend({ action: 'snapshot' }))).toEqual([
+    { method: 'POST', status: 503, body: { data: { booking: bookingId, ...hint } } },
+    { method: 'POST', status: 201, body: { data: { booking: bookingId, ...hint } } },
+    { method: 'POST', status: 201, body: { data: { booking: bookingId, ...override } } },
+  ]);
+});
+
+test('sent team-day email customization writes only the appointment and clears sent on reread', async ({
+  request,
+  baseURL,
+}) => {
+  // Arrange
+  const origin = new URL(baseURL!).origin;
+  const scenario = assignedScenario(0, '2030-12-05T18:30:00.000Z');
+  const team = { id: 1101, documentId: 'team-current', name: 'Current team', date: teamDate };
+  scenario.teams = [team];
+  const original = scenario.bookings[1].confirmation!;
+  Object.assign(original, {
+    assigned_team: team,
+    additional_hint_text: 'Saved family hint',
+    confirmation_sent: true,
+  });
+  const patch = { assigned_time_slot_overwrite: '2030-12-06T18:30:00.000Z' };
+  const saved = { ...original, ...patch, confirmation_sent: false };
+  await signIn(request, origin, scenario);
+  const before = await controlAdminBackend({ action: 'snapshot' });
+
+  // Act
+  const response = await postCustomization(request, origin, before, bookingId, patch);
+  const read = await readAdminData(request, emailPath);
+
+  // Assert
+  expect(before.bookings[1].confirmation).toEqual(original);
+  expectWrites(before, []);
+  await expectCustomizationAck(response, bookingId, saved);
+  expectLoadedConfirmation(read, saved, bookingId);
+  expectWrites(read.snapshot, graceWrites([patch]));
+  expect(
+    read.snapshot.requests.filter(({ path }) => path === previewPath || path === sendPath),
+  ).toEqual([]);
+});
+
 test('rereads the saved Grace route time before acknowledgment and the later team move', async ({
   request,
   baseURL,
@@ -913,7 +1014,7 @@ test('rereads the Grace exception and the Linus optional assignment and held exp
 
   // Assert
   await expectAssignmentAck(assign, linusId, linus);
-  const assigned = await readAssignmentData(request);
+  const assigned = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(assigned, linus, linusId);
   expect(assigned.data).toContainEqual(
     expect.objectContaining({
@@ -937,7 +1038,7 @@ test('rereads the Grace exception and the Linus optional assignment and held exp
 
   // Assert
   await expectAssignmentAck(clear, linusId, cleared);
-  const finalRead = await readAssignmentData(request);
+  const finalRead = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(finalRead, cleared, linusId);
   expectLoadedConfirmation(finalRead, grace, bookingId);
   expectWrites(finalRead.snapshot, expectedWrites);
@@ -966,7 +1067,7 @@ function freshConfirmation(
   };
 }
 
-function expectLoadedCapacities(read: AssignmentRead, timeSlots: AdminScenario['timeSlots']): void {
+function expectLoadedCapacities(read: AdminRead, timeSlots: AdminScenario['timeSlots']): void {
   expect(read.requests).toContainEqual(
     expect.objectContaining({ method: 'GET', path: '/api/time-slots', status: 200 }),
   );
@@ -981,7 +1082,7 @@ function expectLoadedCapacities(read: AssignmentRead, timeSlots: AdminScenario['
 }
 
 function expectLoadedMembers(
-  read: AssignmentRead,
+  read: AdminRead,
   timeSlots: AdminScenario['timeSlots'],
   expected: string[][],
 ): void {
@@ -1036,7 +1137,7 @@ test('capacity override writes opt-in on both admissions and the below-capacity 
 
   // Assert
   await expectAssignmentAck(firstAdmission, zoe.documentId, admitted);
-  const firstRead = await readAssignmentData(request);
+  const firstRead = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(firstRead, admitted, zoe.documentId);
   expectLoadedConfirmation(firstRead, original, bookingId);
   expectWrites(firstRead.snapshot, expectedWrites.slice(0, 1));
@@ -1054,7 +1155,7 @@ test('capacity override writes opt-in on both admissions and the below-capacity 
 
   // Assert
   await expectAssignmentAck(clearGrace, bookingId, graceCleared);
-  const vacant = await readAssignmentData(request);
+  const vacant = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(vacant, graceCleared, bookingId);
   expectLoadedConfirmation(vacant, zoeCleared, zoe.documentId);
   expectWrites(vacant.snapshot, expectedWrites.slice(0, 3));
@@ -1069,7 +1170,7 @@ test('capacity override writes opt-in on both admissions and the below-capacity 
 
   // Assert
   await expectAssignmentAck(secondAdmission, zoe.documentId, admitted);
-  const reloaded = await readAssignmentData(request);
+  const reloaded = await readAdminData(request, assignmentPath);
   expectLoadedCapacities(reloaded, scenario.timeSlots);
   expectLoadedConfirmation(reloaded, original, bookingId);
   expectLoadedConfirmation(reloaded, admitted, zoe.documentId);
@@ -1102,7 +1203,7 @@ test('independent slot capacities persist a team assignment, chooser move and ch
     { booking: zoe.documentId, patch: { assigned_time_slot: third.documentId } },
   ];
   await signIn(request, origin, scenario);
-  const before = await readAssignmentData(request);
+  const before = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(before, original, bookingId);
   expectLoadedConfirmation(before, ada.confirmation, ada.documentId);
   expectWrites(before.snapshot, []);
@@ -1114,7 +1215,7 @@ test('independent slot capacities persist a team assignment, chooser move and ch
     teamId: today.documentId,
   });
   await expectAssignmentAck(assignTeam, bookingId, teamed);
-  const teamRead = await readAssignmentData(request);
+  const teamRead = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(teamRead, teamed, bookingId);
   expectLoadedConfirmation(teamRead, ada.confirmation, ada.documentId);
   expectLoadedMembers(teamRead, scenario.timeSlots, [[], [], [ada.documentId, bookingId]]);
@@ -1133,7 +1234,7 @@ test('independent slot capacities persist a team assignment, chooser move and ch
 
   // Assert
   await expectAssignmentAck(refill, zoe.documentId, refilled);
-  const reloaded = await readAssignmentData(request);
+  const reloaded = await readAdminData(request, assignmentPath);
   expect(reloaded.data).toContainEqual(
     expect.objectContaining({ config: expect.objectContaining({ max_time_slots: 1 }) }),
   );
@@ -1164,7 +1265,7 @@ test('overfull slot cleanup writes only a null slot and rereads the surviving me
   ada.confirmation = surviving;
   grace.confirmation = original;
   await signIn(request, origin, scenario);
-  const before = await readAssignmentData(request);
+  const before = await readAdminData(request, assignmentPath);
   expectLoadedCapacities(before, scenario.timeSlots);
   expectLoadedConfirmation(before, original, bookingId);
   expectLoadedConfirmation(before, surviving, ada.documentId);
@@ -1175,7 +1276,7 @@ test('overfull slot cleanup writes only a null slot and rereads the surviving me
 
   // Assert
   await expectAssignmentAck(clear, bookingId, cleared);
-  const reloaded = await readAssignmentData(request);
+  const reloaded = await readAdminData(request, assignmentPath);
   expectLoadedCapacities(reloaded, scenario.timeSlots);
   expectLoadedConfirmation(reloaded, cleared, bookingId);
   expectLoadedConfirmation(reloaded, surviving, ada.documentId);
@@ -1230,7 +1331,7 @@ test('held capacity assignment rereads before acknowledgment, then persists a mo
 
   // Assert
   await expectAssignmentAck(clear, bookingId, cleared);
-  const reloaded = await readAssignmentData(request);
+  const reloaded = await readAdminData(request, assignmentPath);
   expectLoadedCapacities(reloaded, scenario.timeSlots);
   expectLoadedConfirmation(reloaded, cleared, bookingId);
   expectLoadedConfirmation(reloaded, ada.confirmation, ada.documentId);
@@ -1272,7 +1373,7 @@ test('held assignment allows an independent booking to commit before the acknowl
 
       // Assert
       await expectAssignmentAck(separate, zoe.documentId, independent);
-      const held = await readAssignmentData(request);
+      const held = await readAdminData(request, assignmentPath);
       expectLoadedConfirmation(held, moved, bookingId);
       expectLoadedConfirmation(held, independent, zoe.documentId);
       expect(held.snapshot.heldAssignments).toBe(1);
@@ -1298,7 +1399,7 @@ test('held assignment allows an independent booking to commit before the acknowl
 
   // Assert
   await expectAssignmentAck(nextMove, bookingId, successor);
-  const reloaded = await readAssignmentData(request);
+  const reloaded = await readAdminData(request, assignmentPath);
   expectLoadedConfirmation(reloaded, successor, bookingId);
   expectLoadedConfirmation(reloaded, independent, zoe.documentId);
   expectWrites(reloaded.snapshot, expectedWrites);
@@ -1337,7 +1438,7 @@ for (const outcome of [503, 'disconnect'] as const) {
     });
 
     // Act
-    const failed = await readAssignmentData(request);
+    const failed = await readAdminData(request, assignmentPath);
 
     // Assert
     const failedReads = [
@@ -1354,7 +1455,7 @@ for (const outcome of [503, 'disconnect'] as const) {
     );
 
     // Act
-    const recovered = await readAssignmentData(request);
+    const recovered = await readAdminData(request, assignmentPath);
 
     // Assert
     expect(inventoryReads(recovered.snapshot)).toEqual([...failedReads, ...completeReads]);
@@ -1367,6 +1468,112 @@ for (const outcome of [503, 'disconnect'] as const) {
       }),
     );
     expectWrites(recovered.snapshot, []);
+  });
+}
+
+for (const { stage, page: failedPage, outcome } of [
+  { stage: 'bookings', page: 1, outcome: 503 },
+  { stage: 'bookings', page: 1, outcome: 'disconnect' },
+  { stage: 'bookings', page: 2, outcome: 503 },
+  { stage: 'bookings', page: 2, outcome: 'disconnect' },
+  { stage: 'config', page: undefined, outcome: 'disconnect' },
+] as const) {
+  test(`overview read ${stage} page ${failedPage ?? 'single'} ${outcome} preserves healthy data and recovers`, async ({
+    request,
+    baseURL,
+  }) => {
+    // Arrange
+    const scenario = createAdminScenario();
+    await signIn(request, new URL(baseURL!).origin, scenario);
+    const healthyBookings = scenario.bookings.map(({ documentId }) =>
+      expect.objectContaining({ documentId }),
+    );
+    const healthyConfig = expect.objectContaining({
+      time_zone: scenario.config.time_zone,
+      max_time_slots: scenario.config.max_time_slots,
+      route_planning_deadline: scenario.config.route_planning_deadline,
+      final_deadline: scenario.config.final_deadline,
+    });
+    const healthyInventory = {
+      timeSlots: scenario.timeSlots.map(({ documentId, available_reservations }) =>
+        expect.objectContaining({ documentId, available_reservations }),
+      ),
+      inventoryError: null,
+    };
+    const readSequence = (
+      requests: AdminSnapshot['requests'],
+    ): Array<[string, string, string | null, number]> =>
+      requests.map(({ method, path, query, status }) => [
+        method,
+        path,
+        new URLSearchParams(query).get('pagination[page]'),
+        status,
+      ]);
+    const healthyInventoryReads = [
+      ['GET', '/api/time-slots', '1', 200],
+      ['GET', '/api/time-slots', '2', 200],
+    ];
+    const healthySequence = [
+      ['GET', '/api/users/me', null, 200],
+      ['GET', '/api/bookings', '1', 200],
+      ['GET', '/api/bookings', '2', 200],
+      ['GET', '/api/config', null, 200],
+      ...healthyInventoryReads,
+    ];
+    const before = await controlAdminBackend({ action: 'snapshot' });
+    const overview = await request.get('/admin', { maxRedirects: 0 });
+    expect(overview.status()).toBe(200);
+    const initial = await controlAdminBackend({ action: 'snapshot' });
+    expect(readSequence(initial.requests.slice(before.requests.length))).toEqual(healthySequence);
+    await controlAdminBackend({
+      action: 'fail',
+      failure: { stage, page: failedPage, outcome, once: true },
+    });
+
+    // Act
+    const failed = await readAdminData(request, '/admin');
+
+    // Assert
+    const failureStatus = outcome === 'disconnect' ? 0 : outcome;
+    expect(readSequence(failed.requests)).toEqual([
+      ['GET', '/api/users/me', null, 200],
+      ['GET', '/api/bookings', '1', failedPage === 1 ? failureStatus : 200],
+      ...(failedPage === 1
+        ? []
+        : [['GET', '/api/bookings', '2', failedPage === 2 ? failureStatus : 200]]),
+      ['GET', '/api/config', null, stage === 'config' ? failureStatus : 200],
+      ...healthyInventoryReads,
+    ]);
+    expect(failed.data).toContainEqual(
+      expect.objectContaining({
+        bookings: stage === 'bookings' ? [] : healthyBookings,
+        bookingsError:
+          stage === 'bookings'
+            ? 'Buchungen konnten nicht geladen werden. Bitte versuche es erneut.'
+            : null,
+        config: stage === 'config' ? null : healthyConfig,
+        configError:
+          stage === 'config'
+            ? 'Konfiguration konnte nicht geladen werden. Bitte versuche es erneut.'
+            : null,
+      }),
+    );
+    expect(failed.data).toContainEqual(healthyInventory);
+
+    // Act
+    const recovered = await readAdminData(request, '/admin');
+
+    // Assert
+    expect(readSequence(recovered.requests)).toEqual(healthySequence);
+    expect(recovered.data).toContainEqual(
+      expect.objectContaining({
+        bookings: healthyBookings,
+        bookingsError: null,
+        config: healthyConfig,
+        configError: null,
+      }),
+    );
+    expect(recovered.data).toContainEqual(healthyInventory);
   });
 }
 

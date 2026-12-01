@@ -70,26 +70,33 @@ describe('customizationDrafts', () => {
   it('writeCustomizationDraft_FieldPatches_Expect_MergedBookingFieldsAndExplicitNullValue', () => {
     // Arrange
     const storage = ownedStorage();
-    writeCustomizationDraft(storage, 1, 'booking-a', { additional_hint_text: firstEdit });
+    writeCustomizationDraft(storage, 1, 'booking-a', {
+      additional_hint_text: firstEdit,
+      assigned_time_slot_overwrite: { value: '2030-12-06T18:30:00.000Z', version: 'edit-2' },
+    });
     writeCustomizationDraft(storage, 1, 'booking-b', { additional_hint_text: firstEdit });
 
     // Act
+    const latestHint = { value: 'Latest unsynced hint', version: 'edit-3' };
+    const clearedOverride = { value: null, version: 'edit-4' };
+    writeCustomizationDraft(storage, 1, 'booking-a', { additional_hint_text: latestHint });
     writeCustomizationDraft(storage, 1, 'booking-a', {
-      assigned_time_slot_overwrite: { value: null, version: 'edit-2' },
+      assigned_time_slot_overwrite: clearedOverride,
     });
 
     // Assert
-    expect(readCustomizationDrafts(storage, 1)).toEqual([
-      {
-        ...createDraft(),
-        fields: {
-          additional_hint_text: firstEdit,
-          assigned_time_slot_overwrite: { value: null, version: 'edit-2' },
-        },
+    const latestDraft = {
+      ...createDraft(),
+      fields: {
+        additional_hint_text: latestHint,
+        assigned_time_slot_overwrite: clearedOverride,
       },
+    };
+    expect(readCustomizationDrafts(storage, 1)).toEqual([
+      latestDraft,
       { ...createDraft(), bookingId: 'booking-b' },
     ]);
-    expect(JSON.parse(storage.getItem(draftKey(1, 'booking-a'))!)).toMatchObject({ schema: 1 });
+    expect(JSON.parse(storage.getItem(draftKey(1, 'booking-a'))!)).toEqual(latestDraft);
   });
 
   it('writeCustomizationDraft_EmptyPatch_Expect_NoNewRecordOrChange', () => {

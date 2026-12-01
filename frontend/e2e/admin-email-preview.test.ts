@@ -1247,74 +1247,6 @@ test.describe('Canonical protected email preview', () => {
     }
   }
 
-  test('sent team-day exception combines both warnings in one dialog and drops the sent warning after acknowledgment', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    await adminBackend({ action: 'reset', scenario: teamDayScenario('2030-12-05') });
-    await openGraceCustomization(page);
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expectCanonicalPreview(page, 'Grace');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await confirmSend(page);
-    await expect(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' })).toBeVisible();
-    const sent = await adminBackend({ action: 'snapshot' });
-    expect(sent.bookings[1].confirmation?.confirmation_sent).toBe(true);
-    await page.getByTestId('email-wizard-progress').getByRole('button').nth(1).click();
-    const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-    const approval = page.getByRole('dialog');
-    // Act
-    await overwrite.fill('2030-12-06T19:30');
-    await overwrite.blur();
-    // Assert
-    await expect(approval).toHaveCount(1);
-    await expect(approval).toContainText('Teamtag 2030-12-05');
-    await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
-    await expect(approval).toContainText('als gesendet markiert');
-    await expect(approval).toContainText('Die Familie benötigt eine aktualisierte Bestätigung.');
-    // Act
-    await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-    // Assert
-    await expect(overwrite).toHaveValue('2030-12-05T19:30');
-    const cancelled = await adminBackend({ action: 'snapshot' });
-    expect(cancelled.bookings).toEqual(sent.bookings);
-    expect(emailRequests(cancelled, customizationPath)).toEqual([]);
-    // Act
-    await overwrite.fill('2030-12-06T19:30');
-    await overwrite.blur();
-    await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
-    await page.clock.runFor(saveTurn_ms);
-    // Assert
-    await expect(overwrite).toBeEditable();
-    await expect(approval).toHaveCount(0);
-    const saved = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(saved, customizationPath).map(({ body }) => body)).toEqual([
-      {
-        data: { booking: graceId, assigned_time_slot_overwrite: '2030-12-06T18:30:00.000Z' },
-      },
-    ]);
-    expect(saved.bookings[1].confirmation).toEqual({
-      ...sent.bookings[1].confirmation,
-      confirmation_sent: false,
-      assigned_time_slot_overwrite: '2030-12-06T18:30:00.000Z',
-    });
-    // Act
-    await overwrite.fill('2030-12-07T19:30');
-    await overwrite.blur();
-    // Assert
-    await expect(approval).toHaveCount(1);
-    await expect(approval).toContainText('Teamtag 2030-12-05');
-    await expect(approval).not.toContainText('als gesendet markiert');
-    await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-    const retained = await adminBackend({ action: 'snapshot' });
-    expect(retained.bookings).toEqual(saved.bookings);
-    expect(emailRequests(retained, customizationPath)).toEqual(
-      emailRequests(saved, customizationPath),
-    );
-    expect(emailRequests(retained, sendPath)).toEqual(emailRequests(sent, sendPath));
-  });
-
   for (const resolution of ['retry', 'restore'] as const) {
     test(`failed customization blocks preview without replay during independent saves until explicit ${resolution}`, async ({
       page,
@@ -1649,51 +1581,6 @@ test.describe('Canonical protected email preview', () => {
       { bookingId: zoeId, timeZone: 'Europe/Berlin' },
     ]);
     expect(snapshot.heldPreviews).toBe(0);
-    expect(emailRequests(snapshot, sendPath)).toEqual([]);
-  });
-
-  test('failed preview blocks confirmation until an explicit retry renders successfully', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    await openEmailSelection(page);
-    await selectBooking(page, 'Linus Charlie');
-    await adminBackend({ action: 'fail', failure: { stage: 'preview', outcome: 503, once: true } });
-    // Act
-    await enterPreview(page);
-    // Assert
-    await expect(page.getByRole('alert')).toBeVisible();
-    await expect(page.getByTitle('HTML-E-Mail-Vorschau')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Vorschau aktualisieren', exact: true }).click();
-    await expectCanonicalPreview(page, 'Linus');
-    await expect(page.getByRole('alert')).toBeHidden();
-    const snapshot = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(snapshot, previewPath).map((request) => request.status)).toEqual([
-      503, 200,
-    ]);
-    expect(emailRequests(snapshot, sendPath)).toEqual([]);
-  });
-
-  test('missing both template warns without blocking a nonempty canonical default preview', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    const scenario = createAdminScenario();
-    scenario.config.confirmation_email_subject_template = '  ';
-    scenario.config.confirmation_email_body_template = [];
-    await adminBackend({ action: 'reset', scenario });
-    await openEmailSelection(page);
-    await selectBooking(page, 'Grace Bravo');
-    // Act
-    await enterPreview(page);
-    // Assert
-    await expect(page.getByTestId('email-template-warning')).toBeVisible();
-    await expectCanonicalPreview(page, 'Grace');
-    const snapshot = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(snapshot, previewPath)).toHaveLength(1);
     expect(emailRequests(snapshot, sendPath)).toEqual([]);
   });
 
