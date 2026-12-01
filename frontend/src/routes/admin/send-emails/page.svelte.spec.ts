@@ -238,10 +238,13 @@ describe('customization autosave action integration', () => {
     'SendEmailsPage_FollowUp%s_Expect_FocusedRowWithoutSelectionOrRequestsAndNoFocusSteal',
     async (_, booking) => {
       // Arrange
+      const focusedBooking = { ...booking, id: 'numeric-focus-booking' };
       const loaded = {
         ...structuredClone(data),
-        bookings: structuredClone(filterBookings),
-        focusBookingId: booking.documentId,
+        bookings: structuredClone(
+          filterBookings.map((candidate) => (candidate === booking ? focusedBooking : candidate)),
+        ),
+        focusBookingId: focusedBooking.documentId,
       };
       // Act
       const view = render(SendEmailsPage, { data: loaded });
@@ -251,13 +254,25 @@ describe('customization autosave action integration', () => {
       // Assert
       await expect.element(row).toBeVisible();
       await expect.element(row).toHaveFocus();
-      await expect.element(row.getByRole('checkbox')).not.toBeChecked();
+      for (const candidate of filterBookings) {
+        await expect
+          .element(
+            page
+              .getByRole('group', { name: getBookingName(candidate), exact: true })
+              .getByRole('checkbox'),
+          )
+          .not.toBeChecked();
+      }
       if (booking.confirmation?.confirmation_sent) {
         await expect.element(row.getByRole('checkbox')).toBeDisabled();
       }
       await expect
         .element(page.getByRole('button', { name: 'Weiter', exact: true }))
         .toBeDisabled();
+      await expect.element(page.getByTestId('email-preview-text')).not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole('button', { name: 'Jetzt versenden', exact: true }))
+        .not.toBeInTheDocument();
       expect(fetch).not.toHaveBeenCalled();
 
       // Act

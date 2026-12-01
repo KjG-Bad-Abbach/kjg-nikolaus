@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import * as installedAppointment from '@kjg/booking-completion/appointment';
 import type { AdminBooking, AssignmentPatch, DailyTeam } from '$lib/types/admin';
 import {
+  canAssignToSlot,
   planningAssignmentPatch,
   planningCandidate,
   planningDayWarning,
@@ -225,6 +227,171 @@ describe.each([
 });
 
 describe('browser allocation intent', () => {
+  it.each([
+    {
+      zone: 'Europe/Berlin',
+      day: '2030-12-06',
+      clock: '00:30',
+      originalLabel: 'Freitag 06.12.2030 um 00:30 Uhr',
+      nearbyLabel: 'Freitag 06.12.2030 um 00:45 Uhr',
+      overrideLabel: 'Samstag 07.12.2030 um 03:15 Uhr',
+      editedLabel: 'Samstag 07.12.2030 um 00:30 Uhr',
+      reassignedLabel: 'Donnerstag 05.12.2030 um 19:00 Uhr',
+      movedLabel: 'Samstag 07.12.2030 um 18:00 Uhr',
+      composed: '2030-12-06T23:30:00.000Z',
+      edited: '2030-12-07T09:15:00.000Z',
+      moved: '2030-12-07T17:00:00.000Z',
+    },
+    {
+      zone: 'America/New_York',
+      day: '2030-12-05',
+      clock: '18:30',
+      originalLabel: 'Donnerstag 05.12.2030 um 18:30 Uhr',
+      nearbyLabel: 'Donnerstag 05.12.2030 um 18:45 Uhr',
+      overrideLabel: 'Freitag 06.12.2030 um 21:15 Uhr',
+      editedLabel: 'Freitag 06.12.2030 um 18:30 Uhr',
+      reassignedLabel: 'Donnerstag 05.12.2030 um 13:00 Uhr',
+      movedLabel: 'Samstag 07.12.2030 um 12:00 Uhr',
+      composed: '2030-12-07T23:30:00.000Z',
+      edited: '2030-12-07T15:15:00.000Z',
+      moved: '2030-12-07T17:00:00.000Z',
+    },
+    {
+      zone: 'Asia/Tokyo',
+      day: '2030-12-06',
+      clock: '08:30',
+      originalLabel: 'Freitag 06.12.2030 um 08:30 Uhr',
+      nearbyLabel: 'Freitag 06.12.2030 um 08:45 Uhr',
+      overrideLabel: 'Samstag 07.12.2030 um 11:15 Uhr',
+      editedLabel: 'Samstag 07.12.2030 um 08:30 Uhr',
+      reassignedLabel: 'Freitag 06.12.2030 um 03:00 Uhr',
+      movedLabel: 'Samstag 07.12.2030 um 02:00 Uhr',
+      composed: '2030-12-06T23:30:00.000Z',
+      edited: '2030-12-07T01:15:00.000Z',
+      moved: '2030-12-06T17:00:00.000Z',
+    },
+  ])(
+    'PlanningTeamAndClock_Zone($zone)_Expect_FixedTeamDateExplicitUnchangedOverrideAndExactClear',
+    ({ zone, day, clock, composed, edited, moved, ...labels }) => {
+      // Arrange
+      const start = '2030-12-05T23:30:47.123Z';
+      const script = String.raw`
+        import { registerHooks } from 'node:module';
+        // Node 22.18+ strips types by default but still needs relative extensions.
+        registerHooks({
+          resolve(specifier, context, next) {
+            return next(/^\.\.?\/[^.]+$/.test(specifier) && context.parentURL?.endsWith('.ts')
+              ? specifier + '.ts' : specifier, context);
+          },
+        });
+        const [moduleUrl, start, clock] = process.argv.slice(1);
+        const {
+          planningAssignmentPatch, planningCandidate, planningDayWarning, planningTimeOverride,
+          planningDate, localPlanningTime, getPlanningAppointment, formatPlanningSlot,
+          formatPlanningAppointment,
+        } = await import(moduleUrl);
+        const original = { documentId: 'original', start, end: '2030-12-06T00:00:47.123Z' };
+        const other = {
+          documentId: 'other', start: '2030-12-05T17:00:00.000Z', end: '2030-12-05T17:30:00.000Z',
+        };
+        const destination = {
+          documentId: 'destination', start: '2030-12-05T18:00:00.000Z', end: '2030-12-05T18:30:00.000Z',
+        };
+        const team = { documentId: 'tomorrow', name: 'Tomorrow', date: '2030-12-07' };
+        const later = { ...team, documentId: 'later', name: 'Later' };
+        const withOverride = (override) => ({ confirmation: {
+          confirmation_sent: false, assigned_time_slot: original, assigned_time_slot_overwrite: override,
+        } });
+        const initial = { confirmation: {
+          ...withOverride('2030-12-09T20:45:43.987Z').confirmation, assigned_time_slot: other,
+        } };
+        const select = planningAssignmentPatch(initial, original, team);
+        const selected = planningCandidate(initial, select, [original], [team]);
+        const switchTeam = planningAssignmentPatch(selected, original, later);
+        const switched = planningCandidate(selected, switchTeam, [original], [later]);
+        const move = planningAssignmentPatch(switched, other, later);
+        const moved = planningCandidate(switched, move, [other], [later]);
+        const sameDayOverride = withOverride('2030-12-05T23:45:58.999Z');
+        const clear = planningTimeOverride(sameDayOverride, clock);
+        const cleared = planningCandidate(
+          sameDayOverride, { assigned_time_slot_overwrite: clear }, [original], [],
+        );
+        const effectiveDayOverride = withOverride('2030-12-07T02:15:43.987Z');
+        const effectiveDateEdit = planningTimeOverride(effectiveDayOverride, clock);
+        const reassign = planningAssignmentPatch(effectiveDayOverride, destination, null);
+        const reassigned = planningCandidate(effectiveDayOverride, reassign, [destination], []);
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const label = (booking) => formatPlanningAppointment(booking, zone);
+        console.log(JSON.stringify({
+          zone, day: planningDate(start), clock: localPlanningTime(cleared),
+          reference: formatPlanningSlot(original, zone),
+          select, teamDay: planningDate(getPlanningAppointment(selected)),
+          dayWarning: planningDayWarning(initial, selected, original),
+          edit: planningTimeOverride(selected, '10:15'),
+          sameTeam: planningAssignmentPatch(selected, original, team),
+          switchTeam, sourceWarning: planningDayWarning(selected, switched, original),
+          move, moveWarning: planningDayWarning(switched, moved, other),
+          effectiveDateEdit, reassign,
+          unassign: planningAssignmentPatch(cleared, null, null),
+          clear, exactInstant: getPlanningAppointment(cleared),
+          unchangedClock: planningTimeOverride(cleared, clock),
+          originalLabel: label(cleared),
+          nearbyLabel: label(sameDayOverride),
+          overrideLabel: label(effectiveDayOverride),
+          editedLabel: label(withOverride(effectiveDateEdit)),
+          reassignedLabel: label(reassigned),
+          movedLabel: label(moved),
+        }));
+      `;
+
+      // Act
+      const output = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          script,
+          new URL('./bookingPlanning.ts', import.meta.url).href,
+          start,
+          clock,
+        ],
+        { env: { ...process.env, TZ: zone }, encoding: 'utf8' },
+      );
+
+      // Assert
+      expect(JSON.parse(output)).toEqual({
+        ...labels,
+        zone,
+        day,
+        clock,
+        reference: expect.stringContaining(`${day.slice(8)}.12.2030, ${clock}`),
+        select: {
+          assigned_time_slot: 'original',
+          assigned_team: 'tomorrow',
+          assigned_time_slot_overwrite: composed,
+        },
+        teamDay: '2030-12-07',
+        dayWarning: expect.stringContaining('anderen Tag'),
+        edit: edited,
+        sameTeam: {},
+        switchTeam: { assigned_team: 'later', assigned_time_slot_overwrite: composed },
+        sourceWarning: expect.stringContaining(
+          'Teamtag 2030-12-07, nicht zum Tag des gewählten Zeitslots',
+        ),
+        move: { assigned_time_slot: 'other', assigned_time_slot_overwrite: moved },
+        moveWarning: expect.stringContaining(
+          'Teamtag 2030-12-07, nicht zum Tag des gewählten Zeitslots',
+        ),
+        effectiveDateEdit: '2030-12-06T23:30:00.000Z',
+        reassign: { assigned_time_slot: 'destination', assigned_time_slot_overwrite: null },
+        unassign: { assigned_time_slot: null },
+        clear: null,
+        exactInstant: start,
+        unchangedClock: null,
+      });
+    },
+  );
+
   const slot = {
     documentId: 'slot-a',
     start: new Date(2026, 11, 6, 18, 0, 42, 123).toISOString(),
@@ -255,6 +422,40 @@ describe('browser allocation intent', () => {
       },
     };
   }
+
+  it('CanAssignToSlot_OccupancyDestinationAndOverride_Expect_DestinationCapacityOnly', () => {
+    // Arrange
+    const narrow = { ...slot, max_bookings: 1 };
+    const wide = { ...nextSlot, max_bookings: 2 };
+    const current = assignedBooking(false, null);
+    const other = {
+      ...current,
+      documentId: 'booking-b',
+      confirmation: { ...current.confirmation!, assigned_time_slot: wide },
+    };
+    const assignments = getSavedSlotAssignments([current, other, { ...other, id: 'raw-copy' }]);
+
+    // Act
+    const allowed = {
+      current: canAssignToSlot(current.documentId, narrow, assignments, false),
+      clear: canAssignToSlot(current.documentId, null, assignments, false),
+      unknownDestination: canAssignToSlot('new-booking', undefined, assignments, true),
+      narrow: canAssignToSlot('new-booking', narrow, assignments, false),
+      wide: canAssignToSlot('new-booking', wide, assignments, false),
+    };
+    assignments.set('third-booking', wide.documentId);
+
+    // Assert
+    expect(allowed).toEqual({
+      current: true,
+      clear: true,
+      unknownDestination: false,
+      narrow: false,
+      wide: true,
+    });
+    expect(canAssignToSlot('new-booking', narrow, assignments, true)).toBe(true);
+    expect(canAssignToSlot('new-booking', wide, assignments, false)).toBe(false);
+  });
 
   it.each([true, false])(
     'GetPlanningConflicts_EmptyProjectedCandidate%s_Expect_NoOverlapForEitherEmptySideOrSavedFlags',
@@ -585,6 +786,9 @@ describe('browser allocation intent', () => {
         confirmation_sent: sent,
       });
       expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(!sent && override !== null);
+      const warning = planningDayWarning(booking, candidate, slot);
+      if (!sent && override !== null) expect(warning).toContain('anderen Tag');
+      else expect(warning).toBeNull();
       expect(patch).toEqual({ assigned_team: null });
       expect(booking.confirmation!.assigned_time_slot_overwrite).toBe(override);
     },
@@ -736,6 +940,29 @@ describe('browser allocation intent', () => {
     // Assert
     expect(patch).toEqual({ assigned_time_slot: sameInstant.documentId });
     expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(true);
+  });
+
+  it('PlanningAssignmentPatch_SentSlotWithDifferentInstant_Expect_ExplicitPriorInstantAndNoTeamOrFlagField', () => {
+    // Arrange
+    const booking = assignedBooking(true, null);
+    const before = structuredClone(booking);
+
+    // Act
+    const patch = planningAssignmentPatch(booking, nextSlot, null);
+    const candidate = planningCandidate(booking, patch, [slot, nextSlot], []);
+
+    // Assert
+    expect(patch).toEqual({
+      assigned_time_slot: nextSlot.documentId,
+      assigned_time_slot_overwrite: slot.start,
+    });
+    expect(candidate.confirmation).toMatchObject({
+      assigned_time_slot: nextSlot,
+      assigned_time_slot_overwrite: slot.start,
+      confirmation_sent: true,
+    });
+    expect(hasFamilyVisiblePlanningChange(booking, patch)).toBe(true);
+    expect(booking).toEqual(before);
   });
 
   it('PlanningAssignmentPatch_SentInvalidAppointment_Expect_NoComposableIntent', () => {

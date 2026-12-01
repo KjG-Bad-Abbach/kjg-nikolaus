@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 const baseURL = process.env.PLAYWRIGHT_BASE_URL?.trim() || 'http://127.0.0.1:4173';
 const isCI = !!process.env.CI;
 const headed = !!process.env.PLAYWRIGHT_HEADED;
+const assignmentHttp = '**/assignment-http.test.ts';
 
 export default defineConfig({
   timeout: 60_000,
@@ -37,6 +38,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: assignmentHttp,
       use: {
         ...devices['Desktop Chrome'],
         baseURL,
@@ -44,6 +46,7 @@ export default defineConfig({
     },
     {
       name: 'firefox',
+      testIgnore: assignmentHttp,
       use: {
         ...devices['Desktop Firefox'],
         baseURL,
@@ -51,10 +54,15 @@ export default defineConfig({
     },
     {
       name: 'chromium-mobile',
+      testIgnore: assignmentHttp,
       use: {
         ...devices['Pixel 5'],
         baseURL,
       },
+    },
+    {
+      name: 'assignment-http',
+      testMatch: assignmentHttp,
     },
   ],
   webServer: {
