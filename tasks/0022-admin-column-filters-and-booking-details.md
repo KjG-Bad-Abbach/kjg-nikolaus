@@ -56,38 +56,38 @@ Goal: Deliver working column filters without adding persistence or changing the 
 
 #### Acceptance criteria (AC)
 
-- [ ] The controls follow the filter-choice contract above and sit beneath their column headings, outside the sort buttons.
+- [x] The controls follow the filter-choice contract above and sit beneath their column headings, outside the sort buttons.
       Checkboxes remain visible, with labelled Planning and Details groups in the Overall status header; no expandable menus.
       The former combined search and standalone status dropdown are removed.
-- [ ] Fresh filter state has empty text queries and every checkbox selected.
+- [x] Fresh filter state has empty text queries and every checkbox selected.
       Checkbox choices combine with OR within a group; text queries, columns and the two overall groups combine with AND.
       All or none selected means unrestricted, including binary groups; show a brief hint explaining this exception.
       Keep the actual checked selections rather than silently converting none to all.
-- [ ] Each text input updates immediately and applies a trimmed, case-insensitive substring query after the existing 300 ms debounce.
+- [x] Each text input updates immediately and applies a trimmed, case-insensitive substring query after the existing 300 ms debounce.
       Name queries do not match email and email queries do not match name.
       Replaced queries and unmounted instances cannot apply stale searches.
-- [ ] Completion filters match the existing badges and shared predicates, with blank completion cells unchanged.
+- [x] Completion filters match the existing badges and shared predicates, with blank completion cells unchanged.
       Whitespace follows existing normalization.
       Address excludes gift location; preferred time windows are complete at or above `config.max_time_slots`, not an assignment-capacity limit.
       Children retain current behavior: a blank child record or notes without children is Partial; Complete requires at least one child and all required fields for every child.
-- [ ] Planning and Details group filters follow the contract above.
+- [x] Planning and Details group filters follow the contract above.
       Planning Complete plus Details Empty or Partial finds planning-ready bookings missing remaining family details.
       Changing bookings or `max_time_slots` recomputes matches without losing selections.
-- [ ] Missing confirmation means Unassigned and Not sent.
+- [x] Missing confirmation means Unassigned and Not sent.
       Assignment filtering uses the saved assigned-slot relation; delivery filtering uses the saved `confirmation_sent` flag, not email receipt.
-- [ ] Restricted groups show their selected-option counts; the Overall status control identifies its active groups.
+- [x] Restricted groups show their selected-option counts; the Overall status control identifies its active groups.
       All/none groups have no restrictive-filter indicator.
       Text filters visibly identify nonblank queries.
       The existing matching/total booking count stays visible.
-- [ ] Reset all clears both searches, selects every checkbox and restores unfiltered rows without waiting for an old debounce timer.
+- [x] Reset all clears both searches, selects every checkbox and restores unfiltered rows without waiting for an old debounce timer.
       It leaves sorting unchanged.
       Zero matches retain accessible filters and offer the same reset action; failed booking/config reads retain their existing errors rather than appearing as successful empty results.
-- [ ] Keyboard and touch users can operate labelled native checkboxes and text inputs, with visible focus.
+- [x] Keyboard and touch users can operate labelled native checkboxes and text inputs, with visible focus.
       Taller headers and their controls stay usable in the horizontally scrolling table on narrow screens.
       Column titles align at the top and natural-height filter boxes align at the bottom.
       Borderless white search inputs retain a small inset and show their active badge above the input.
       Deadline phases and neutral SSR dates remain intact.
-- [ ] Every column sorts from its heading without affecting filters.
+- [x] Every column sorts from its heading without affecting filters.
       Preserve the existing Name, Email and Overall status orderings.
       Address, Contact and Children sort by Empty, Partial, Complete; Gift location and Email delivery sort by Empty/Not sent before Filled/Sent.
       Selected time windows sort by count; assigned slots sort by the saved start time with unassigned first in ascending order.
@@ -214,3 +214,8 @@ No real notification is expected from filtering or inspection; these checks do n
 
 - None-selected means unrestricted by explicit user choice; unchecked boxes can otherwise look like no matches.
 - Search strings can contain personal data; session storage is not a secure store.
+
+## Test changes
+
+Phase 1 adapts existing tests to the header controls and adds matching, sorting, reset, and narrow-screen coverage.
+No tests were deleted or merged.

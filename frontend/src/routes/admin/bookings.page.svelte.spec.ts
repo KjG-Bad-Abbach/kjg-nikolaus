@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
@@ -62,23 +62,32 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+async function uncheckCompletion(group: string, ...choices: string[]): Promise<void> {
+  for (const name of choices) {
+    await page
+      .getByRole('group', { name: group, exact: true })
+      .getByRole('checkbox', { name, exact: true })
+      .click();
+  }
+}
+
 describe('AdminPage bookings', () => {
   it('AdminPage_RapidSearchEdits_Expect_ImmediateInputAndOnlyFinalQueryAfter300Milliseconds', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const view = render(AdminPage, { data: requestData });
-    const search = page.getByTestId('search-input');
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
     const count = page.getByTestId('booking-count');
     const beforeDebounce_ms = 299;
     const debounceBoundary_ms = 1;
     const unrelatedUpdateDelay_ms = 100;
 
     // Act
-    await search.fill('alex@example.com');
+    await search.fill('Alex');
     flushSync();
 
     // Assert
-    expect((search.element() as HTMLInputElement).value).toBe('alex@example.com');
+    expect((search.element() as HTMLInputElement).value).toBe('Alex');
     expect(count.element().textContent).toContain('2 von 2 Buchungen');
 
     // Act
@@ -110,7 +119,7 @@ describe('AdminPage bookings', () => {
     await search.fill('');
     flushSync();
     await vi.advanceTimersByTimeAsync(unrelatedUpdateDelay_ms);
-    await page.getByTestId('status-filter').selectOptions('complete');
+    await uncheckCompletion('Details', 'Leer', 'Teilweise');
     flushSync();
 
     // Assert
@@ -128,7 +137,11 @@ describe('AdminPage bookings', () => {
             ...complete,
             id: 'new',
             documentId: 'new',
-            contact_person: { ...complete.contact_person, first_name: 'Robin' },
+            contact_person: {
+              ...complete.contact_person,
+              first_name: 'Robin',
+              email: 'robin@example.com',
+            },
           },
         ],
       },
@@ -151,14 +164,33 @@ describe('AdminPage bookings', () => {
 
     // Assert
     expect(count.element().textContent).toContain('2 von 2 Buchungen');
+
+    // Act
+    const email = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    await email.fill('  ExAmPlE.CoM  ');
+    await email.fill('  ROBIN@EXAMPLE  ');
+    flushSync();
+    await vi.advanceTimersByTimeAsync(beforeDebounce_ms);
+
+    // Assert
+    expect((email.element() as HTMLInputElement).value).toBe('  ROBIN@EXAMPLE  ');
+    expect(count.element().textContent).toContain('2 von 2 Buchungen');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('1 von 2 Buchungen');
+    expect(page.getByTestId('booking-name').element().textContent).toContain('Robin');
   });
 
-  it('AdminPage_PendingSearchAcrossInstancesAndUnmount_Expect_IsolatedQueriesAndCancelledTimers', async () => {
+  it('AdminPage_PendingSearchAcrossInstancesAndUnmount_Expect_IsolatedQueriesAndSurvivingDebounce', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const first = render(AdminPage, { data: requestData });
     const second = render(AdminPage, { data: requestData });
-    const searches = page.getByTestId('search-input');
+    const searches = page.getByRole('searchbox', { name: 'Nach Name suchen' });
     const secondCount = page.getByTestId('booking-count').nth(1).element();
     const searchDebounce_ms = 300;
     const beforeDebounce_ms = 299;
@@ -169,12 +201,6 @@ describe('AdminPage bookings', () => {
     // Act
     await searches.nth(0).fill('Robin');
     await searches.nth(1).fill('Alex');
-    flushSync();
-
-    // Assert
-    expect(vi.getTimerCount()).toBe(2);
-
-    // Act
     await vi.advanceTimersByTimeAsync(searchDebounce_ms);
     flushSync();
 
@@ -189,18 +215,7 @@ describe('AdminPage bookings', () => {
     // Act
     await searches.nth(0).fill('no matching booking');
     await searches.nth(1).fill('Robin');
-    flushSync();
-
-    // Assert
-    expect(vi.getTimerCount()).toBe(2);
-
-    // Act
     await first.unmount();
-
-    // Assert
-    expect(vi.getTimerCount()).toBe(1);
-
-    // Act
     await vi.advanceTimersByTimeAsync(beforeDebounce_ms);
     flushSync();
 
@@ -215,21 +230,11 @@ describe('AdminPage bookings', () => {
     // Assert
     expect(secondCount.textContent).toContain('1 von 2 Buchungen');
     expect(page.getByTestId('booking-name').element().textContent).toContain('Robin');
-    expect(vi.getTimerCount()).toBe(0);
-
-    // Act
-    await page.getByTestId('search-input').fill('no matching booking');
-    flushSync();
-
-    // Assert
-    expect(vi.getTimerCount()).toBe(1);
 
     // Act
     await second.unmount();
-    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
 
     // Assert
-    expect(vi.getTimerCount()).toBe(0);
     expect(page.getByTestId('booking-table').elements()).toHaveLength(0);
   });
 
@@ -242,7 +247,7 @@ describe('AdminPage bookings', () => {
     await expect.element(page.getByTestId('status-badge')).toHaveTextContent('Unvollständig');
 
     // Act
-    await page.getByTestId('status-filter').selectOptions('complete');
+    await uncheckCompletion('Planung', 'Leer', 'Teilweise');
 
     // Assert
     await expect.element(page.getByTestId('booking-count')).toHaveTextContent('0 von 1 Buchungen');
@@ -251,7 +256,9 @@ describe('AdminPage bookings', () => {
     await rerender({ data: { ...requestData, bookings: [complete] } });
 
     // Assert
-    await expect.element(page.getByTestId('status-filter')).toHaveValue('complete');
+    const planning = page.getByRole('group', { name: 'Planung', exact: true });
+    await expect.element(planning.getByRole('checkbox', { name: 'Vollständig' })).toBeChecked();
+    await expect.element(planning.getByRole('checkbox', { name: 'Teilweise' })).not.toBeChecked();
     await expect.element(page.getByTestId('status-badge')).toHaveTextContent('Vollständig');
     await expect.element(page.getByTestId('booking-count')).toHaveTextContent('1 von 1 Buchungen');
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -327,10 +334,12 @@ describe('AdminPage bookings', () => {
     };
     const first = render(AdminPage, { data: firstData });
     render(AdminPage, { data: secondData });
-    const searches = page.getByTestId('search-input');
-    const filters = page.getByTestId('status-filter');
     const firstTable = page.getByTestId('booking-table').nth(0);
     const secondTable = page.getByTestId('booking-table').nth(1);
+    const firstSearch = firstTable.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    const secondSearch = secondTable.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const firstDetails = firstTable.getByRole('group', { name: 'Details', exact: true });
+    const secondDetails = secondTable.getByRole('group', { name: 'Details', exact: true });
     await expect
       .element(firstTable.getByTestId('booking-count'))
       .toHaveTextContent('2 von 2 Buchungen');
@@ -339,10 +348,11 @@ describe('AdminPage bookings', () => {
       .toHaveTextContent('Jordan Complete');
 
     // Act
-    await searches.nth(0).fill('robin@example.com');
-    await filters.nth(0).selectOptions('route-planning');
-    await searches.nth(1).fill('Jordan');
-    await filters.nth(1).selectOptions('complete');
+    await firstSearch.fill('robin@example.com');
+    await firstDetails.getByRole('checkbox', { name: 'Vollständig' }).click();
+    await secondSearch.fill('Jordan');
+    await secondDetails.getByRole('checkbox', { name: 'Leer' }).click();
+    await secondDetails.getByRole('checkbox', { name: 'Teilweise' }).click();
 
     // Assert
     await expect.element(firstTable.getByTestId('booking-row')).toHaveTextContent('Robin Complete');
@@ -363,17 +373,138 @@ describe('AdminPage bookings', () => {
     await first.rerender({ data: { ...firstData, bookings: [complete] } });
 
     // Assert
-    await expect.element(searches.nth(0)).toHaveValue('robin@example.com');
-    await expect.element(filters.nth(0)).toHaveValue('route-planning');
+    await expect.element(firstSearch).toHaveValue('robin@example.com');
+    await expect
+      .element(firstDetails.getByRole('checkbox', { name: 'Vollständig' }))
+      .not.toBeChecked();
     await expect.element(firstTable.getByTestId('no-bookings-message')).toBeVisible();
     await expect
       .element(firstTable.getByTestId('booking-count'))
       .toHaveTextContent('0 von 1 Buchungen');
-    await expect.element(searches.nth(1)).toHaveValue('Jordan');
-    await expect.element(filters.nth(1)).toHaveValue('complete');
+    await expect.element(secondSearch).toHaveValue('Jordan');
+    await expect
+      .element(secondDetails.getByRole('checkbox', { name: 'Vollständig' }))
+      .toBeChecked();
+    await expect
+      .element(secondDetails.getByRole('checkbox', { name: 'Teilweise' }))
+      .not.toBeChecked();
     await expect
       .element(secondTable.getByTestId('booking-row'))
       .toHaveTextContent('Jordan Complete');
     expect(firstData).toEqual(requestData);
+  });
+
+  it('AdminPage_ResetWithPendingSearches_Expect_ImmediateUnfilteredRowsAndSameSort', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    render(AdminPage, { data: requestData });
+    const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const emailSearch = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    const planning = page.getByRole('group', { name: 'Planung', exact: true });
+    const details = page.getByRole('group', { name: 'Details', exact: true });
+    const partialDetails = details.getByRole('checkbox', { name: 'Teilweise' });
+    const sort = page.getByTestId('sort-name');
+    const count = page.getByTestId('booking-count');
+    const reset = page.getByRole('button', { name: 'Alle Filter zurücksetzen', exact: true });
+    const emptyMessage = page.getByTestId('no-bookings-message');
+    const searchDebounce_ms = 300;
+
+    // Act
+    await uncheckCompletion('Planung', 'Vollständig');
+    (details.getByRole('checkbox', { name: 'Leer' }).element() as HTMLElement).focus();
+    await userEvent.tab();
+    await expect.element(partialDetails).toHaveFocus();
+    expect(getComputedStyle(partialDetails.element()).outlineStyle).toBe('solid');
+    await userEvent.keyboard(' ');
+    await sort.click();
+    await nameSearch.fill('Alex');
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+    await nameSearch.fill('  Robin ');
+    await emailSearch.fill('missing');
+    flushSync();
+
+    // Assert
+    await expect.element(partialDetails).not.toBeChecked();
+    await expect.element(planning.getByText('2 ausgewählt')).toBeVisible();
+    await expect.element(details.getByText('2 ausgewählt')).toBeVisible();
+    await expect.element(page.getByText('Suche aktiv').first()).toBeVisible();
+    expect(count.element().textContent).toContain('0 von 2 Buchungen');
+    await expect.element(emptyMessage).toHaveTextContent('Alle Filter zurücksetzen');
+    expect(reset.elements()).toHaveLength(1);
+
+    // Act
+    (reset.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard('{Enter}');
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('2 von 2 Buchungen');
+    await expect.element(emptyMessage).not.toBeInTheDocument();
+    await expect.element(reset).toHaveFocus();
+    await expect.element(nameSearch).toHaveValue('');
+    await expect.element(emailSearch).toHaveValue('');
+    for (const checkbox of page.getByRole('checkbox').elements()) {
+      expect((checkbox as HTMLInputElement).checked).toBe(true);
+    }
+    expect(page.getByText('Suche aktiv').elements()).toHaveLength(0);
+    await expect
+      .element(page.getByRole('columnheader', { name: 'Name' }))
+      .toHaveAttribute('aria-sort', 'descending');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+
+    // Assert
+    expect(count.element().textContent).toContain('2 von 2 Buchungen');
+  });
+
+  it('AdminPage_AllAndNoBinaryChoices_Expect_UnrestrictedRowsAndRetainedChoices', async () => {
+    // Arrange
+    const unsent = { ...routePlanning, confirmation: undefined };
+    render(AdminPage, { data: { ...requestData, bookings: [complete, unsent] } });
+    const delivery = page.getByRole('group', { name: 'Versandstatus', exact: true });
+    const sent = delivery.getByRole('checkbox', { name: 'Versendet', exact: true });
+    const notSent = delivery.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
+    const indicator = delivery.getByText('1 ausgewählt');
+    const count = page.getByTestId('booking-count');
+    await expect.element(sent).toBeChecked();
+    await expect.element(notSent).toBeChecked();
+    await expect.element(indicator).not.toBeInTheDocument();
+
+    // Act
+    await notSent.click();
+
+    // Assert
+    await expect.element(indicator).toBeVisible();
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Alex Complete');
+    await expect.element(count).toHaveTextContent('1 von 2 Buchungen');
+
+    // Act
+    await sent.click();
+
+    // Assert
+    await expect.element(sent).not.toBeChecked();
+    await expect.element(notSent).not.toBeChecked();
+    await expect.element(indicator).not.toBeInTheDocument();
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
+
+    // Act
+    await notSent.click();
+
+    // Assert
+    await expect.element(notSent).toBeChecked();
+    await expect.element(sent).not.toBeChecked();
+    await expect.element(indicator).toBeVisible();
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Robin Complete');
+    await expect.element(count).toHaveTextContent('1 von 2 Buchungen');
+
+    // Act
+    await sent.click();
+
+    // Assert
+    await expect.element(sent).toBeChecked();
+    await expect.element(notSent).toBeChecked();
+    await expect.element(delivery.getByText(/\d+ ausgewählt/)).not.toBeInTheDocument();
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
   });
 });

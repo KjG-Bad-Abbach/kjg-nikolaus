@@ -1,37 +1,48 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { Snippet } from 'svelte';
+  import BookingFilterGroup from './BookingFilterGroup.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
-  import type { Step } from '$lib/types/booking';
-  import {
-    calculateStepCompletionStatus,
-    isStreetAddressAnyFilled,
-    isStreetAddressComplete,
-  } from '$lib/utils/stepNavigation';
-  import { isFilled, trim } from '$lib/utils/string';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
-  import { getDeadlineState } from '$lib/utils/adminOverview';
+  import {
+    ASSIGNMENT_CHOICES,
+    COMPLETION_CHOICES,
+    DELIVERY_CHOICES,
+    GIFT_CHOICES,
+    getBookingColumns,
+    getDeadlineState,
+    getOverviewBookingName,
+    matchesBookingFilters,
+    normalizeBookingSearch,
+    type BookingFilters,
+    type BookingSearches,
+    type Completion,
+  } from '$lib/utils/adminOverview';
 
   interface Props {
     bookings: AdminBooking[];
     routePlanningDeadline: string | null;
     finalDeadline: string | null;
-    searchQuery?: string;
-    statusFilter?: string;
+    filters: BookingFilters;
+    searches: BookingSearches;
+    resetFilters: () => void;
     maxTimeSlots?: number;
   }
 
-  const {
+  let {
     bookings = [],
     routePlanningDeadline,
     finalDeadline,
-    searchQuery = '',
-    statusFilter = 'all',
+    filters = $bindable(),
+    searches,
+    resetFilters,
     maxTimeSlots = 3,
   }: Props = $props();
 
-  type SortColumn = 'name' | 'email' | 'status';
+  type SortColumn = Exclude<keyof BookingFilters, 'planning' | 'details'> | 'status';
+  type SortRule = { column: SortColumn; direction: 'asc' | 'desc' };
   type ColumnPhase = 'active' | 'closed' | 'normal' | 'unavailable';
   const phaseClasses: Record<ColumnPhase, string> = {
     active: 'bg-blue-50 text-blue-900',
@@ -65,8 +76,8 @@
           : 'normal',
   );
 
-  let sortColumn = $state<SortColumn>('name');
-  let sortDirection = $state<'asc' | 'desc'>('asc');
+  let sortOrder = $state<[SortRule, ...SortRule[]]>([{ column: 'name', direction: 'asc' }]);
+  const primarySort = $derived(sortOrder[0]);
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | null>(null);
@@ -74,68 +85,59 @@
     timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   });
 
-  /**
-   * Filter bookings based on search query and status filter
-   */
-  const filteredBookings = $derived.by(() => {
-    const searchLower = trim(searchQuery).toLowerCase();
-    return bookings.filter((booking) => {
-      // Search filter - match name or email
-      const fullName = `${booking.contact_person?.first_name ?? ''} ${booking.contact_person?.last_name ?? ''}`;
-      const matchesSearch =
-        searchLower === '' ||
-        fullName.toLowerCase().includes(searchLower) ||
-        booking.contact_person?.email?.toLowerCase().includes(searchLower);
-
-      if (!matchesSearch) return false;
-
-      // Status filter
-      if (statusFilter === 'all') return true;
-
-      const status = getBookingStatus(booking, maxTimeSlots);
-
-      if (statusFilter === 'complete') return status.isEverythingFilled;
-      if (statusFilter === 'route-planning') {
-        return status.isRoutePlanningFilled && !status.isEverythingFilled;
-      }
-      if (statusFilter === 'incomplete') return !status.isRoutePlanningFilled;
-      if (statusFilter === 'confirmed') return booking.confirmation?.confirmation_sent ?? false;
-
-      return true;
-    });
-  });
+  const bookingRows = $derived(
+    bookings.map((booking) => ({ booking, columns: getBookingColumns(booking, maxTimeSlots) })),
+  );
 
   function getStatusSortValue(booking: AdminBooking): number {
     const status = getBookingStatus(booking, maxTimeSlots);
     return status.isEverythingFilled ? 2 : status.isRoutePlanningFilled ? 1 : 0;
   }
 
+  function getSortValue(
+    { booking, columns }: (typeof bookingRows)[number],
+    column: SortColumn,
+  ): string | number {
+    switch (column) {
+      case 'name':
+        return `${booking.contact_person?.last_name ?? ''} ${booking.contact_person?.first_name ?? ''}`.toLowerCase();
+      case 'email':
+        return (booking.contact_person?.email ?? '').toLowerCase();
+      case 'status':
+        return getStatusSortValue(booking);
+      case 'timeSlots':
+        return booking.time_slots?.length ?? 0;
+      case 'address':
+      case 'contact':
+      case 'children':
+        return COMPLETION_CHOICES.indexOf(columns[column]);
+      case 'gift':
+        return GIFT_CHOICES.indexOf(columns.gift);
+      case 'assignment': {
+        const start = booking.confirmation?.assigned_time_slot?.start;
+        return start ? Date.parse(start) : Number.NEGATIVE_INFINITY;
+      }
+      case 'delivery':
+        return DELIVERY_CHOICES.indexOf(columns.delivery);
+    }
+  }
+
   /**
    * Sort the filtered bookings
    */
-  const sortedBookings = $derived.by(() => {
-    const items = [...filteredBookings];
+  const sortedRows = $derived.by(() => {
+    const items = bookingRows.filter(({ booking, columns }) =>
+      matchesBookingFilters(booking, columns, filters, searches),
+    );
 
     items.sort((a, b) => {
-      let aVal: string | number;
-      let bVal: string | number;
-
-      if (sortColumn === 'name') {
-        aVal =
-          `${a.contact_person?.last_name ?? ''} ${a.contact_person?.first_name ?? ''}`.toLowerCase();
-        bVal =
-          `${b.contact_person?.last_name ?? ''} ${b.contact_person?.first_name ?? ''}`.toLowerCase();
-      } else if (sortColumn === 'email') {
-        aVal = (a.contact_person?.email ?? '').toLowerCase();
-        bVal = (b.contact_person?.email ?? '').toLowerCase();
-      } else {
-        // Status sort - numeric comparison (2=complete, 1=route planning, 0=incomplete)
-        aVal = getStatusSortValue(a);
-        bVal = getStatusSortValue(b);
+      for (const { column, direction } of sortOrder) {
+        const aVal = getSortValue(a, column);
+        const bVal = getSortValue(b, column);
+        const comparison = aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+        if (comparison !== 0) return direction === 'asc' ? comparison : -comparison;
       }
-
-      const comparison = aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
-      return sortDirection === 'asc' ? comparison : -comparison;
+      return 0;
     });
 
     return items;
@@ -145,12 +147,15 @@
    * Handle column header click to toggle sort
    */
   function toggleSort(column: SortColumn): void {
-    if (sortColumn === column) {
-      sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
-    } else {
-      sortColumn = column;
-      sortDirection = 'asc';
+    if (primarySort.column === column) {
+      primarySort.direction = primarySort.direction === 'asc' ? 'desc' : 'asc';
+      return;
     }
+    const previous = sortOrder.find((rule) => rule.column === column);
+    sortOrder = [
+      previous ?? { column, direction: 'asc' },
+      ...sortOrder.filter((rule) => rule.column !== column),
+    ];
   }
 
   /**
@@ -162,59 +167,82 @@
   }
 </script>
 
-{#snippet columnHeader(label: string, phase: ColumnPhase, column: SortColumn | null)}
+{#snippet columnHeader(label: string, phase: ColumnPhase, column: SortColumn, filter: Snippet)}
   <th
-    class={['p-0 text-left text-xs font-medium tracking-wider uppercase', phaseClasses[phase]]}
+    class={[
+      'h-px p-0 text-left align-top text-xs font-medium tracking-wider uppercase',
+      phaseClasses[phase],
+    ]}
     scope="col"
+    aria-label={label}
     data-phase={phase}
-    aria-sort={column !== null && sortColumn === column
-      ? sortDirection === 'asc'
+    aria-sort={primarySort.column === column
+      ? primarySort.direction === 'asc'
         ? 'ascending'
         : 'descending'
       : undefined}
   >
-    {#if column !== null}
+    <!-- A definite cell height lets the wrapper fill the row without fixing its height. -->
+    <div class="flex h-full flex-col justify-between">
       <button
         type="button"
         class="flex w-full cursor-pointer flex-col items-start gap-1 px-6 py-3 text-left hover:brightness-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
         onclick={() => toggleSort(column)}
         data-testid="sort-{column}"
       >
-        <span>
-          {label}
-          {#if sortColumn === column}
-            <span aria-hidden="true">{sortDirection === 'asc' ? '↑' : '↓'}</span>
+        <span class="flex items-start gap-1">
+          <span>{label}</span>
+          {#if primarySort.column === column}
+            <span aria-hidden="true">{primarySort.direction === 'asc' ? '↑' : '↓'}</span>
+          {:else}
+            <span aria-hidden="true">↕</span>
           {/if}
         </span>
         {#if phaseCues[phase]}
           <span class="text-xs font-normal tracking-normal normal-case">{phaseCues[phase]}</span>
         {/if}
       </button>
-    {:else}
-      <div class="px-6 py-3">
-        <span>{label}</span>
-        {#if phaseCues[phase]}
-          <span class="mt-1 block text-xs font-normal tracking-normal normal-case">
-            {phaseCues[phase]}
-          </span>
-        {/if}
+      <div
+        class={[
+          'mx-3 mb-3 rounded-md text-sm font-normal tracking-normal text-gray-800 normal-case',
+          column !== 'name' && column !== 'email' && 'border border-gray-200 bg-white/60 p-2',
+        ]}
+      >
+        {@render filter()}
       </div>
-    {/if}
+    </div>
   </th>
 {/snippet}
 
-{#snippet stepBadge(status: Partial<Step>, selectionCount: number | null)}
-  {#if status.anyFilled}
+{#snippet textFilter(field: keyof BookingSearches, label: string)}
+  {#if normalizeBookingSearch(filters[field])}
+    <span class="my-1 inline-block rounded bg-blue-100 px-1.5 py-0.5 font-semibold text-blue-900">
+      Suche aktiv
+    </span>
+  {/if}
+  <label class="block">
+    <span class="sr-only">Nach {label} suchen</span>
+    <input
+      type="search"
+      placeholder="Suchen …"
+      bind:value={filters[field]}
+      class="w-full min-w-0 rounded border-0 bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700"
+    />
+  </label>
+{/snippet}
+
+{#snippet stepBadge(status: Completion, selectionCount: number | null)}
+  {#if status !== 'empty'}
     <span
       class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
-      class:bg-green-100={status.allFilled}
-      class:text-green-800={status.allFilled}
-      class:bg-orange-100={!status.allFilled}
-      class:text-orange-800={!status.allFilled}
+      class:bg-green-100={status === 'complete'}
+      class:text-green-800={status === 'complete'}
+      class:bg-orange-100={status === 'partial'}
+      class:text-orange-800={status === 'partial'}
       data-testid={selectionCount === null ? undefined : 'time-slot-selection-badge'}
     >
       {#if selectionCount === null}
-        {status.allFilled ? 'Vollständig' : 'Teilweise'}
+        {status === 'complete' ? 'Vollständig' : 'Teilweise'}
       {:else}
         {selectionCount} / {maxTimeSlots} gewählt
       {/if}
@@ -222,121 +250,200 @@
   {/if}
 {/snippet}
 
-<div class="overflow-x-auto rounded-lg bg-white shadow" data-testid="booking-table">
+<div class="rounded-lg bg-white shadow" data-testid="booking-table">
   <p class="px-6 py-3 text-sm text-gray-700">
     Blau: aktuelle Familienfrist. Dunkelgrau: Familienbearbeitung geschlossen. Grün/Orange:
     Vollständigkeit der Angaben. Keine Einschränkung für Admin-Aktionen.
   </p>
-  <table class="min-w-full divide-y divide-gray-200">
-    <thead class="bg-gray-50">
-      <tr>
-        {@render columnHeader('Adresse', planningPhase, null)}
-        {@render columnHeader('Gewählte Zeitfenster', planningPhase, null)}
-        {@render columnHeader('Name', finalPhase, 'name')}
-        {@render columnHeader('E-Mail', finalPhase, 'email')}
-        {@render columnHeader('Kontakt', finalPhase, null)}
-        {@render columnHeader('Geschenkablage', finalPhase, null)}
-        {@render columnHeader('Kinder', finalPhase, null)}
-        {@render columnHeader('Gesamtstatus', 'normal', 'status')}
-        {@render columnHeader('Zugewiesener Zeitslot', 'normal', null)}
-        {@render columnHeader('Versandstatus', 'normal', null)}
-      </tr>
-    </thead>
-    <tbody class="divide-y divide-gray-200 bg-white">
-      {#each sortedBookings as booking (booking.id)}
-        {@const selectedTimeSlotCount = booking.time_slots?.length ?? 0}
-        {@const steps = calculateStepCompletionStatus(booking, maxTimeSlots)}
-        {@const giftLocationFilled = isFilled(booking.present_location)}
-        <tr class="hover:bg-gray-50" data-testid="booking-row">
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
-            data-phase={planningPhase}
-          >
-            {@render stepBadge(
-              {
-                allFilled: isStreetAddressComplete(booking.location),
-                anyFilled: isStreetAddressAnyFilled(booking.location),
-              },
-              null,
-            )}
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
-            data-phase={planningPhase}
-          >
-            {@render stepBadge(steps[2], selectedTimeSlotCount)}
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
-            data-phase={finalPhase}
-          >
-            <span data-testid="booking-name">
-              {booking.contact_person?.first_name || ''}
-              {booking.contact_person?.last_name || ''}
-            </span>
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
-            data-phase={finalPhase}
-          >
-            <span data-testid="booking-email">
-              {booking.contact_person?.email || ''}
-            </span>
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
-            data-phase={finalPhase}
-          >
-            {@render stepBadge(steps[0], null)}
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
-            data-phase={finalPhase}
-          >
-            {@render stepBadge(
-              { allFilled: giftLocationFilled, anyFilled: giftLocationFilled },
-              null,
-            )}
-          </td>
-          <td
-            class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
-            data-phase={finalPhase}
-          >
-            {@render stepBadge(steps[3], null)}
-          </td>
-          <td class="px-6 py-4 whitespace-nowrap text-gray-700" data-phase="normal">
-            <StatusBadge {booking} {maxTimeSlots} />
-          </td>
-          <td class="px-6 py-4 text-sm whitespace-nowrap text-gray-700" data-phase="normal">
-            {#if booking.confirmation?.assigned_time_slot?.start}
-              <span data-testid="assigned-slot">
-                {formatTimeSlot(booking.confirmation.assigned_time_slot)}
-              </span>
-            {:else}
-              <span class="text-gray-400" data-testid="no-assigned-slot">Nicht zugewiesen</span>
-            {/if}
-          </td>
-          <td class="px-6 py-4 whitespace-nowrap text-gray-700" data-phase="normal">
-            {#if booking.confirmation?.confirmation_sent}
-              <span class="text-green-600" data-testid="confirmed-sent">✓ Versendet</span>
-            {:else}
-              <span class="text-gray-400" data-testid="not-confirmed">Nicht versendet</span>
-            {/if}
-          </td>
+  <div
+    class="flex flex-wrap items-center justify-between gap-3 border-y border-gray-200 bg-gray-50 px-6 py-3"
+  >
+    <div class="text-sm text-gray-700">
+      <p class="font-semibold" aria-live="polite" data-testid="booking-count">
+        {sortedRows.length} von {bookings.length} Buchungen
+      </p>
+      <p>Alle oder keine Häkchen in einer Gruppe zeigen alle Werte dieser Gruppe.</p>
+    </div>
+    <button
+      type="button"
+      onclick={resetFilters}
+      class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+    >
+      Alle Filter zurücksetzen
+    </button>
+  </div>
+  <!-- Contain the absolutely positioned screen-reader labels in the table scroller. -->
+  <div class="relative overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200">
+      <thead class="bg-gray-50">
+        <tr>
+          {#snippet addressFilter()}
+            <BookingFilterGroup
+              label="Adresse"
+              choices={COMPLETION_CHOICES}
+              bind:selected={filters.address}
+            />
+          {/snippet}
+          {#snippet timeSlotsFilter()}
+            <BookingFilterGroup
+              label="Gewählte Zeitfenster"
+              choices={COMPLETION_CHOICES}
+              bind:selected={filters.timeSlots}
+            />
+          {/snippet}
+          {#snippet nameFilter()}{@render textFilter('name', 'Name')}{/snippet}
+          {#snippet emailFilter()}{@render textFilter('email', 'E-Mail')}{/snippet}
+          {#snippet contactFilter()}
+            <BookingFilterGroup
+              label="Kontakt"
+              choices={COMPLETION_CHOICES}
+              bind:selected={filters.contact}
+            />
+          {/snippet}
+          {#snippet giftFilter()}
+            <BookingFilterGroup
+              label="Geschenkablage"
+              choices={GIFT_CHOICES}
+              bind:selected={filters.gift}
+            />
+          {/snippet}
+          {#snippet childrenFilter()}
+            <BookingFilterGroup
+              label="Kinder"
+              choices={COMPLETION_CHOICES}
+              bind:selected={filters.children}
+            />
+          {/snippet}
+          {#snippet overallFilter()}
+            <div class="flex gap-4">
+              <BookingFilterGroup
+                label="Planung"
+                showLabel
+                choices={COMPLETION_CHOICES}
+                bind:selected={filters.planning}
+              />
+              <BookingFilterGroup
+                label="Details"
+                showLabel
+                choices={COMPLETION_CHOICES}
+                bind:selected={filters.details}
+              />
+            </div>
+          {/snippet}
+          {#snippet assignmentFilter()}
+            <BookingFilterGroup
+              label="Zugewiesener Zeitslot"
+              choices={ASSIGNMENT_CHOICES}
+              bind:selected={filters.assignment}
+            />
+          {/snippet}
+          {#snippet deliveryFilter()}
+            <BookingFilterGroup
+              label="Versandstatus"
+              choices={DELIVERY_CHOICES}
+              bind:selected={filters.delivery}
+            />
+          {/snippet}
+          {@render columnHeader('Adresse', planningPhase, 'address', addressFilter)}
+          {@render columnHeader(
+            'Gewählte Zeitfenster',
+            planningPhase,
+            'timeSlots',
+            timeSlotsFilter,
+          )}
+          {@render columnHeader('Name', finalPhase, 'name', nameFilter)}
+          {@render columnHeader('E-Mail', finalPhase, 'email', emailFilter)}
+          {@render columnHeader('Kontakt', finalPhase, 'contact', contactFilter)}
+          {@render columnHeader('Geschenkablage', finalPhase, 'gift', giftFilter)}
+          {@render columnHeader('Kinder', finalPhase, 'children', childrenFilter)}
+          {@render columnHeader('Gesamtstatus', 'normal', 'status', overallFilter)}
+          {@render columnHeader('Zugewiesener Zeitslot', 'normal', 'assignment', assignmentFilter)}
+          {@render columnHeader('Versandstatus', 'normal', 'delivery', deliveryFilter)}
         </tr>
-      {/each}
-    </tbody>
-  </table>
+      </thead>
+      <tbody class="divide-y divide-gray-200 bg-white">
+        {#each sortedRows as { booking, columns } (booking.id)}
+          {@const selectedTimeSlotCount = booking.time_slots?.length ?? 0}
+          <tr class="hover:bg-gray-50" data-testid="booking-row">
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
+              data-phase={planningPhase}
+            >
+              {@render stepBadge(columns.address, null)}
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
+              data-phase={planningPhase}
+            >
+              {@render stepBadge(columns.timeSlots, selectedTimeSlotCount)}
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              data-phase={finalPhase}
+            >
+              <span data-testid="booking-name">
+                {getOverviewBookingName(booking)}
+              </span>
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              data-phase={finalPhase}
+            >
+              <span data-testid="booking-email">
+                {booking.contact_person?.email || ''}
+              </span>
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              data-phase={finalPhase}
+            >
+              {@render stepBadge(columns.contact, null)}
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              data-phase={finalPhase}
+            >
+              {@render stepBadge(columns.gift === 'filled' ? 'complete' : 'empty', null)}
+            </td>
+            <td
+              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              data-phase={finalPhase}
+            >
+              {@render stepBadge(columns.children, null)}
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-gray-700" data-phase="normal">
+              <StatusBadge {booking} {maxTimeSlots} />
+            </td>
+            <td class="px-6 py-4 text-sm whitespace-nowrap text-gray-700" data-phase="normal">
+              {#if booking.confirmation?.assigned_time_slot?.start}
+                <span data-testid="assigned-slot">
+                  {formatTimeSlot(booking.confirmation.assigned_time_slot)}
+                </span>
+              {:else}
+                <span class="text-gray-400" data-testid="no-assigned-slot">Nicht zugewiesen</span>
+              {/if}
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-gray-700" data-phase="normal">
+              {#if booking.confirmation?.confirmation_sent}
+                <span class="text-green-600" data-testid="confirmed-sent">✓ Versendet</span>
+              {:else}
+                <span class="text-gray-400" data-testid="not-confirmed">Nicht versendet</span>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 
-  {#if sortedBookings.length === 0}
-    <div class="py-8 text-center text-gray-500" data-testid="no-bookings-message">
-      Keine Buchungen gefunden
+  {#if sortedRows.length === 0}
+    <div class="space-y-3 px-6 py-8 text-center text-gray-600" data-testid="no-bookings-message">
+      <p>Keine Buchungen gefunden</p>
+      {#if bookings.length > 0}
+        <p>
+          Wähle „Alle Filter zurücksetzen“ neben der Buchungsanzahl, um alle Buchungen zu sehen.
+        </p>
+      {/if}
     </div>
   {/if}
-
-  <div class="border-t border-gray-200 bg-gray-50 px-6 py-4">
-    <p class="text-sm text-gray-600" data-testid="booking-count">
-      {sortedBookings.length} von {bookings.length} Buchungen
-    </p>
-  </div>
 </div>

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { getBookingCompletionCounts, getDeadlineState } from './adminOverview';
+import {
+  createBookingFilters,
+  getBookingColumns,
+  getBookingCompletionCounts,
+  getDeadlineState,
+  getOverviewBookingName,
+  matchesBookingFilters,
+  normalizeBookingSearch,
+  type BookingFilters,
+} from './adminOverview';
 import type { AdminBooking } from '$lib/types/admin';
 
 const emptyBooking: AdminBooking = {
@@ -26,6 +35,20 @@ const completeBooking: AdminBooking = {
 };
 
 describe('getBookingCompletionCounts', () => {
+  it('GetBookingCompletionCounts_ZeroRequiredPreferences_Expect_LegacyCompletePlanning', () => {
+    // Arrange
+    const booking = { ...completeBooking, time_slots: [] };
+
+    // Act
+    const counts = getBookingCompletionCounts([booking], 0);
+    const columns = getBookingColumns(booking, 0);
+
+    // Assert
+    expect(counts.planning).toEqual({ complete: 1, partial: 0, empty: 0 });
+    expect(counts.final).toEqual({ complete: 1, partial: 0, empty: 0 });
+    expect(columns.planning).toBe('partial');
+  });
+
   it.each([
     { name: 'Complete', booking: completeBooking, planning: 'complete', final: 'complete' },
     { name: 'Empty', booking: emptyBooking, planning: 'empty', final: 'empty' },
@@ -172,6 +195,179 @@ describe('getDeadlineState', () => {
 
       // Assert
       expect(state).toBe(expected);
+    },
+  );
+});
+
+describe('matchesBookingFilters', () => {
+  it('MatchesBookingFilters_CompoundNameWithHtmlWhitespace_Expect_DisplayedNameMatches', () => {
+    // Arrange
+    const booking = {
+      ...completeBooking,
+      contact_person: { ...completeBooking.contact_person, first_name: ' Anna  \tMaria ' },
+    };
+    const columns = getBookingColumns(booking, 2);
+    const filters = createBookingFilters();
+
+    // Act
+    const displayName = getOverviewBookingName(booking);
+    const matches = matchesBookingFilters(booking, columns, filters, {
+      name: normalizeBookingSearch('Anna Maria Doe'),
+      email: '',
+    });
+
+    // Assert
+    expect(displayName).toBe('Anna Maria Doe');
+    expect(matches).toBe(true);
+  });
+
+  const planningOnly = {
+    ...emptyBooking,
+    documentId: 'planning-only',
+    location: completeBooking.location,
+    time_slots: completeBooking.time_slots,
+  };
+  const missingGift = {
+    ...completeBooking,
+    documentId: 'missing-gift',
+    present_location: ' \t',
+    confirmation: {
+      id: 'confirmation',
+      assigned_time_slot: completeBooking.time_slots![0],
+      confirmation_sent: false,
+    },
+  };
+  const complete = {
+    ...completeBooking,
+    documentId: 'complete',
+    confirmation: { id: 'sent-without-slot', confirmation_sent: true },
+  };
+  const cases: { name: string; filters: Partial<BookingFilters>; expected: string[] }[] = [
+    {
+      name: 'Defaults',
+      filters: {},
+      expected: ['booking', 'planning-only', 'missing-gift', 'complete'],
+    },
+    {
+      name: 'NoChoices',
+      filters: { address: [], assignment: [], delivery: [] },
+      expected: ['booking', 'planning-only', 'missing-gift', 'complete'],
+    },
+    { name: 'SingleCompletion', filters: { details: ['partial'] }, expected: ['missing-gift'] },
+    {
+      name: 'MultipleChoices',
+      filters: { planning: ['complete'], details: ['empty', 'partial'] },
+      expected: ['planning-only', 'missing-gift'],
+    },
+    {
+      name: 'UnassignedAndUnsent',
+      filters: { assignment: ['unassigned'], delivery: ['notSent'] },
+      expected: ['booking', 'planning-only'],
+    },
+    {
+      name: 'SentWithoutSlot',
+      filters: { assignment: ['unassigned'], delivery: ['sent'] },
+      expected: ['complete'],
+    },
+    {
+      name: 'AssignedAndUnsent',
+      filters: { assignment: ['assigned'], delivery: ['notSent'] },
+      expected: ['missing-gift'],
+    },
+    {
+      name: 'CombinedSearchAndColumns',
+      filters: {
+        name: '  jOHN Do  ',
+        email: ' EXAMPLE ',
+        address: ['complete'],
+        contact: ['complete'],
+        gift: ['empty'],
+        children: ['complete'],
+        timeSlots: ['complete'],
+      },
+      expected: ['missing-gift'],
+    },
+    { name: 'NameDoesNotSearchEmail', filters: { name: ' @example ' }, expected: [] },
+    { name: 'EmailDoesNotSearchName', filters: { email: 'John Doe' }, expected: [] },
+    { name: 'SearchesUseAnd', filters: { name: 'John', email: 'wrong' }, expected: [] },
+  ];
+
+  it.each(cases)(
+    'MatchesBookingFilters_$name_Expect_MatchingDocuments',
+    ({ filters: selection, expected }) => {
+      // Arrange
+      const filters = { ...createBookingFilters(), ...selection };
+      const searches = {
+        name: normalizeBookingSearch(filters.name),
+        email: normalizeBookingSearch(filters.email),
+      };
+      const bookings = [emptyBooking, planningOnly, missingGift, complete];
+
+      // Act
+      const matches = bookings.filter((booking) =>
+        matchesBookingFilters(booking, getBookingColumns(booking, 2), filters, searches),
+      );
+
+      // Assert
+      expect(matches.map((booking) => booking.documentId)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    {
+      name: 'DetailsCompleteWithoutPlanning',
+      booking: { ...completeBooking, location: undefined, time_slots: [] },
+      selection: { details: ['complete'] },
+      expected: true,
+    },
+    {
+      name: 'MorePreferencesThanRequired',
+      booking: {
+        ...completeBooking,
+        time_slots: [
+          ...completeBooking.time_slots!,
+          { ...completeBooking.time_slots![0], documentId: 'extra' },
+        ],
+      },
+      selection: { timeSlots: ['complete'] },
+      expected: true,
+    },
+    {
+      name: 'PartialContactWithMatchingName',
+      booking: {
+        ...completeBooking,
+        contact_person: { ...completeBooking.contact_person, phone_number: '' },
+      },
+      selection: { contact: ['complete'] },
+      expected: false,
+    },
+    {
+      name: 'PartialAddressWithMatchingName',
+      booking: {
+        ...completeBooking,
+        location: { ...completeBooking.location!, house_number: '' },
+      },
+      selection: { address: ['complete'] },
+      expected: false,
+    },
+  ] satisfies {
+    name: string;
+    booking: AdminBooking;
+    selection: Partial<BookingFilters>;
+    expected: boolean;
+  }[])(
+    'MatchesBookingFilters_OneRestrictedGroup_Expect_MatchingClassification ($name)',
+    ({ booking, selection, expected }) => {
+      // Arrange
+      const filters = { ...createBookingFilters(), ...selection };
+      const searches = { name: 'john', email: '' };
+      const columns = getBookingColumns(booking, 2);
+
+      // Act
+      const matches = matchesBookingFilters(booking, columns, filters, searches);
+
+      // Assert
+      expect(matches).toBe(expected);
     },
   );
 });
