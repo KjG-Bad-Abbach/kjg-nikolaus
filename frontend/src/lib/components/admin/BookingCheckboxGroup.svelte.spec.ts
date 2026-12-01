@@ -1,7 +1,6 @@
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { userEvent } from '@vitest/browser/context';
 import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
 import type { AdminBooking, AssignmentInput, PlanningTimeSlot } from '$lib/types/admin';
 
@@ -412,13 +411,25 @@ describe('BookingCheckboxGroup', () => {
     expect(checkbox).toBeChecked();
   });
 
-  it.each([1280, 390])(
+  it.each([1440, 375])(
     'BookingCheckboxGroup_ElsewhereAssignedAt%ipx_Expect_KeyboardDisclosureAndUncheckedReassignment',
     async (width_px) => {
       // Arrange
-      await page.viewport(width_px, 900);
-      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
-      const assignments = new Map([['1', 'slot-2']]);
+      const height_px = 900;
+      await page.viewport(width_px, height_px);
+      expect(window.innerWidth).toBe(width_px);
+      const savedSlot = { ...timeSlot, documentId: 'slot-2' };
+      const bookings = [
+        {
+          ...createMockBooking('1', 'Alice', 'Smith'),
+          confirmation: {
+            id: 'confirmation-1',
+            assigned_time_slot: savedSlot,
+            confirmation_sent: false,
+          },
+        },
+      ];
+      const assignments = new Map([['1', savedSlot.documentId]]);
       const onAssign = vi.fn();
 
       // Act
@@ -440,12 +451,10 @@ describe('BookingCheckboxGroup', () => {
       const disclosure = row.getByRole('button', { name: 'Aufklappen: Alice Smith', exact: true });
       await expect.element(disclosure).toHaveAttribute('aria-expanded', 'false');
       await expect.element(row.getByTestId('booking-address')).toBeVisible();
-      expect(row.getByRole('checkbox').all()).toHaveLength(0);
-      expect(row.getByRole('combobox').all()).toHaveLength(0);
+      expect(row.element().querySelectorAll('input, select')).toHaveLength(0);
       expect(
         row.getByRole('button', { name: 'Details: Alice Smith', exact: true }).all(),
       ).toHaveLength(0);
-      expect(row.element().querySelector('input[type="time"]')).toBeNull();
       const bounds = row.element().getBoundingClientRect();
       expect(bounds.left).toBeGreaterThanOrEqual(0);
       expect(bounds.right).toBeLessThanOrEqual(width_px);
@@ -457,10 +466,13 @@ describe('BookingCheckboxGroup', () => {
       await userEvent.keyboard('{Enter}');
 
       // Assert
-      await expect
-        .element(row.getByRole('button', { name: 'Einklappen: Alice Smith', exact: true }))
-        .toHaveAttribute('aria-expanded', 'true');
-      const checkbox = page.getByTestId('booking-checkbox');
+      const collapse = row.getByRole('button', { name: 'Einklappen: Alice Smith', exact: true });
+      await expect.element(collapse).toHaveAttribute('aria-expanded', 'true');
+      await expect.element(collapse).toHaveFocus();
+      const time = row.getByLabelText('Geplante Uhrzeit: Alice Smith', { exact: true });
+      await expect.element(time).toBeEnabled();
+      expect((time.element() as HTMLInputElement).readOnly).toBe(false);
+      const checkbox = row.getByTestId('booking-checkbox');
       await expect.element(checkbox).toBeInTheDocument();
       expect(checkbox).not.toBeChecked();
       await expect.element(checkbox).toBeEnabled();
@@ -605,7 +617,7 @@ describe('BookingCheckboxGroup', () => {
     async (target) => {
       // Arrange
       const onAssign = vi.fn();
-      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+      const bookings = [createMockBooking('1', 'G', 'B')];
 
       render(BookingCheckboxGroup, {
         ...schedulingProps,
@@ -624,7 +636,7 @@ describe('BookingCheckboxGroup', () => {
       const control =
         target === 'checkbox'
           ? page.getByTestId('booking-checkbox')
-          : page.getByText('Alice Smith', { exact: true });
+          : page.getByText('G B', { exact: true });
       await control.click();
 
       // Assert
@@ -659,13 +671,13 @@ describe('BookingCheckboxGroup', () => {
     expect(onAssign).toHaveBeenCalledExactlyOnceWith('1', null);
   });
 
-  it.each(['RowClick', 'ChildFocus'] as const)(
+  it.each(['AddressClick', 'ChildFocus'] as const)(
     'BookingCheckboxGroup_%s_Expect_ActivationWithoutAssignment',
     async (activation) => {
       // Arrange
       const onActivateBooking = vi.fn();
       const onAssign = vi.fn();
-      const bookings = [createMockBooking('1', 'Alice', 'Smith')];
+      const bookings = [createMockBooking('1', 'G', 'B')];
 
       render(BookingCheckboxGroup, {
         ...schedulingProps,
@@ -681,12 +693,14 @@ describe('BookingCheckboxGroup', () => {
       });
 
       // Act
-      if (activation === 'RowClick') await page.getByTestId('booking-address').click();
-      else (page.getByTestId('booking-checkbox').element() as HTMLInputElement).focus();
+      const checkbox = page.getByTestId('booking-checkbox');
+      if (activation === 'AddressClick') await page.getByTestId('booking-address').click();
+      else (checkbox.element() as HTMLInputElement).focus();
 
       // Assert
       expect(onActivateBooking).toHaveBeenCalledWith('1');
       expect(onAssign).not.toHaveBeenCalled();
+      await expect.element(checkbox).not.toBeChecked();
     },
   );
 

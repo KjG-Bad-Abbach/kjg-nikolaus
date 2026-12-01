@@ -350,6 +350,36 @@ describe('Assignment mutation boundaries', () => {
     }
   );
 
+  it('Allocation_UnsentTeamSwitch_Expect_ExplicitUnchangedOverrideInAcknowledgmentAndReread', async () => {
+    // Arrange
+    const id = await confirmation(bookings[0], slots[0], false);
+    const appointment = '2026-12-07T18:30:00.000Z';
+    await app.documents(confirmationUid).update({
+      documentId: id,
+      data: { assigned_team: teams[0], assigned_time_slot_overwrite: appointment },
+    });
+
+    // Act
+    const saved = await mutate('create', {
+      booking: bookings[0],
+      assigned_team: teams[1],
+      assigned_time_slot_overwrite: appointment,
+    });
+    const state = await readState();
+
+    // Assert
+    expect(saved.data).toMatchObject({
+      documentId: id,
+      assigned_time_slot: { documentId: slots[0] },
+      assigned_team: { documentId: teams[1], date: '2026-12-07' },
+      assigned_time_slot_overwrite: appointment,
+      confirmation_sent: false,
+    });
+    expect(state.confirmations).toHaveLength(1);
+    expect(state.confirmations[0]).toMatchObject(saved.data);
+    expect(state.history).toHaveLength(1);
+  });
+
   it.each([false, true])(
     'Create_NewConfirmation_TeamOnly(%s)_Expect_RequiredSlotAndPopulatedAcknowledgment',
     async (teamOnly) => {
