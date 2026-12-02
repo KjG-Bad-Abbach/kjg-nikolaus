@@ -50,6 +50,7 @@ describe('SendEmailsPage SSR', () => {
         final_deadline: '2026-12-01T00:00:00Z',
         route_planning_deadline: '2026-11-20T00:00:00Z',
         max_time_slots: 2,
+        external_frontend_url: null,
         usesDefaultTemplates: false,
       },
       bookings: [
@@ -152,6 +153,7 @@ const callbackData: PageData = {
     final_deadline: null,
     route_planning_deadline: '2026-11-20T00:00:00Z',
     max_time_slots: 2,
+    external_frontend_url: null,
     usesDefaultTemplates: false,
   },
 };

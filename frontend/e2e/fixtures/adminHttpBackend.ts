@@ -95,6 +95,7 @@ export interface AdminScenario {
   teams: Array<{ id: number; documentId: string; name: string; date: string }>;
   config: Pick<ConfigData, 'id' | 'time_zone' | 'max_time_slots' | 'route_planning_deadline'> & {
     documentId: string;
+    external_frontend_url?: string;
     final_deadline: string;
     confirmation_email_subject_template: string;
     confirmation_email_body_template: ConfigBlockNode[];
@@ -732,6 +733,8 @@ export async function startAdminHttpBackend(
                 scenario.config[field as keyof AdminScenario['config']],
               ]),
             ),
+            // The real Config endpoint appends this independently of the field projection.
+            external_frontend_url: scenario.config.external_frontend_url,
           },
           meta: {},
         };

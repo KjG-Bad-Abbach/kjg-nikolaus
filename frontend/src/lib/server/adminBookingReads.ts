@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { hasMissingConfirmationTemplates } from '@kjg/booking-completion/email';
 import { isCalendarDate } from '@kjg/booking-completion/appointment';
+import { normalizePublicHttpUrl } from '@kjg/booking-completion/booking-link';
 import { getServerApiConfig } from '$lib/server/config';
 import { adminRequestOptions, requireAdmin } from '$lib/server/adminAuth';
 import type {
@@ -30,6 +31,7 @@ export interface AdminBusinessConfig {
   max_time_slots: number;
   route_planning_deadline: string | null;
   final_deadline: string | null;
+  external_frontend_url: string | null;
   usesDefaultTemplates: boolean;
 }
 
@@ -209,6 +211,7 @@ function bookingConfig(config: Record<string, unknown>): AdminBusinessConfig {
       ? config.route_planning_deadline
       : null,
     final_deadline: validDate(config.final_deadline) ? config.final_deadline : null,
+    external_frontend_url: normalizePublicHttpUrl(config.external_frontend_url),
     usesDefaultTemplates: hasMissingConfirmationTemplates(config),
   };
 }

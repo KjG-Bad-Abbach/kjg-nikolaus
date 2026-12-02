@@ -542,6 +542,10 @@ describe('admin read companions', () => {
         { type: 'paragraph', children: [{ type: 'text', text: 'Visit' }] },
       ],
       private_setting: 'not returned',
+      api_token: 'not returned',
+      internal_api_base_url: origin,
+      external_api_base_url: 'https://public-api.example.org',
+      external_frontend_url: ' https://booking.example.org/visits/// ',
     };
     const readContext = context([Response.json({ data: emailConfig })]);
     // Act
@@ -550,6 +554,7 @@ describe('admin read companions', () => {
     expect(result).toEqual({
       ...config,
       final_deadline: emailConfig.final_deadline,
+      external_frontend_url: 'https://booking.example.org/visits///',
       usesDefaultTemplates: false,
     });
     const [input, options] = readContext.fetch.mock.calls[0];
@@ -576,9 +581,29 @@ describe('admin read companions', () => {
     expect(result).toEqual({
       ...config,
       final_deadline: null,
+      external_frontend_url: null,
       usesDefaultTemplates: true,
     });
   });
+
+  it.each([null, '   ', 42, '/relative', 'ftp://example.org', 'https://user:pass@example.org'])(
+    'ReadAdminConfig_UnusablePublicBase%j_Expect_UnavailableLinkWithHealthyBusinessConfig',
+    async (external_frontend_url) => {
+      // Arrange
+      const readContext = context([Response.json({ data: { ...config, external_frontend_url } })]);
+
+      // Act
+      const result = await readAdminConfig(readContext);
+
+      // Assert
+      expect(result).toEqual({
+        ...config,
+        final_deadline: null,
+        external_frontend_url: null,
+        usesDefaultTemplates: true,
+      });
+    },
+  );
 
   it.each([
     ['invalid final', { final_deadline: 'invalid' }, config.route_planning_deadline, null],
@@ -606,6 +631,7 @@ describe('admin read companions', () => {
         max_time_slots: 2,
         route_planning_deadline: routePlanningDeadline,
         final_deadline: finalDeadline,
+        external_frontend_url: null,
         usesDefaultTemplates: true,
       });
     },

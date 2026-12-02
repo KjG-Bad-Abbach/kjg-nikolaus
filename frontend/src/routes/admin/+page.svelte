@@ -306,6 +306,7 @@
       <BookingDetailsContent
         booking={detailsBooking}
         bookings={data.bookings}
+        publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
         {titleId}
         onClose={closeDetails}
       >

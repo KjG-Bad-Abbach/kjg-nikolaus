@@ -19,7 +19,12 @@ const configuration = {
   max_time_slots: 2,
   route_planning_deadline: '2026-12-01T12:00:00Z',
 };
-const businessConfig = { ...configuration, final_deadline: null, usesDefaultTemplates: true };
+const businessConfig = {
+  ...configuration,
+  final_deadline: null,
+  external_frontend_url: null,
+  usesDefaultTemplates: true,
+};
 const slot = {
   id: 95,
   documentId: 'slot-document',
@@ -471,10 +476,18 @@ describe('admin layout server load', () => {
 describe('shared admin layout data', () => {
   it('Load_AuthenticatedChildren_Expect_OneSharedCollectionAndConfigWithIndependentAuthorization', async () => {
     // Arrange
+    const publicBookingBaseUrl = 'https://booking.example.org/visits/';
     const event = request('private-jwt', [
       json(user),
       json(page([booking('shared')])),
-      json({ data: { ...configuration, final_deadline: 'invalid', api_token: 'private-config' } }),
+      json({
+        data: {
+          ...configuration,
+          final_deadline: 'invalid',
+          api_token: 'private-config',
+          external_frontend_url: publicBookingBaseUrl,
+        },
+      }),
     ]);
     const shared = await load(event);
     const parentData = vi.fn().mockResolvedValue(shared);
@@ -489,7 +502,7 @@ describe('shared admin layout data', () => {
       user,
       bookings: [{ documentId: 'shared' }],
       bookingsError: null,
-      config: { ...configuration, final_deadline: null, usesDefaultTemplates: true },
+      config: { ...businessConfig, external_frontend_url: publicBookingBaseUrl },
       configError: null,
     });
     expect(overview).toEqual({ timeSlots: [], inventoryError: null });
@@ -528,10 +541,7 @@ describe('shared admin layout data', () => {
           resource === 'bookings'
             ? 'Buchungen konnten nicht geladen werden. Bitte versuche es erneut.'
             : null,
-        config:
-          resource === 'config'
-            ? null
-            : { ...configuration, final_deadline: null, usesDefaultTemplates: true },
+        config: resource === 'config' ? null : businessConfig,
         configError:
           resource === 'config'
             ? 'Konfiguration konnte nicht geladen werden. Bitte versuche es erneut.'

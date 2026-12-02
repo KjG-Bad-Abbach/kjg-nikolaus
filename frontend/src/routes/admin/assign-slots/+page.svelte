@@ -874,7 +874,13 @@
   onCancel={closeDetails}
 >
   {#snippet content(titleId)}
-    <BookingDetailsContent booking={detailsBooking} {bookings} {titleId} onClose={closeDetails}>
+    <BookingDetailsContent
+      booking={detailsBooking}
+      {bookings}
+      publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
+      {titleId}
+      onClose={closeDetails}
+    >
       {#snippet controls(booking, timeZone)}
         {@const bookingId = booking.documentId}
         {@const original = booking.confirmation?.assigned_time_slot}

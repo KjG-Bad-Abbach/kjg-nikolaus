@@ -32,24 +32,24 @@ flowchart LR
 
 ## Acceptance criteria (AC)
 
-- [ ] Both details popups offer a labelled Copy booking link button for the selected booking.
+- [x] Both details popups offer a labelled Copy booking link button for the selected booking.
       It is available regardless of completion, assignment, delivery state or elapsed deadlines.
       It copies the same public parent URL used in booking emails, using `documentId`, not the numeric ID, admin route, current browser origin or internal API address.
-- [ ] URL behavior matches the existing backend contract: trim the configured base, remove trailing slashes, preserve supported base paths and encode the booking identifier once.
+- [x] URL behavior matches the existing backend contract: trim the configured base, remove trailing slashes, preserve supported base paths and encode the booking identifier once.
       Missing or invalid public configuration disables copying and shows guidance to set `EXTERNAL_FRONTEND_URL`, restart the backend and reload.
       It does not invalidate otherwise healthy admin configuration or hide booking details.
-- [ ] Only explicit activation writes to the clipboard.
+- [x] Only explicit activation writes to the clipboard.
       Show accessible Link copied feedback only after a successful write.
       If clipboard writing is unavailable or rejected, show the exact link in a labelled, read-only selectable field with manual-copy instructions and allow retry.
-- [ ] Feedback and fallback belong to the current popup opening and booking.
+- [x] Feedback and fallback belong to the current popup opening and booking.
       Closing, reopening or changing bookings clears them; a late clipboard result cannot show stale feedback for another opening or booking.
       Copying does not close or recreate the dialog, move focus unnecessarily, change filters/sorting or disturb assignment controls and existing close/focus restoration.
       Controls and fallback remain keyboard- and touch-usable on narrow screens.
-- [ ] Copying performs no network request, navigation, booking mutation or email dispatch.
+- [x] Copying performs no network request, navigation, booking mutation or email dispatch.
       It does not change confirmation flags, booking links or existing parent access/deadline rules.
       UI wording follows the existing German admin language and briefly warns to share only with the intended family.
       Do not log or persist copied links in application storage.
-- [ ] Existing verification and confirmation emails retain identical URLs and configuration-error behavior after sharing URL logic.
+- [x] Existing verification and confirmation emails retain identical URLs and configuration-error behavior after sharing URL logic.
       Other Config fields, private-data exclusions and both popup callers retain their existing behavior.
 
 ## Out of Scope
@@ -108,3 +108,9 @@ Record deployed HTTPS clipboard behavior as unverified if it was not exercised; 
 
 - A parent booking link grants existing access to family data; application storage/log exclusions do not prevent clipboard history or a recipient from retaining it.
 - Clipboard availability and browser permissions vary; the manual-copy path remains necessary even with valid configuration.
+- Automated checks cover narrow layouts and simulated clipboard results; manual localhost review and deployed HTTPS clipboard permission remain unverified.
+
+## Test changes
+
+Extended the existing Config and route tests; added shared URL, clipboard, and narrow-screen focus and scrolling tests.
+No tests deleted or merged.

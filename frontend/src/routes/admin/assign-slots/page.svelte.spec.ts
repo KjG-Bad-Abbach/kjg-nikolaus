@@ -93,6 +93,7 @@ const requestData: PageData = {
     max_time_slots: 1,
     route_planning_deadline: '2026-11-15T00:00:00Z',
     final_deadline: null,
+    external_frontend_url: null,
     usesDefaultTemplates: false,
   },
   bookingsError: null,
@@ -6260,6 +6261,12 @@ describe('AssignmentPage', () => {
     await expect
       .element(details.getByTestId('booking-conflicts'))
       .toHaveTextContent('Optional Conflict');
+    expect(
+      details
+        .getByTestId('booking-conflicts')
+        .element()
+        .compareDocumentPosition(chooser.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     await expect.element(chooser).toHaveValue(visitSlot.documentId);
 
     // Act
@@ -6296,6 +6303,9 @@ describe('AssignmentPage', () => {
 
     // Assert
     await expect.element(card).toHaveTextContent('Besuche mit Zeitkonflikt: 2');
+    await expect
+      .element(details.getByRole('link', { name: 'Bestätigung vorbereiten', exact: true }))
+      .toHaveFocus();
     await expect
       .element(details.getByTestId('booking-conflicts'))
       .toHaveTextContent('Optional Conflict');
@@ -7575,6 +7585,7 @@ describe('AssignmentPage', () => {
       // Arrange
       await page.viewport(width_px, 900);
       const data = canEdit ? structuredClone(requestData) : confirmedData();
+      data.config!.external_frontend_url = 'https://booking.example.test/visits';
       if (!canEdit) data.config!.route_planning_deadline = '2026-11-17T00:00:00Z';
       Object.assign(data.bookings[0], {
         contact_person: {
@@ -7644,8 +7655,14 @@ describe('AssignmentPage', () => {
         .element(details.getByRole('combobox', { name: 'Team: Alex Family', exact: true }))
         .toBeDisabled();
       const chooser = details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true });
-      if (canEdit) await expect.element(chooser).toBeEnabled();
-      else await expect.element(chooser).toBeDisabled();
+      const closeButton = details.getByRole('button', { name: 'Schließen', exact: true });
+      if (canEdit) {
+        await expect.element(chooser).toBeEnabled();
+        await expect.element(chooser).toHaveFocus();
+      } else {
+        await expect.element(chooser).toBeDisabled();
+        await expect.element(closeButton).toHaveFocus();
+      }
       for (const [index, checkbox] of page.getByTestId('booking-checkbox').all().entries()) {
         if (canEdit) await expect.element(checkbox).toBeEnabled();
         else await expect.element(checkbox).toBeDisabled();
@@ -7653,6 +7670,18 @@ describe('AssignmentPage', () => {
         else await expect.element(checkbox).not.toBeChecked();
       }
       if (!canEdit) await expect.element(page.getByTestId('deadline-gate-warning')).toBeVisible();
+
+      if (!canEdit) {
+        const panel = page.getByTestId('booking-details').element();
+        expect(panel.scrollTop).toBeGreaterThan(0);
+
+        // Act
+        await userEvent.keyboard('{Home}');
+
+        // Assert
+        await expect.poll(() => panel.scrollTop).toBe(0);
+        await expect.element(closeButton).toHaveFocus();
+      }
 
       // Act
       await userEvent.keyboard('{Escape}');
@@ -7671,7 +7700,11 @@ describe('AssignmentPage', () => {
 
   it('AssignmentPage_DifferentFamiliesAndIncompleteDetails_Expect_OneAccurateReadOnlyPanel', async () => {
     // Arrange
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     const data = structuredClone(requestData);
+    data.config!.external_frontend_url = 'https://booking.example.test/visits';
+    data.config!.route_planning_deadline = '2026-11-14T00:00:00Z';
+    data.config!.final_deadline = '2026-11-15T00:00:00Z';
     data.bookings[0].additional_notes = 'Alex-only instructions';
     data.bookings.push(
       Object.assign(structuredClone(data.bookings[0]), {
@@ -7697,6 +7730,14 @@ describe('AssignmentPage', () => {
     expect(details.getByText('Nicht angegeben', { exact: true }).all()).toHaveLength(7);
     await expect.element(details).not.toHaveTextContent(/null|undefined/);
     await expect.element(details).not.toHaveTextContent(/alex@example.com|Alex-only instructions/);
+
+    // Act
+    const requestsBeforeCopy = [...vi.mocked(fetch).mock.calls];
+    await details.getByRole('button', { name: 'Buchungslink kopieren', exact: true }).click();
+
+    // Assert
+    expect(writeText.mock.calls).toEqual([['https://booking.example.test/visits/?id=booking-b']]);
+    expect(vi.mocked(fetch).mock.calls).toEqual(requestsBeforeCopy);
 
     // Act
     await page.getByRole('button', { name: 'Schließen', exact: true }).click();

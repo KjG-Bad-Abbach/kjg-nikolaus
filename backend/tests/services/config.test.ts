@@ -1,4 +1,5 @@
 import type { Core } from "@strapi/strapi";
+import { buildBookingUrl } from "@kjg/booking-completion/booking-link";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import createConfigService from "@/api/config/services/config";
 
@@ -85,6 +86,22 @@ describe("getPublicUrls", () => {
   );
 });
 
+describe("buildBookingUrl", () => {
+  it.each([undefined, "not-a-url"])(
+    "buildBookingUrl_UnusableBase_%s_Expect_Null",
+    (baseUrl) => {
+      // Arrange
+      const bookingId = "booking-document";
+
+      // Act
+      const result = buildBookingUrl(baseUrl, bookingId);
+
+      // Assert
+      expect(result).toBeNull();
+    }
+  );
+});
+
 describe("getBookingUrl", () => {
   it.each([
     [
@@ -118,6 +135,21 @@ describe("getBookingUrl", () => {
     }
   );
 
+  it("getBookingUrl_BaseWithQueryAndFragment_Expect_ExistingStringAppendBehavior", () => {
+    // Arrange
+    const service = createConfigService({ strapi: {} as Core.Strapi });
+    vi.stubEnv(
+      "EXTERNAL_FRONTEND_URL",
+      " https://EXAMPLE.com/visits/?locale=de#guide// "
+    );
+
+    // Act
+    const result = service.getBookingUrl("a%2Fb");
+
+    // Assert
+    expect(result).toBe("https://EXAMPLE.com/visits/?locale=de#guide/?id=a%252Fb");
+  });
+
   it.each([
     undefined,
     "",
@@ -133,6 +165,7 @@ describe("getBookingUrl", () => {
     // Arrange
     const service = createConfigService({ strapi: {} as Core.Strapi });
     vi.stubEnv("EXTERNAL_FRONTEND_URL", baseUrl);
+    vi.stubEnv("PUBLIC_EXTERNAL_API_BASE_URL", "https://api.example.org");
 
     // Act
     const getUrl = () => service.getBookingUrl("booking-document");

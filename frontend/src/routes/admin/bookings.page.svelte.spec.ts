@@ -41,6 +41,7 @@ const config = {
   max_time_slots: 2,
   route_planning_deadline: assignedSlot.start,
   final_deadline: assignedSlot.end,
+  external_frontend_url: null,
   usesDefaultTemplates: false,
 };
 const requestData: PageData = {
@@ -92,6 +93,8 @@ async function uncheckCompletion(group: string, ...choices: string[]): Promise<v
 describe('AdminPage bookings', () => {
   it('AdminPage_FilteredRowWithUnavailableInventory_Expect_ReadOnlySavedDetailsAndHiddenConflict', async () => {
     // Arrange
+    const fetchRequests = vi.spyOn(window, 'fetch');
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     const team = { documentId: 'team-a', name: 'Team A', date: '2099-12-01' };
     const selected: AdminBooking = {
       ...complete,
@@ -113,6 +116,7 @@ describe('AdminPage bookings', () => {
       data: {
         ...requestData,
         bookings: [hidden, selected],
+        config: { ...config, external_frontend_url: 'https://booking.example.test/visits' },
         timeSlots: [],
         inventoryError: 'Inventar fehlt',
       },
@@ -178,7 +182,19 @@ describe('AdminPage bookings', () => {
       ['Weitere Hinweise', 'Please ring quietly'],
     ]);
     expect(dialog.element().querySelectorAll('input, select, textarea, form')).toHaveLength(0);
-    expect(dialog.getByRole('button').all()).toHaveLength(1);
+    expect(dialog.getByRole('button').all()).toHaveLength(2);
+
+    // Act
+    const requestsBeforeCopy = [...fetchRequests.mock.calls];
+    const openDialog = dialog.element();
+    const copy = dialog.getByRole('button', { name: 'Buchungslink kopieren', exact: true });
+    await copy.click();
+
+    // Assert
+    expect(writeText.mock.calls).toEqual([['https://booking.example.test/visits/?id=complete']]);
+    expect(fetchRequests.mock.calls).toEqual(requestsBeforeCopy);
+    expect(dialog.element()).toBe(openDialog);
+    await expect.element(copy).toHaveFocus();
 
     // Act
     await dialog.getByRole('button', { name: 'Schließen' }).click();

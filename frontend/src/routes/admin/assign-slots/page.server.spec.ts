@@ -18,7 +18,12 @@ const configuration = {
   max_time_slots: 2,
   route_planning_deadline: '2026-12-01T12:00:00Z',
 };
-const businessConfig = { ...configuration, final_deadline: null, usesDefaultTemplates: true };
+const businessConfig = {
+  ...configuration,
+  final_deadline: null,
+  external_frontend_url: null,
+  usesDefaultTemplates: true,
+};
 const slot = {
   id: 95,
   documentId: 'slot-document',

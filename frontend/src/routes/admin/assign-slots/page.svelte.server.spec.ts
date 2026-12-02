@@ -53,6 +53,7 @@ describe('AssignmentPage SSR', () => {
         max_time_slots: 1,
         route_planning_deadline: '2026-11-16T00:00:00Z',
         final_deadline: null,
+        external_frontend_url: null,
         usesDefaultTemplates: false,
       },
     };

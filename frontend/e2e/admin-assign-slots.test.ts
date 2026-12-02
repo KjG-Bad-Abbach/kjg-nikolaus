@@ -330,6 +330,87 @@ adminTest.describe('Persistent assignment', () => {
   adminTest.use({ timezoneId: 'Europe/Berlin' });
 
   adminTest(
+    'manual booking link preserves usable assignment details at 320 by 256',
+    async ({ page, adminBackend }) => {
+      // Arrange
+      const scenario = assignmentScenario();
+      const publicBase = `https://booking.example.test/${'familyvisits'.repeat(6)}`;
+      scenario.config.external_frontend_url = publicBase;
+      await adminBackend({ action: 'reset', scenario });
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined });
+      });
+      await openAssignment(page);
+      const trigger = slotCell(page, 'admin-slot-3').getByRole('button', {
+        name: 'Details: Ada Alpha',
+        exact: true,
+      });
+      const width_px = 320;
+      const height_px = 256;
+      await page.setViewportSize({ width: width_px, height: height_px });
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Ada Alpha' });
+      const region = dialog.getByRole('region', { name: 'Buchungsangaben' });
+      const copy = dialog.getByRole('button', { name: 'Buchungslink kopieren', exact: true });
+
+      // Act
+      await copy.press('Enter');
+
+      // Assert
+      await expect(dialog.getByRole('status')).toHaveText(
+        'Markiere den Buchungslink und kopiere ihn manuell.',
+      );
+      await expect(copy).toBeFocused();
+      expect(await region.evaluate((element) => element.clientHeight)).toBeGreaterThan(0);
+      await region.scrollIntoViewIfNeeded();
+      await expect(region).toBeInViewport();
+
+      // Act
+      await page.keyboard.press('Tab');
+
+      // Assert
+      const field = dialog.getByRole('textbox', { name: 'Buchungslink', exact: true });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(`${publicBase}/?id=admin-booking-ada`);
+      await expect(field).toBeInViewport();
+      expect(await field.evaluate((element) => element.scrollWidth)).toBe(
+        await field.evaluate((element) => element.clientWidth),
+      );
+
+      const chooser = dialog.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true });
+      const close = dialog.getByRole('button', { name: 'Schließen', exact: true });
+      const panel = dialog.getByTestId('booking-details');
+
+      // Act
+      for (const previousTabStop of [copy, close, region]) {
+        await page.keyboard.press('Shift+Tab');
+        await expect(previousTabStop).toBeFocused();
+      }
+
+      // Assert
+      await expect(chooser).not.toBeInViewport();
+      const beforeHome_px = await panel.evaluate((element) => element.scrollTop);
+
+      // Act
+      await page.keyboard.press('Home');
+
+      // Assert
+      await expect
+        .poll(() => panel.evaluate((element) => element.scrollTop))
+        .toBeLessThan(beforeHome_px);
+      await expect(region).toBeFocused();
+      await expect(chooser).toBeInViewport();
+
+      // Act
+      await close.click();
+
+      // Assert
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    },
+  );
+
+  adminTest(
     'popup slot editing retains capacity, stacked approval and saved state through failed save retry',
     async ({ page, adminBackend }) => {
       // Arrange
