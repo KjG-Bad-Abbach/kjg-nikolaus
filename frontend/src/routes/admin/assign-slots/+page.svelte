@@ -8,11 +8,7 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { deserialize } from '$app/forms';
   import { beforeNavigate } from '$app/navigation';
-  import { resolve } from '$app/paths';
-  import {
-    canAdminAssignSlots,
-    isReadyForConfirmation,
-  } from '$lib/stores/derivedBookingStores.svelte';
+  import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
   import { createAutoSave } from '$lib/utils/autoSave.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { registerBeforeUnload } from '$lib/utils/beforeUnloadWarning.svelte';
@@ -25,16 +21,12 @@
   import {
     canAssignToSlot,
     describeTeamRemoval,
-    formatBookingAddress,
     formatPlanningAppointment,
-    formatPlanningInterval,
     formatPlanningSlot,
     getSavedSlotAssignments,
     getSavedTeamRoutes,
     getTeamRouteCounts,
     getPlanningAppointment,
-    getPlanningConflicts,
-    getPlanningInterval,
     hasFamilyVisiblePlanningChange,
     isOutsidePreferences,
     localPlanningTime,
@@ -43,14 +35,13 @@
     planningDayWarning,
     planningDate,
     planningOverlapWarning,
-    planningConflictExplanation,
     planningTimeOverride,
   } from '$lib/utils/bookingPlanning';
-  import { trim } from '$lib/utils/string';
   import TimeSlotGrid from '$lib/components/admin/TimeSlotGrid.svelte';
   import AutoSaveIndicator from '$lib/components/admin/AutoSaveIndicator.svelte';
   import DeadlineGate from '$lib/components/admin/DeadlineGate.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
+  import BookingDetailsContent from '$lib/components/admin/BookingDetailsContent.svelte';
   import BookingSlotChooser from '$lib/components/admin/BookingSlotChooser.svelte';
   import BookingSchedulingControls from '$lib/components/admin/BookingSchedulingControls.svelte';
   import type {
@@ -754,13 +745,6 @@
   }
 </script>
 
-{#snippet detailField(label: string, value: string | undefined)}
-  <div>
-    <dt class="font-semibold">{label}</dt>
-    <dd class="whitespace-pre-line">{trim(value) || 'Nicht angegeben'}</dd>
-  </div>
-{/snippet}
-
 {#snippet pendingFeedback(booking: AdminBooking, input: AssignmentInput)}
   {@const bookingId = booking.documentId}
   {#if input.phase !== 'approval'}
@@ -890,152 +874,48 @@
   onCancel={closeDetails}
 >
   {#snippet content(titleId)}
-    <section
-      class="max-h-[90dvh] w-full max-w-xl min-w-0 overflow-y-auto rounded-lg bg-white p-6 break-words shadow-xl"
-      data-testid="booking-details"
-      onchange={recordDetailsControlFocus}
-    >
-      {#if detailsBooking}
-        {@const bookingId = detailsBooking.documentId}
-        {@const confirmation = detailsBooking.confirmation}
-        {@const original = confirmation?.assigned_time_slot}
-        {@const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone}
+    <BookingDetailsContent booking={detailsBooking} {bookings} {titleId} onClose={closeDetails}>
+      {#snippet controls(booking, timeZone)}
+        {@const bookingId = booking.documentId}
+        {@const original = booking.confirmation?.assigned_time_slot}
         {@const input = schedulingInputs.get(bookingId)}
-        {@const conflicts = getPlanningConflicts(detailsBooking, bookings)}
-        <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
-          Buchungsdetails: {getBookingName(detailsBooking)}
-        </h2>
-        <p class="text-sm text-gray-800" data-testid="effective-appointment">
-          Termin: {formatPlanningAppointment(detailsBooking, timeZone)}
-          {#if confirmation?.assigned_team}
-            · Team: {confirmation.assigned_team.name} ({confirmation.assigned_team.date})
+        <div class="contents" onchange={recordDetailsControlFocus}>
+          {#if input}
+            {@render pendingFeedback(booking, input)}
           {/if}
-        </p>
-        {#if conflicts.length > 0}
-          <section
-            class="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
-            data-testid="booking-conflicts"
-            aria-label="Zeitkonflikte"
-          >
-            <h3 class="font-semibold">Zeitkonflikte ({conflicts.length})</h3>
-            <p>
-              {getBookingName(detailsBooking)}: {formatPlanningInterval(
-                getPlanningInterval(detailsBooking)!,
-                timeZone,
-              )}
-            </p>
-            <ul class="mt-2 space-y-1">
-              {#each conflicts as conflict (conflict.documentId)}
-                <li>
-                  {getBookingName(conflict)}: {formatPlanningInterval(
-                    getPlanningInterval(conflict)!,
-                    timeZone,
-                  )}
-                </li>
-              {/each}
-            </ul>
-            <p class="mt-2 text-xs">{planningConflictExplanation}</p>
-          </section>
-        {/if}
-        <p class="mt-1 text-sm font-medium text-gray-800" data-testid="confirmation-status">
-          {#if isReadyForConfirmation(detailsBooking)}
-            Bestätigung ausstehend
-          {:else if confirmation?.confirmation_sent === true}
-            Als gesendet markiert
-          {:else}
-            Vor einer Bestätigung ist ein Zeitslot nötig
+          {#if data.config}
+            <BookingSlotChooser
+              {booking}
+              timeSlots={data.timeSlots}
+              {timeZone}
+              {assignments}
+              {capacityOverrides}
+              canEdit={canEdit &&
+                !data.bookingsError &&
+                !data.error &&
+                !schedulingInputs.has(bookingId)}
+              onAssign={handleAssign}
+            />
+            <BookingSchedulingControls
+              {booking}
+              {bookings}
+              timeSlot={data.timeSlots.find((slot) => slot.documentId === original?.documentId) ??
+                null}
+              slotDate={planningDate(original?.start) ?? undefined}
+              {teams}
+              {teamCounts}
+              {assignments}
+              {input}
+              allowCapacityOverride={!!original && capacityOverrides.has(original.documentId)}
+              canEdit={canEdit && !data.bookingsError && !data.error && !!original}
+              showTeam={true}
+              onAssignTeam={handleAssignTeam}
+              onTimeEdit={handleTimeEdit}
+            />
           {/if}
-        </p>
-        {#if isReadyForConfirmation(detailsBooking)}
-          <a
-            href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(bookingId)}`)}
-            class="mt-1 inline-block text-sm text-blue-700 underline hover:text-blue-900"
-            >Bestätigung vorbereiten</a
-          >
-        {/if}
-        {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
-          <p class="mt-1 text-sm" data-testid="original-slot-reference">
-            Ursprünglicher Zeitslot: {formatPlanningSlot(original, timeZone)}
-          </p>
-        {/if}
-        {#if input}
-          {@render pendingFeedback(detailsBooking, input)}
-        {/if}
-        {#if data.config}
-          <BookingSlotChooser
-            booking={detailsBooking}
-            timeSlots={data.timeSlots}
-            {timeZone}
-            {assignments}
-            {capacityOverrides}
-            canEdit={canEdit &&
-              !data.bookingsError &&
-              !data.error &&
-              !schedulingInputs.has(bookingId)}
-            onAssign={handleAssign}
-          />
-          <BookingSchedulingControls
-            booking={detailsBooking}
-            {bookings}
-            timeSlot={data.timeSlots.find((slot) => slot.documentId === original?.documentId) ??
-              null}
-            slotDate={planningDate(original?.start) ?? undefined}
-            {teams}
-            {teamCounts}
-            {assignments}
-            {input}
-            allowCapacityOverride={!!original && capacityOverrides.has(original.documentId)}
-            canEdit={canEdit && !data.bookingsError && !data.error && !!original}
-            showTeam={true}
-            onAssignTeam={handleAssignTeam}
-            onTimeEdit={handleTimeEdit}
-          />
-        {/if}
-        <dl class="mt-4 space-y-3 text-sm break-words text-gray-700">
-          <div>
-            <dt class="font-semibold">Gewählte Zeitfenster</dt>
-            <dd>
-              {#each detailsBooking.time_slots ?? [] as slot (slot.documentId)}
-                <p>
-                  {new Date(slot.start).toLocaleString('de-DE')} – {new Date(
-                    slot.end,
-                  ).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
-                </p>
-              {:else}
-                Keine Zeitfenster gewählt
-              {/each}
-            </dd>
-          </div>
-          {@render detailField('Kontakt', getBookingName(detailsBooking))}
-          {@render detailField('E-Mail', detailsBooking.contact_person?.email)}
-          {@render detailField('Telefon', detailsBooking.contact_person?.phone_number)}
-          {@render detailField('Adresse', formatBookingAddress(detailsBooking.location))}
-          {@render detailField('Geschenkablage', detailsBooking.present_location)}
-        </dl>
-        <h3 class="mt-4 font-semibold text-gray-900">Kinder</h3>
-        {#each detailsBooking.children ?? [] as child, index (index)}
-          <dl
-            class="mt-2 space-y-1 border-l-2 border-gray-200 pl-3 text-sm break-words text-gray-700"
-          >
-            {@render detailField('Name', child.name)}
-            {@render detailField('Erkennungsmerkmal', child.identification_trait)}
-            {@render detailField('Ansprache', child.speech)}
-          </dl>
-        {:else}
-          <p class="text-sm text-gray-700">Keine Kinder angegeben</p>
-        {/each}
-        <dl class="mt-4 text-sm break-words text-gray-700">
-          {@render detailField('Weitere Hinweise', detailsBooking.additional_notes)}
-        </dl>
-      {/if}
-      <button
-        type="button"
-        class="mt-6 rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50"
-        onclick={closeDetails}
-      >
-        Schließen
-      </button>
-    </section>
+        </div>
+      {/snippet}
+    </BookingDetailsContent>
   {/snippet}
 </ConfirmDialog>
 

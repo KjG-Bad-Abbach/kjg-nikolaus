@@ -14,15 +14,17 @@ type TableProps = ComponentProps<typeof BookingTable>;
 
 function render(
   component: typeof BookingTable,
-  props: Omit<TableProps, 'filters' | 'searches' | 'resetFilters'> & {
+  props: Omit<TableProps, 'filters' | 'searches' | 'resetFilters' | 'onOpenDetails'> & {
     filters?: BookingFilters;
     searches?: TableProps['searches'];
+    onOpenDetails?: TableProps['onOpenDetails'];
   },
 ): ReturnType<typeof renderComponent<typeof BookingTable>> {
   return renderComponent(component, {
     filters: createBookingFilters(),
     searches: { name: '', email: '' },
     resetFilters: vi.fn(),
+    onOpenDetails: vi.fn(),
     ...props,
   });
 }
@@ -37,6 +39,75 @@ describe('BookingTable', () => {
     routePlanningDeadline: '2026-12-01T18:00:00Z',
     finalDeadline: '2026-12-03T18:00:00Z',
   };
+
+  it('BookingTable_RowSelectionAndInteractiveDescendants_Expect_OnlyPlainClickOrDetailsActivation', async () => {
+    // Arrange
+    const onOpenDetails = vi.fn();
+    render(BookingTable, { ...deadlineProps, bookings: [mockBooking1], onOpenDetails });
+    const row = page.getByTestId('booking-row');
+    const name = row.getByTestId('booking-name');
+    const email = row.getByTestId('booking-email');
+    const assignedSlot = row.getByTestId('assigned-slot');
+    const ordinaryCell = row.getByRole('cell').first();
+    const details = row.getByRole('button', { name: 'Details: John Doe' });
+    const textInset_px = 8;
+    const paddingInset_px = 8;
+    const otherAction = document.createElement('button');
+    otherAction.type = 'button';
+    const actionLabel = document.createElement('span');
+    otherAction.append(actionLabel);
+    ordinaryCell.element().append(otherAction);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(name.element());
+
+    // Act
+    try {
+      ordinaryCell.element().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    } finally {
+      selection.removeAllRanges();
+    }
+    actionLabel.click();
+
+    // Assert
+    expect(onOpenDetails).not.toHaveBeenCalled();
+    await expect.element(row.getByRole('cell').nth(2)).toContainElement(details.element());
+    expect(row.element().querySelectorAll('[tabindex]')).toHaveLength(0);
+
+    // Act
+    for (const value of [name, email, assignedSlot]) {
+      await value.click({ position: { x: textInset_px, y: textInset_px } });
+      expect(onOpenDetails).not.toHaveBeenCalled();
+      try {
+        await value.dblClick({ position: { x: textInset_px, y: textInset_px } });
+        const selectedText = selection.toString().trim();
+        expect(selectedText).not.toBe('');
+        expect(value.element().textContent).toContain(selectedText);
+        expect(onOpenDetails).not.toHaveBeenCalled();
+      } finally {
+        selection.removeAllRanges();
+      }
+    }
+
+    for (const testId of ['booking-name', 'assigned-slot']) {
+      await row
+        .getByRole('cell')
+        .filter({ has: page.getByTestId(testId) })
+        .click({ position: { x: paddingInset_px, y: paddingInset_px } });
+    }
+    expect(onOpenDetails).toHaveBeenCalledTimes(2);
+    await details.click();
+    expect(onOpenDetails).toHaveBeenCalledTimes(3);
+    (details.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard('{Enter}');
+
+    // Assert
+    expect(onOpenDetails.mock.calls).toEqual([
+      [mockBooking1.documentId, details.element()],
+      [mockBooking1.documentId, details.element()],
+      [mockBooking1.documentId, details.element()],
+      [mockBooking1.documentId, details.element()],
+    ]);
+  });
   const mockBooking1: AdminBooking = {
     id: '1',
     documentId: 'doc-1',
@@ -501,6 +572,7 @@ describe('BookingTable', () => {
     const alpha = {
       ...mockBooking1,
       id: 'alpha',
+      documentId: 'doc-alpha',
       contact_person: { ...mockBooking1.contact_person, first_name: 'Zoe', last_name: 'Alpha' },
     };
 
@@ -695,6 +767,7 @@ describe('BookingTable', () => {
       {
         ...mockBooking2,
         id: '3',
+        documentId: 'doc-3',
         confirmation: undefined,
         contact_person: { first_name: 'Cam', last_name: 'Charlie', email: 'a@test.example' },
       },
@@ -849,10 +922,11 @@ describe('BookingTable', () => {
   it('BookingTable_ConfiguredCount_Expect_StatusOrderMatchesBadgesInBothDirections', async () => {
     // Arrange
     const complete = { ...mockBooking1, time_slots: mockBooking1.time_slots!.slice(0, 2) };
-    const route = { ...complete, id: 'route', present_location: '' };
+    const route = { ...complete, id: 'route', documentId: 'doc-route', present_location: '' };
     const incomplete = {
       ...complete,
       id: 'incomplete',
+      documentId: 'doc-incomplete',
       location: { ...mockBooking1.location!, place: ' ' },
     };
     const bookings = [complete, route, incomplete];

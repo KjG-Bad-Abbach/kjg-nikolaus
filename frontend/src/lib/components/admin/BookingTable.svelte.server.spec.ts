@@ -36,6 +36,7 @@ describe('BookingTable SSR', () => {
           filters: createBookingFilters(),
           searches: { name: '', email: '' },
           resetFilters: vi.fn(),
+          onOpenDetails: vi.fn(),
         },
       });
 
