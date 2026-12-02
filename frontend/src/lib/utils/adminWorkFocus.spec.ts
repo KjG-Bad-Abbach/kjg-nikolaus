@@ -9,6 +9,7 @@ const config = {
   max_time_slots: 1,
   route_planning_deadline: planningDeadline,
   final_deadline: finalDeadline,
+  external_frontend_url: null,
   usesDefaultTemplates: false,
 };
 const slot = {

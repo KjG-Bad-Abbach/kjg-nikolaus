@@ -21,6 +21,10 @@
     "./appointment": {
       "types": "./appointment.d.ts",
       "default": "./appointment.js"
+    },
+    "./booking-link": {
+      "types": "./booking-link.d.ts",
+      "default": "./booking-link.js"
     }
   },
   "files": [
@@ -31,6 +35,8 @@
     "email.js",
     "email.d.ts",
     "appointment.js",
-    "appointment.d.ts"
+    "appointment.d.ts",
+    "booking-link.js",
+    "booking-link.d.ts"
   ]
 }

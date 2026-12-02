@@ -156,7 +156,7 @@ Assignment interaction state belongs to the page instance; its protected action 
 ## Shared data drives deadline cards and work hints
 
 Every authenticated admin page shows the same two deadline cards; login does not read protected business data or show the cards.
-The configuration projection contains `max_time_slots`, `time_zone`, nullable `route_planning_deadline` and `final_deadline`, and `usesDefaultTemplates`.
+The configuration projection contains `max_time_slots`, `time_zone`, `usesDefaultTemplates`, nullable deadlines (`route_planning_deadline` and `final_deadline`), and the validated, nullable public booking base `external_frontend_url`.
 Raw email templates, tokens and transport settings remain server-side.
 Missing or invalid dates become unavailable independently, so an unavailable final deadline does not invalidate a known planning cutoff.
 Booking and configuration failures retain distinct errors and preserve healthy resources; counts become unknown rather than a successful empty collection.
@@ -202,6 +202,24 @@ The shared content formats saved appointments, time conflicts and family informa
 The overview injects a link to the assignment page instead of edit controls.
 Opening, inspecting, or closing overview details does not request more data; links load their destinations only when followed.
 The assignment page supplies its own scheduling controls and pending feedback, manages approval and focus, and passes acknowledged booking updates into the open details.
+
+```mermaid
+flowchart LR
+    Env["Backend: EXTERNAL_FRONTEND_URL"] --> Config["Config: external_frontend_url"]
+    Config --> Layout["Authenticated layout"]
+    Layout --> Details["Overview or assignment details"]
+    Details -->|Selected documentId| Rule["Shared booking-link builder"]
+    Env -->|Email service| Rule
+    Rule -->|In email| Family["Parent booking link"]
+    Rule -->|In details| Copy["Admin activates copy"]
+    Copy --> Write["Clipboard write"]
+    Write -->|Unavailable or rejected| Manual["Selectable link for manual copy"]
+```
+
+`Buchungslink kopieren` copies the same parent link used in emails without a request, edit, or email dispatch.
+Share it only with the intended family.
+If the base is unavailable, set `EXTERNAL_FRONTEND_URL`, restart the backend, and reload; other details remain available.
+The shared content owns copy feedback and the manual fallback for the current booking and opening, not the dialog or either page.
 
 ## Node deployment separates private and public configuration
 

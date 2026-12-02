@@ -11,6 +11,7 @@ describe('DeadlineSummary SSR', () => {
       max_time_slots: 1,
       route_planning_deadline: '2024-12-07T14:30:00Z',
       final_deadline: '2024-12-08T14:30:00Z',
+      external_frontend_url: null,
       usesDefaultTemplates: false,
     };
 

@@ -30,6 +30,7 @@ const data: PageData = {
     max_time_slots: 2,
     route_planning_deadline: '2026-12-01T12:00:00Z',
     final_deadline: '2026-12-04T12:00:00Z',
+    external_frontend_url: null,
     usesDefaultTemplates: false,
   },
   inventoryError: null,

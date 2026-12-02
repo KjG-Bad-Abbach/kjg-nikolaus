@@ -55,8 +55,11 @@
 
   // Keep the node mounted so controlled close restores focus natively.
   $effect(() => {
-    if (open) dialog.showModal();
-    else dialog.close();
+    if (open) {
+      dialog.setAttribute('data-selecting-initial-focus', '');
+      dialog.showModal();
+      dialog.removeAttribute('data-selecting-initial-focus');
+    } else dialog.close();
   });
 
   onDestroy(() => dialog?.close());

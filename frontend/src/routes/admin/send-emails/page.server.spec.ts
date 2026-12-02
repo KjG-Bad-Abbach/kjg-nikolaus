@@ -75,6 +75,7 @@ const businessConfig = {
   max_time_slots: emailConfig.max_time_slots,
   route_planning_deadline: emailConfig.route_planning_deadline,
   final_deadline: emailConfig.final_deadline,
+  external_frontend_url: null,
   usesDefaultTemplates: false,
 };
 
@@ -449,6 +450,7 @@ describe('send emails server load', () => {
         final_deadline: null,
         route_planning_deadline: emailConfig.route_planning_deadline,
         max_time_slots: 2,
+        external_frontend_url: null,
         usesDefaultTemplates: true,
       },
     });

@@ -63,6 +63,7 @@ const data: PageData = {
   configError: null,
   config: {
     time_zone: 'Europe/Berlin',
+    external_frontend_url: null,
     usesDefaultTemplates: false,
     max_time_slots: 3,
     final_deadline: '2026-12-01T00:00:00Z',
