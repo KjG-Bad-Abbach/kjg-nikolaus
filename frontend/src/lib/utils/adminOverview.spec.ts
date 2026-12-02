@@ -8,7 +8,9 @@ import {
   matchesBookingFilters,
   normalizeBookingSearch,
   parseStoredBookingFilters,
+  parseStoredBookingSortOrder,
   type BookingFilters,
+  type BookingSortOrder,
 } from './adminOverview';
 import type { AdminBooking } from '$lib/types/admin';
 
@@ -73,6 +75,46 @@ describe('parseStoredBookingFilters', () => {
     // Arrange
     // Act
     const restored = parseStoredBookingFilters(raw);
+
+    // Assert
+    expect(restored).toBeNull();
+  });
+});
+
+describe('parseStoredBookingSortOrder', () => {
+  it('ParseStoredBookingSortOrder_OrderedRules_Expect_UnchangedColumnsAndDirections', () => {
+    // Arrange
+    const order: BookingSortOrder = [
+      { column: 'delivery', direction: 'desc' },
+      { column: 'status', direction: 'asc' },
+      { column: 'name', direction: 'desc' },
+    ];
+
+    // Act
+    const restored = parseStoredBookingSortOrder(JSON.stringify(order));
+
+    // Assert
+    expect(restored).toEqual(order);
+  });
+
+  it.each([
+    ['missing', null],
+    ['broken JSON', '{'],
+    ['not an array', '{"column":"email","direction":"asc"}'],
+    ['empty array', '[]'],
+    ['not a rule', '[null]'],
+    ['non-sortable group', '[{"column":"planning","direction":"asc"}]'],
+    ['unknown column', '[{"column":"constructor","direction":"asc"}]'],
+    ['invalid direction', '[{"column":"email","direction":"ascending"}]'],
+    ['extra field', '[{"column":"name","direction":"desc","extra":true}]'],
+    [
+      'duplicate column',
+      '[{"column":"name","direction":"desc"},{"column":"name","direction":"asc"}]',
+    ],
+  ])('ParseStoredBookingSortOrder_%s_Expect_NoRestoredSort', (_, raw) => {
+    // Arrange
+    // Act
+    const restored = parseStoredBookingSortOrder(raw);
 
     // Assert
     expect(restored).toBeNull();

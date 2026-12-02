@@ -266,6 +266,7 @@ flowchart LR
     Account["Authenticated account ID"]
     Session["Tab-local sessionStorage"]
     Filters["Overview header filters"]
+    History["Ordered sort history"]
     Search["Applied name and<br>email queries"]
     Match["Match all active filters"]
     Sort["Sort matching rows"]
@@ -274,10 +275,13 @@ flowchart LR
     Account --> Session
     Session -->|Validate and restore on mount| Filters
     Filters -->|Save raw edits and Reset| Session
+    Session -->|Validate and restore on mount| History
+    History -->|Save columns and directions| Session
     Filters -->|Checkboxes immediately| Match
     Filters -->|Debounce typing 300 ms;<br>restore and Reset immediately| Search
     Search --> Match
     Match --> Sort
+    History --> Sort
 ```
 
 The overview places labelled searches and always-visible checkboxes under their column headings, outside the sort buttons.
@@ -289,17 +293,18 @@ Choices combine with OR inside one group and AND across groups and searches.
 Selecting all or clearing every choice leaves that group unrestricted.
 Planning covers street address and preferred slots; Details covers contact, gift location and children.
 Assignment and delivery use the saved assigned-slot relation and sent flag, not email receipt.
-Reset clears both searches and restores every checkbox immediately, including when a search is pending.
+Reset clears both searches and restores every checkbox immediately, including when a search is pending, without changing the sort order.
 No matches leave the controls and matching/total count visible.
 
-After mounting, the overview reads `sessionStorage` using the authenticated account ID before saving any filters.
-Navigation and reload in the same tab restore the exact checkbox choices and raw search text, even if a typed query had not yet applied.
-Only those filter values are saved; sorting, booking details, and booking records are not stored.
-Missing or invalid data uses the default filters, and blocked storage shows a notice while leaving filters usable in memory.
+After mounting, the overview reads separate `sessionStorage` entries for filters and sorting using the authenticated account ID before saving either.
+Navigation and reload in the same tab restore the raw search text, even if a typed query had not yet applied, the exact checkbox choices, and the full sort history.
+Missing or invalid sorting falls back to Name ascending without discarding saved filters.
+Missing or invalid filters use their defaults, and blocked storage shows a notice while leaving both controls usable in memory.
+Booking details and booking records are not stored.
 Search text may contain personal data; session storage is not a secure store.
 
 Sorting never changes filters; the most recently used columns break ties in order and retain their directions.
-Only the primary header exposes its direction through `aria-sort`.
+Only the primary header shows a directional arrow and exposes its direction through `aria-sort`.
 Assigned-slot dates remain neutral during SSR, then use the mounted browser's explicit IANA zone.
 
 The shared confirmation component uses a controlled native modal dialog.

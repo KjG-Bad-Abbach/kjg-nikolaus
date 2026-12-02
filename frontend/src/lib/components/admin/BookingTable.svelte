@@ -19,6 +19,8 @@
     normalizeBookingSearch,
     type BookingFilters,
     type BookingSearches,
+    type BookingSortColumn,
+    type BookingSortOrder,
     type Completion,
   } from '$lib/utils/adminOverview';
 
@@ -28,6 +30,7 @@
     finalDeadline: string | null;
     filters: BookingFilters;
     searches: BookingSearches;
+    sortOrder: BookingSortOrder;
     resetFilters: () => void;
     onOpenDetails: (documentId: string, origin: HTMLButtonElement) => void;
     maxTimeSlots?: number;
@@ -39,13 +42,12 @@
     finalDeadline,
     filters = $bindable(),
     searches,
+    sortOrder = $bindable(),
     resetFilters,
     onOpenDetails,
     maxTimeSlots = 3,
   }: Props = $props();
 
-  type SortColumn = Exclude<keyof BookingFilters, 'planning' | 'details'> | 'status';
-  type SortRule = { column: SortColumn; direction: 'asc' | 'desc' };
   type ColumnPhase = 'active' | 'closed' | 'normal' | 'unavailable';
   const phaseClasses: Record<ColumnPhase, string> = {
     active: 'bg-blue-50 text-blue-900',
@@ -79,7 +81,6 @@
           : 'normal',
   );
 
-  let sortOrder = $state<[SortRule, ...SortRule[]]>([{ column: 'name', direction: 'asc' }]);
   const primarySort = $derived(sortOrder[0]);
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
@@ -99,7 +100,7 @@
 
   function getSortValue(
     { booking, columns }: (typeof bookingRows)[number],
-    column: SortColumn,
+    column: BookingSortColumn,
   ): string | number {
     switch (column) {
       case 'name':
@@ -149,9 +150,12 @@
   /**
    * Handle column header click to toggle sort
    */
-  function toggleSort(column: SortColumn): void {
+  function toggleSort(column: BookingSortColumn): void {
     if (primarySort.column === column) {
-      primarySort.direction = primarySort.direction === 'asc' ? 'desc' : 'asc';
+      sortOrder = [
+        { column, direction: primarySort.direction === 'asc' ? 'desc' : 'asc' },
+        ...sortOrder.slice(1),
+      ];
       return;
     }
     const previous = sortOrder.find((rule) => rule.column === column);
@@ -191,7 +195,12 @@
   }
 </script>
 
-{#snippet columnHeader(label: string, phase: ColumnPhase, column: SortColumn, filter: Snippet)}
+{#snippet columnHeader(
+  label: string,
+  phase: ColumnPhase,
+  column: BookingSortColumn,
+  filter: Snippet,
+)}
   <th
     class={[
       'h-px p-0 text-left align-top text-xs font-medium tracking-wider uppercase',

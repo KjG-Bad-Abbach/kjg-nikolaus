@@ -180,6 +180,24 @@ Do not add editor-draft recovery.
 Extend the existing overview route/component tests against the Phase 3 AC.
 Cover typing before navigation while debounce is pending; extend the Phase 1 reset-before-debounce case with navigation away/back.
 
+### Follow-up: Restore sorting within the browser tab
+
+Goal: Restore the overview’s full sort order alongside its filters.
+
+#### Acceptance criteria (AC)
+
+- [x] Navigation away and back and reload restore the primary sort and all tie-breakers in order, with their saved directions, for the same account and tab.
+- [x] Missing or malformed saved sorting falls back to Name ascending without discarding saved filters.
+      Blocked storage leaves sorting usable in memory.
+- [x] Reset all clears only the filters.
+      The primary header alone retains the directional arrow and `aria-sort`.
+
+#### Technical details
+
+Use the existing overview storage boundary and the same account and tab scope as the filters.
+Validate the sort history against the supported columns and directions, with no duplicate columns.
+Keep existing saved filters readable without a migration.
+
 ## Out of Scope
 
 - Backend APIs, schemas, authentication, booking edits, assignment rules, capacity limits and email dispatch changes.

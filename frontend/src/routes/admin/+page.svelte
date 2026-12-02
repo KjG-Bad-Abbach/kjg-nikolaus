@@ -11,23 +11,27 @@
   import { getAdminWorkFocus } from '$lib/utils/adminWorkFocus';
   import {
     createBookingFilters,
+    createBookingSortOrder,
     normalizeBookingSearch,
     parseStoredBookingFilters,
+    parseStoredBookingSortOrder,
     type BookingFilters,
+    type BookingSortOrder,
   } from '$lib/utils/adminOverview';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
 
   let filters = $state(createBookingFilters());
+  let sortOrder = $state.raw(createBookingSortOrder());
   const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
   const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
   const searches = $derived({ name: nameSearch.value, email: emailSearch.value });
   // The parent load requires auth for /admin; only /admin/login has a nullable layout user.
-  const filterAccountId = $derived(data.user!.id);
+  const accountId = $derived(data.user!.id);
   let restoredAccountId: number | undefined;
-  let filterStorage: Storage | undefined;
-  let filterStorageUnavailable = $state(false);
+  let overviewStorage: Storage | undefined;
+  let overviewStorageUnavailable = $state(false);
 
   let detailsBookingId = $state<string | null>(null);
   let detailsOrigin: HTMLButtonElement | null = null;
@@ -73,33 +77,54 @@
     applyFilters(createBookingFilters());
   }
 
-  function filterStorageKey(accountId: number): string {
+  function overviewStorageKey(kind: 'filters' | 'sort', accountId: number): string {
     if (!Number.isSafeInteger(accountId) || accountId <= 0) throw new Error('Invalid admin ID.');
-    return `kjg:admin-overview-filters:${accountId}`;
+    return `kjg:admin-overview-${kind}:${accountId}`;
   }
 
-  function restoreFilters(accountId: number): void {
-    let restored: BookingFilters | null = null;
-    filterStorage = undefined;
-    filterStorageUnavailable = false;
+  function restoreOverviewControls(accountId: number): void {
+    let restoredFilters: BookingFilters | null = null;
+    let restoredSort: BookingSortOrder | null = null;
+    overviewStorage = undefined;
+    overviewStorageUnavailable = false;
     try {
       const storage = window.sessionStorage;
-      restored = parseStoredBookingFilters(storage.getItem(filterStorageKey(accountId)));
-      filterStorage = storage;
+      restoredFilters = parseStoredBookingFilters(
+        storage.getItem(overviewStorageKey('filters', accountId)),
+      );
+      restoredSort = parseStoredBookingSortOrder(
+        storage.getItem(overviewStorageKey('sort', accountId)),
+      );
+      overviewStorage = storage;
     } catch {
-      filterStorageUnavailable = true;
+      overviewStorageUnavailable = true;
     }
-    applyFilters(restored ?? createBookingFilters());
+    applyFilters(restoredFilters ?? createBookingFilters());
+    sortOrder = restoredSort ?? createBookingSortOrder();
   }
 
-  function writeFilters(accountId: number): void {
-    if (!filterStorage) return;
+  function writeOverviewEntry(storage: Storage, key: string, value: string): boolean {
     try {
-      filterStorage.setItem(filterStorageKey(accountId), JSON.stringify(filters));
-      filterStorageUnavailable = false;
+      storage.setItem(key, value);
+      return true;
     } catch {
-      filterStorageUnavailable = true;
+      return false;
     }
+  }
+
+  function writeOverviewControls(accountId: number): void {
+    if (!overviewStorage) return;
+    const filtersSaved = writeOverviewEntry(
+      overviewStorage,
+      overviewStorageKey('filters', accountId),
+      JSON.stringify(filters),
+    );
+    const sortSaved = writeOverviewEntry(
+      overviewStorage,
+      overviewStorageKey('sort', accountId),
+      JSON.stringify(sortOrder),
+    );
+    overviewStorageUnavailable = !filtersSaved || !sortSaved;
   }
 
   const clock = useAdminDeadlineClock();
@@ -113,13 +138,12 @@
   const groupedSlots = $derived(mounted ? groupTimeSlotsByDay(data.timeSlots) : {});
 
   $effect(() => {
-    const accountId = filterAccountId;
     // Restore the current account before tracking raw edits for writes, independently of debounce.
     if (restoredAccountId !== accountId) {
-      untrack(() => restoreFilters(accountId));
+      untrack(() => restoreOverviewControls(accountId));
       restoredAccountId = accountId;
     }
-    writeFilters(accountId);
+    writeOverviewControls(accountId);
   });
 </script>
 
@@ -238,9 +262,9 @@
         Buchungsübersicht
       </h2>
 
-      {#if filterStorageUnavailable}
+      {#if overviewStorageUnavailable}
         <p role="status" class="mb-4 text-sm text-gray-700">
-          Filter können nicht gespeichert werden. Sie bleiben nur auf dieser Seite aktiv.
+          Filter und Sortierung konnten nicht vollständig gespeichert werden.
         </p>
       {/if}
 
@@ -258,6 +282,7 @@
           bookings={data.bookings}
           bind:filters
           {searches}
+          bind:sortOrder
           {resetFilters}
           onOpenDetails={openDetails}
           maxTimeSlots={data.config.max_time_slots}
