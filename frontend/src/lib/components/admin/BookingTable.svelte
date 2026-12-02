@@ -6,6 +6,7 @@
   import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
+  import { getBookingName } from '$lib/utils/bookingName';
   import {
     ASSIGNMENT_CHOICES,
     COMPLETION_CHOICES,
@@ -28,6 +29,7 @@
     filters: BookingFilters;
     searches: BookingSearches;
     resetFilters: () => void;
+    onOpenDetails: (documentId: string, origin: HTMLButtonElement) => void;
     maxTimeSlots?: number;
   }
 
@@ -38,6 +40,7 @@
     filters = $bindable(),
     searches,
     resetFilters,
+    onOpenDetails,
     maxTimeSlots = 3,
   }: Props = $props();
 
@@ -164,6 +167,27 @@
   function formatTimeSlot(slot: { start: string }): string {
     if (timeZone === null) return '';
     return new Date(slot.start).toLocaleString('de-DE', { timeZone });
+  }
+
+  function handleRowClick(
+    event: MouseEvent & { currentTarget: HTMLTableRowElement },
+    documentId: string,
+  ): void {
+    const row = event.currentTarget;
+    if (
+      event.defaultPrevented ||
+      !(event.target instanceof Element) ||
+      event.target.closest(
+        'a, button, input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], [data-selectable-value]',
+      )
+    )
+      return;
+
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.containsNode(row, true)) return;
+
+    const origin = row.querySelector<HTMLButtonElement>('[data-details-trigger]');
+    if (origin) onOpenDetails(documentId, origin);
   }
 </script>
 
@@ -362,9 +386,13 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-200 bg-white">
-        {#each sortedRows as { booking, columns } (booking.id)}
+        {#each sortedRows as { booking, columns } (booking.documentId)}
           {@const selectedTimeSlotCount = booking.time_slots?.length ?? 0}
-          <tr class="hover:bg-gray-50" data-testid="booking-row">
+          <tr
+            class="cursor-pointer hover:bg-gray-50"
+            data-testid="booking-row"
+            onclick={(event) => handleRowClick(event, booking.documentId)}
+          >
             <td
               class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
               data-phase={planningPhase}
@@ -381,15 +409,25 @@
               class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
               data-phase={finalPhase}
             >
-              <span data-testid="booking-name">
+              <span class="cursor-text" data-selectable-value data-testid="booking-name">
                 {getOverviewBookingName(booking)}
               </span>
+              <button
+                type="button"
+                aria-label={`Details: ${getBookingName(booking)}`}
+                aria-haspopup="dialog"
+                class="ml-2 rounded px-2 py-1 text-sm font-medium underline hover:bg-black/10 focus:outline-2 focus:outline-current"
+                data-details-trigger
+                onclick={(event) => onOpenDetails(booking.documentId, event.currentTarget)}
+              >
+                Details
+              </button>
             </td>
             <td
               class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
               data-phase={finalPhase}
             >
-              <span data-testid="booking-email">
+              <span class="cursor-text" data-selectable-value data-testid="booking-email">
                 {booking.contact_person?.email || ''}
               </span>
             </td>
@@ -416,7 +454,7 @@
             </td>
             <td class="px-6 py-4 text-sm whitespace-nowrap text-gray-700" data-phase="normal">
               {#if booking.confirmation?.assigned_time_slot?.start}
-                <span data-testid="assigned-slot">
+                <span class="cursor-text" data-selectable-value data-testid="assigned-slot">
                   {formatTimeSlot(booking.confirmation.assigned_time_slot)}
                 </span>
               {:else}

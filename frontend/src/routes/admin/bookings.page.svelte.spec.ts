@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { formatPlanningAppointment, formatPlanningSlot } from '$lib/utils/bookingPlanning';
 import type { PageData } from './$types';
 import AdminPage from './+page.svelte';
 
@@ -72,6 +73,170 @@ async function uncheckCompletion(group: string, ...choices: string[]): Promise<v
 }
 
 describe('AdminPage bookings', () => {
+  it('AdminPage_FilteredRowWithUnavailableInventory_Expect_ReadOnlySavedDetailsAndHiddenConflict', async () => {
+    // Arrange
+    const team = { documentId: 'team-a', name: 'Team A', date: '2099-12-01' };
+    const selected: AdminBooking = {
+      ...complete,
+      id: '1',
+      additional_notes: 'Please ring quietly',
+      confirmation: {
+        ...complete.confirmation!,
+        confirmation_sent: false,
+        assigned_team: team,
+        assigned_time_slot_overwrite: '2099-12-01T00:40:00Z',
+      },
+    };
+    const hidden: AdminBooking = {
+      ...routePlanning,
+      id: '1',
+      confirmation: { ...routePlanning.confirmation!, assigned_team: team },
+    };
+    render(AdminPage, {
+      data: {
+        ...requestData,
+        bookings: [hidden, selected],
+        timeSlots: [],
+        inventoryError: 'Inventar fehlt',
+      },
+    });
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const trigger = page.getByRole('button', { name: 'Details: Alex Complete' });
+    await page.getByTestId('sort-email').click();
+    await page.getByTestId('sort-email').click();
+    await expect.element(page.getByTestId('booking-name').first()).toHaveTextContent('Robin');
+    await search.fill('Alex');
+    await expect.element(page.getByTestId('booking-count')).toHaveTextContent('1 von 2 Buchungen');
+
+    // Act
+    const paddingInset_px = 8;
+    await page
+      .getByTestId('booking-row')
+      .getByRole('cell')
+      .nth(3)
+      .click({
+        position: { x: paddingInset_px, y: paddingInset_px },
+      });
+
+    // Assert
+    const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
+    await expect
+      .element(dialog.getByTestId('effective-appointment'))
+      .toHaveTextContent(
+        `Termin: ${formatPlanningAppointment(selected, timeZone)} · Team: Team A (2099-12-01)`,
+      );
+    await expect
+      .element(dialog.getByTestId('booking-conflicts'))
+      .toHaveTextContent('Robin Complete:');
+    await expect
+      .element(dialog.getByTestId('original-slot-reference'))
+      .toHaveTextContent(formatPlanningSlot(assignedSlot, timeZone));
+    await expect
+      .element(dialog.getByTestId('confirmation-status'))
+      .toHaveTextContent('Bestätigung ausstehend');
+    await expect
+      .element(dialog.getByRole('link', { name: 'Bestätigung vorbereiten' }))
+      .toHaveAttribute('href', '/admin/send-emails?bookingId=complete');
+    await expect
+      .element(dialog.getByRole('link', { name: 'Zur Zeitslot-Zuweisung' }))
+      .toHaveAttribute('href', '/admin/assign-slots');
+    const fields = Array.from(dialog.element().querySelectorAll('dt'), (label) => [
+      label.textContent,
+      label.nextElementSibling?.textContent?.trim().replace(/\s+/g, ' '),
+    ]);
+    const preferredWindow = `${new Date(assignedSlot.start).toLocaleString('de-DE')} – ${new Date(
+      assignedSlot.end,
+    ).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+    expect(fields).toEqual([
+      ['Gewählte Zeitfenster', expect.stringContaining(preferredWindow.replace(/\s+/g, ' '))],
+      ['Kontakt', 'Alex Complete'],
+      ['E-Mail', 'alex@example.com'],
+      ['Telefon', '123456789'],
+      ['Adresse', 'Main Street 1, 93077 Bad Abbach'],
+      ['Geschenkablage', 'Hallway'],
+      ['Name', 'Child'],
+      ['Erkennungsmerkmal', 'Blue scarf'],
+      ['Ansprache', 'Very helpful'],
+      ['Weitere Hinweise', 'Please ring quietly'],
+    ]);
+    expect(dialog.element().querySelectorAll('input, select, textarea, form')).toHaveLength(0);
+    expect(dialog.getByRole('button').all()).toHaveLength(1);
+
+    // Act
+    await dialog.getByRole('button', { name: 'Schließen' }).click();
+
+    // Assert
+    await expect.element(trigger).toHaveFocus();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(search).toHaveValue('Alex');
+    await expect
+      .element(page.getByRole('columnheader', { name: 'E-Mail' }))
+      .toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('AdminPage_UnscheduledBookingWithEmptyDetails_Expect_ReadOnlyFallbacks', async () => {
+    // Arrange
+    const unscheduled: AdminBooking = {
+      ...complete,
+      contact_person: { ...complete.contact_person, phone_number: '' },
+      present_location: ' ',
+      time_slots: [],
+      children: [],
+      confirmation: {
+        id: 'confirmation',
+        assigned_time_slot: null,
+        assigned_team: null,
+        assigned_time_slot_overwrite: null,
+        confirmation_sent: false,
+      },
+    };
+    render(AdminPage, { data: { ...requestData, bookings: [unscheduled] } });
+
+    // Act
+    await page.getByRole('button', { name: 'Details: Alex Complete' }).click();
+
+    // Assert
+    const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
+    await expect
+      .element(dialog.getByTestId('effective-appointment'))
+      .toHaveTextContent(/^Termin: Kein Termin zugewiesen$/);
+    await expect
+      .element(dialog.getByTestId('confirmation-status'))
+      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+    await expect
+      .element(dialog.getByRole('link', { name: 'Bestätigung vorbereiten' }))
+      .not.toBeInTheDocument();
+    await expect.element(dialog.getByTestId('booking-conflicts')).not.toBeInTheDocument();
+    await expect.element(dialog.getByTestId('original-slot-reference')).not.toBeInTheDocument();
+    await expect.element(dialog.getByText('Keine Zeitfenster gewählt')).toBeVisible();
+    await expect.element(dialog.getByText('Keine Kinder angegeben')).toBeVisible();
+    for (const label of ['Telefon', 'Geschenkablage', 'Weitere Hinweise']) {
+      expect(
+        dialog.getByText(label, { exact: true }).element().nextElementSibling,
+      ).toHaveTextContent('Nicht angegeben');
+    }
+  });
+
+  it('AdminPage_SelectedBookingRemoved_Expect_ClosedDialogAndVisibleHeadingFocus', async () => {
+    // Arrange
+    const view = render(AdminPage, { data: requestData });
+    const trigger = page.getByRole('button', { name: 'Details: Robin Complete' });
+    (trigger.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard('{Enter}');
+    const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Robin Complete' });
+    await expect.element(dialog).toBeVisible();
+
+    // Act
+    await view.rerender({ data: { ...requestData, bookings: [complete] } });
+
+    // Assert
+    await expect.element(dialog).not.toBeInTheDocument();
+    const heading = page.getByRole('heading', { name: 'Buchungsübersicht' });
+    await expect.element(heading).toHaveFocus();
+    expect(getComputedStyle(heading.element()).outlineStyle).not.toBe('none');
+  });
+
   it('AdminPage_RapidSearchEdits_Expect_ImmediateInputAndOnlyFinalQueryAfter300Milliseconds', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

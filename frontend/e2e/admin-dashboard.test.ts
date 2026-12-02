@@ -154,14 +154,31 @@ for (const [timeZone, days, labels] of [
   });
 }
 
-test('overview inventory unavailable has a distinct German state without available slots', async ({
+test('overview inventory unavailable has a distinct German state and still allows read-only inspection', async ({
   page,
   adminBackend,
 }) => {
   // Arrange
   const scenario = createAdminScenario();
   scenario.failures.push({ stage: 'time-slots', page: 2, outcome: 503, once: true });
+  scenario.bookings[0].additional_notes = Array(30).fill('Please ring quietly').join('\n');
+  scenario.bookings[1].confirmation = {
+    ...scenario.bookings[0].confirmation!,
+    id: 902,
+    documentId: 'admin-confirmation-grace',
+    confirmation_sent: false,
+  };
   await adminBackend({ action: 'reset', scenario });
+  const width_px = 390;
+  const height_px = 640;
+  const backdropInset_px = 1;
+  const destinationDataRequests: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (/\/admin\/(?:assign-slots|send-emails)\/__data\.json$/.test(pathname)) {
+      destinationDataRequests.push(pathname);
+    }
+  });
   // Act
   await loginAdmin(page);
   // Assert
@@ -174,6 +191,99 @@ test('overview inventory unavailable has a distinct German state without availab
   await expect(page.getByRole('link', { name: 'Zeitslots zuweisen', exact: true })).toBeVisible();
   await expect(page.getByTestId('booking-row')).toHaveCount(4);
   await expect(page.getByTestId('error-message')).toHaveCount(0);
+
+  // Act
+  await page.setViewportSize({ width: width_px, height: height_px });
+  const beforeDetails = (await adminBackend({ action: 'snapshot' })).requests;
+  const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+  await page.getByTestId('sort-email').click();
+  await search.fill('a a');
+  await expect(page.getByTestId('booking-name')).toHaveText(['Ada Alpha']);
+  const trigger = page.getByRole('button', { name: 'Details: Ada Alpha' });
+  const scroller = page.getByRole('table').locator('..');
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.focus();
+  // Start off-center so recentering a visible trigger would change the scroll position.
+  const visibleTriggerInset_px = 24;
+  const triggerLeft_px = (await trigger.boundingBox())!.x;
+  const scrollerLeft_px = (await scroller.boundingBox())!.x;
+  await scroller.evaluate(
+    (element, shift_px) => {
+      element.scrollLeft += shift_px;
+    },
+    triggerLeft_px - scrollerLeft_px - visibleTriggerInset_px,
+  );
+  await expect(trigger).toBeInViewport({ ratio: 0.99 });
+  const beforeKeyboardOpen_px = await scroller.evaluate((element) => element.scrollLeft);
+  await trigger.press('Enter');
+
+  // Assert
+  const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Ada Alpha' });
+  const panel = dialog.getByTestId('booking-details');
+  await expect(dialog.getByTestId('confirmation-status')).toHaveText('Als gesendet markiert');
+  const assignmentLink = dialog.getByRole('link', { name: 'Zur Zeitslot-Zuweisung' });
+  await expect(assignmentLink).toHaveAttribute('href', '/admin/assign-slots');
+  await expect(dialog.locator('input, select, textarea, form')).toHaveCount(0);
+  await expect(panel).toHaveCSS('overflow-y', 'auto');
+  expect(
+    await panel.evaluate(
+      (element) =>
+        element.scrollHeight > element.clientHeight && element.scrollWidth === element.clientWidth,
+    ),
+  ).toBe(true);
+
+  // Act
+  await assignmentLink.hover();
+  // SvelteKit waits for the pointer to settle (20 ms) before preloading route data.
+  const hoverSettle_ms = 50;
+  await page.clock.runFor(hoverSettle_ms);
+  await page.keyboard.press('Escape');
+
+  // Assert
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(beforeKeyboardOpen_px);
+
+  // Act
+  const deliveryStatus = page.getByTestId('booking-row').getByTestId('confirmed-sent');
+  await deliveryStatus.scrollIntoViewIfNeeded();
+  await expect(trigger).not.toBeInViewport();
+  await deliveryStatus.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Assert
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toBeInViewport({ ratio: 0.99 });
+  await expect(trigger).toHaveCSS('outline-style', 'solid');
+  await expect(search).toHaveValue('a a');
+  await expect(page.getByRole('columnheader', { name: 'E-Mail' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+
+  // Act
+  await search.fill('Grace');
+  await expect(page.getByTestId('booking-name')).toHaveText(['Grace Bravo']);
+  const readyTrigger = page.getByRole('button', { name: 'Details: Grace Bravo' });
+  await readyTrigger.click();
+  const readyDialog = page.getByRole('dialog', { name: 'Buchungsdetails: Grace Bravo' });
+  const confirmationLink = readyDialog.getByRole('link', { name: 'Bestätigung vorbereiten' });
+  await expect(confirmationLink).toHaveAttribute(
+    'href',
+    '/admin/send-emails?bookingId=admin-booking-grace',
+  );
+  await confirmationLink.hover();
+  await page.clock.runFor(hoverSettle_ms);
+  await readyDialog.click({ position: { x: backdropInset_px, y: backdropInset_px } });
+
+  // Assert
+  await expect(readyDialog).toHaveCount(0);
+  await expect(readyTrigger).toBeFocused();
+  expect(destinationDataRequests).toEqual([]);
+  expect((await adminBackend({ action: 'snapshot' })).requests).toEqual(beforeDetails);
+
   // Act
   await page.reload();
   // Assert

@@ -191,6 +191,18 @@ Admin navigation, status labels, warnings and recovery instructions use German.
 Names, account identities, saved customizations, configured previews and native diagnostics retain their original content.
 The `Versandstatus` column reports the persisted sent flag, not family acceptance or email receipt.
 
+## Both admin pages share booking details without sharing edit state
+
+Open a booking from its overview row or its `Details` button; name and email text remain selectable.
+The overview selects by document ID and reads the booking and its saved time conflicts from the full loaded collection, even when filters hide conflicting bookings or the separate inventory read fails.
+Closing returns focus to the row's `Details` button, or to the booking overview heading when the row is gone.
+
+Both pages render `BookingDetailsContent` inside `ConfirmDialog`, which owns the native dialog lifecycle.
+The shared content formats saved appointments, time conflicts and family information in the browser's time zone where applicable.
+The overview injects a link to the assignment page instead of edit controls.
+Opening, inspecting, or closing overview details does not request more data; links load their destinations only when followed.
+The assignment page supplies its own scheduling controls and pending feedback, manages approval and focus, and passes acknowledged booking updates into the open details.
+
 ## Node deployment separates private and public configuration
 
 The production image runs the existing adapter-node artifact on port 3000; its startup script derives framework `ORIGIN` from `EXTERNAL_FRONTEND_URL` before `exec node build` and does not generate a public configuration file.
@@ -588,7 +600,8 @@ Storage failures remain visible and do not prevent native logout; the UI gives r
 
 ## Confirmation follow-up locates a booking without selecting it
 
-Ready rows link to `/admin/send-emails?bookingId=<documentId>` through the assignment page's existing pending-navigation boundary.
+Details on both pages link ready bookings to `/admin/send-emails?bookingId=<documentId>`.
+Only the assignment page guards navigation when scheduling changes are pending.
 The protected email loader resolves the target against its authorized parent booking collection without another lookup.
 Missing targets produce safe guidance; failed collection/config reads retain the existing load error.
 The newly mounted selection step consumes the target once, focuses and reveals its row, and leaves recipient checkboxes unchanged.

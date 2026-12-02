@@ -1,9 +1,11 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { groupTimeSlotsByDay, isTimeSlotFull } from '$lib/utils/bookingInventory';
   import { formatDateTimeRange } from '$lib/utils/dateFormat';
   import BookingTable from '$lib/components/admin/BookingTable.svelte';
+  import BookingDetailsContent from '$lib/components/admin/BookingDetailsContent.svelte';
+  import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
   import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getAdminWorkFocus } from '$lib/utils/adminWorkFocus';
@@ -16,6 +18,40 @@
   const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
   const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
   const searches = $derived({ name: nameSearch.value, email: emailSearch.value });
+
+  let detailsBookingId = $state<string | null>(null);
+  let detailsOrigin: HTMLButtonElement | null = null;
+  let bookingsHeading: HTMLHeadingElement;
+  const detailsBooking = $derived(
+    detailsBookingId === null
+      ? undefined
+      : data.bookings.find((booking) => booking.documentId === detailsBookingId),
+  );
+
+  function openDetails(documentId: string, origin: HTMLButtonElement): void {
+    // Give native close the same return target for row clicks and button activation.
+    origin.focus({ preventScroll: true });
+    detailsOrigin = origin;
+    detailsBookingId = documentId;
+  }
+
+  async function closeDetails(): Promise<void> {
+    const origin = detailsOrigin;
+    detailsOrigin = null;
+    detailsBookingId = null;
+    await tick();
+    if (detailsBookingId !== null || !bookingsHeading?.isConnected) return;
+    if (origin?.isConnected && origin.getClientRects().length > 0) {
+      if (document.activeElement !== origin) origin.focus({ preventScroll: true });
+      origin.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else {
+      bookingsHeading.focus();
+    }
+  }
+
+  $effect(() => {
+    if (detailsBookingId !== null && !detailsBooking) void closeDetails();
+  });
 
   function resetFilters(): void {
     filters = createBookingFilters();
@@ -140,7 +176,14 @@
 
   <section id="bookings" aria-labelledby="bookings-heading" class="space-y-6">
     <div>
-      <h2 id="bookings-heading" class="mb-6 text-3xl font-bold text-gray-900">Buchungsübersicht</h2>
+      <h2
+        bind:this={bookingsHeading}
+        id="bookings-heading"
+        tabindex="-1"
+        class="mb-6 text-3xl font-bold text-gray-900 focus:outline-2 focus:outline-offset-2 focus:outline-blue-700"
+      >
+        Buchungsübersicht
+      </h2>
 
       {#if data.bookingsError || data.configError}
         <div
@@ -157,6 +200,7 @@
           bind:filters
           {searches}
           {resetFilters}
+          onOpenDetails={openDetails}
           maxTimeSlots={data.config.max_time_slots}
           routePlanningDeadline={data.config.route_planning_deadline}
           finalDeadline={data.config.final_deadline}
@@ -164,4 +208,34 @@
       {/if}
     </div>
   </section>
+</div>
+
+<div data-sveltekit-preload-data="false">
+  <ConfirmDialog
+    open={detailsBooking !== undefined}
+    title="Buchungsdetails"
+    message=""
+    onConfirm={closeDetails}
+    onCancel={closeDetails}
+  >
+    {#snippet content(titleId)}
+      <BookingDetailsContent
+        booking={detailsBooking}
+        bookings={data.bookings}
+        {titleId}
+        onClose={closeDetails}
+      >
+        {#snippet controls()}
+          <p class="mt-3 text-sm">
+            <a
+              href={resolve('/admin/assign-slots')}
+              class="text-blue-700 underline hover:text-blue-900"
+            >
+              Zur Zeitslot-Zuweisung
+            </a>
+          </p>
+        {/snippet}
+      </BookingDetailsContent>
+    {/snippet}
+  </ConfirmDialog>
 </div>

@@ -124,19 +124,19 @@ Goal: Inspect the assignment popup's booking information from the overview witho
 
 #### Acceptance criteria (AC)
 
-- [ ] Clicking a booking row or activating its labelled Details button opens the correct booking by `documentId`, including after filtering and sorting.
+- [x] Clicking a booking row or activating its labelled Details button opens the correct booking by `documentId`, including after filtering and sorting.
       Keep semantic table cells and a real keyboard-accessible button, without making every cell a tab stop.
       Interactive descendants and selecting text do not accidentally open the popup.
-- [ ] Both pages reuse `ConfirmDialog` and one booking-information component with matching information, ordering, empty-field fallbacks and browser-local formatting.
+- [x] Both pages reuse `ConfirmDialog` and one booking-information component with matching information, ordering, empty-field fallbacks and browser-local formatting.
       It shows effective appointment, assigned team and day, saved planning conflicts, confirmation status and existing confirmation-navigation link, original slot when overridden, preferred time windows, contact details, address, gift location, children and parent notes.
       Conflicts use the complete loaded collection, not only visible filtered bookings.
-- [ ] The overview popup has no slot chooser, team/time editors, save/retry controls or mutation requests.
+- [x] The overview popup has no slot chooser, team/time editors, save/retry controls or mutation requests.
       It links to `/admin/assign-slots` for changes.
       Opening details uses the already-loaded booking collection, even when the separate inventory read fails.
-- [ ] Closing by Close, Escape or backdrop returns focus to the originating booking's Details button.
+- [x] Closing by Close, Escape or backdrop returns focus to the originating booking's Details button.
       If the booking disappears, use the overview heading as a visible fallback.
       The dialog remains scrollable and usable on narrow screens; opening/closing preserves filters and sorting.
-- [ ] Assignment-page behavior remains unchanged after extraction: all existing entry points, controls, conflicts, permissions, approval flow, pending/retry feedback and guarded focus restoration retain parity.
+- [x] Assignment-page behavior remains unchanged after extraction: all existing entry points, controls, conflicts, permissions, approval flow, pending/retry feedback and guarded focus restoration retain parity.
       The shared information reflects acknowledged booking updates while the popup is open.
       Booking updates and injected controls do not recreate the open dialog or disturb native focus restoration and stacked approvals.
 
