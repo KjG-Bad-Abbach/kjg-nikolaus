@@ -1,9 +1,10 @@
 import { page, userEvent } from 'vitest/browser';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
 import type { AdminBooking } from '$lib/types/admin';
 import { formatPlanningAppointment, formatPlanningSlot } from '$lib/utils/bookingPlanning';
+import { createBookingFilters } from '$lib/utils/adminOverview';
 import type { PageData } from './$types';
 import AdminPage from './+page.svelte';
 
@@ -59,7 +60,16 @@ const requestData: PageData = {
   inventoryError: null,
 };
 
+const firstAccountStorageKey = 'kjg:admin-overview-filters:1';
+const secondAccountStorageKey = 'kjg:admin-overview-filters:2';
+
+beforeEach(() => {
+  sessionStorage.removeItem(firstAccountStorageKey);
+  sessionStorage.removeItem(secondAccountStorageKey);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -562,7 +572,7 @@ describe('AdminPage bookings', () => {
   it('AdminPage_ResetWithPendingSearches_Expect_ImmediateUnfilteredRowsAndSameSort', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    render(AdminPage, { data: requestData });
+    const view = render(AdminPage, { data: requestData });
     const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
     const emailSearch = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
     const planning = page.getByRole('group', { name: 'Planung', exact: true });
@@ -621,6 +631,237 @@ describe('AdminPage bookings', () => {
 
     // Assert
     expect(count.element().textContent).toContain('2 von 2 Buchungen');
+
+    // Act
+    await view.unmount();
+    render(AdminPage, { data: requestData });
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('2 von 2 Buchungen');
+
+    await expect.element(nameSearch).toHaveValue('');
+    await expect.element(emailSearch).toHaveValue('');
+    for (const checkbox of page.getByRole('checkbox').elements()) {
+      expect((checkbox as HTMLInputElement).checked).toBe(true);
+    }
+    await expect
+      .element(page.getByRole('columnheader', { name: 'Name' }))
+      .toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('AdminPage_RemountWithPendingSearches_Expect_RawFiltersAndImmediateMatchingOnly', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const wrongEmail = {
+      ...routePlanning,
+      id: 'wrong-email',
+      documentId: 'wrong-email',
+      contact_person: { ...routePlanning.contact_person, email: 'robin@example.net' },
+    };
+    const unassigned = {
+      ...routePlanning,
+      id: 'unassigned',
+      documentId: 'unassigned',
+      contact_person: { ...routePlanning.contact_person, last_name: 'Unassigned' },
+      confirmation: undefined,
+    };
+    const data = { ...requestData, bookings: [complete, routePlanning, wrongEmail, unassigned] };
+    const first = render(AdminPage, { data });
+    const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const emailSearch = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    const delivery = page.getByRole('group', { name: 'Versandstatus', exact: true });
+    const assignment = page.getByRole('group', { name: 'Zugewiesener Zeitslot', exact: true });
+    const count = page.getByTestId('booking-count');
+    const rawName = '  RoBiN  ';
+    const rawEmail = '  @EXAMPLE.COM  ';
+
+    // Act
+    await page.getByTestId('sort-email').click();
+    await uncheckCompletion('Versandstatus', 'Versendet', 'Nicht versendet');
+    await uncheckCompletion('Zugewiesener Zeitslot', 'Nicht zugewiesen');
+    await page.getByRole('button', { name: 'Details: Alex Complete' }).click();
+    await userEvent.keyboard('{Escape}');
+    await nameSearch.fill(rawName);
+    await emailSearch.fill(rawEmail);
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('3 von 4 Buchungen');
+    expect(JSON.parse(sessionStorage.getItem(firstAccountStorageKey) ?? 'null')).toEqual({
+      ...createBookingFilters(),
+      name: rawName,
+      email: rawEmail,
+      delivery: [],
+      assignment: ['assigned'],
+    });
+
+    // Act
+    await first.unmount();
+    render(AdminPage, {
+      data: { ...data, user: { ...data.user!, username: 'Renamed' } },
+    });
+    flushSync();
+
+    // Assert
+    expect(count.element().textContent).toContain('1 von 4 Buchungen');
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Robin Complete');
+    await expect.element(nameSearch).toHaveValue(rawName);
+    await expect.element(emailSearch).toHaveValue(rawEmail);
+    await expect
+      .element(delivery.getByRole('checkbox', { name: 'Versendet', exact: true }))
+      .not.toBeChecked();
+    await expect
+      .element(delivery.getByRole('checkbox', { name: 'Nicht versendet', exact: true }))
+      .not.toBeChecked();
+    await expect
+      .element(assignment.getByRole('checkbox', { name: 'Zugewiesen', exact: true }))
+      .toBeChecked();
+    await expect
+      .element(assignment.getByRole('checkbox', { name: 'Nicht zugewiesen', exact: true }))
+      .not.toBeChecked();
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('columnheader', { name: 'Name' }))
+      .toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('AdminPage_AccountChangeWithPendingSearch_Expect_SeparateFiltersForTheSameDisplayName', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const first = render(AdminPage, { data: requestData });
+    const otherAccount = { ...requestData, user: { ...requestData.user!, id: 2 } };
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const searchDebounce_ms = 300;
+    await search.fill('Robin');
+    flushSync();
+
+    // Act
+    await first.rerender({ data: otherAccount });
+    flushSync();
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+    flushSync();
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('');
+    expect(page.getByTestId('booking-count').element().textContent).toContain('2 von 2 Buchungen');
+
+    // Act
+    await search.fill('Alex');
+    await first.rerender({ data: requestData });
+    flushSync();
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+    flushSync();
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('Robin');
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Robin Complete');
+
+    // Act
+    await first.rerender({ data: otherAccount });
+    flushSync();
+
+    // Assert
+    expect((search.element() as HTMLInputElement).value).toBe('Alex');
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Alex Complete');
+  });
+
+  it('AdminPage_MalformedStoredFilters_Expect_DefaultsAndWorkingPersistence', async () => {
+    // Arrange
+    sessionStorage.setItem(
+      firstAccountStorageKey,
+      JSON.stringify({ ...createBookingFilters(), name: 'Robin', delivery: ['complete'] }),
+    );
+
+    // Act
+    const view = render(AdminPage, { data: requestData });
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+
+    // Assert
+    await expect.element(search).toHaveValue('');
+    await expect.element(page.getByTestId('booking-count')).toHaveTextContent('2 von 2 Buchungen');
+
+    // Act
+    await search.fill('Alex');
+    await view.unmount();
+    render(AdminPage, { data: requestData });
+
+    // Assert
+    await expect.element(search).toHaveValue('Alex');
+    await expect.element(page.getByTestId('booking-name')).toHaveTextContent('Alex Complete');
+  });
+
+  it.each(['access', 'read', 'write'] as const)(
+    'AdminPage_StorageFailureOn%s_Expect_StatusWithUsableFiltersAndReset',
+    async (operation) => {
+      // Arrange
+      function failStorage(): never {
+        throw new DOMException('Storage denied', 'SecurityError');
+      }
+      const writes = vi.spyOn(Storage.prototype, 'setItem');
+      if (operation === 'access') {
+        vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(failStorage);
+      } else if (operation === 'read') {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(failStorage);
+      } else {
+        writes.mockImplementation(failStorage);
+      }
+      const count = page.getByTestId('booking-count');
+
+      // Act
+      render(AdminPage, { data: requestData });
+      await page.getByRole('searchbox', { name: 'Nach Name suchen' }).fill('Robin');
+
+      // Assert
+      await expect
+        .element(page.getByRole('status').filter({ hasText: 'Filter können nicht gespeichert' }))
+        .toBeVisible();
+      await expect.element(count).toHaveTextContent('1 von 2 Buchungen');
+
+      // Act
+      await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+
+      // Assert
+      await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
+      if (operation === 'read') expect(writes).not.toHaveBeenCalled();
+    },
+  );
+
+  it('AdminPage_ResetAfterRejectedWrite_Expect_NoticeClearedAndOldQueryNotRestored', async () => {
+    // Arrange
+    const saved = JSON.stringify({ ...createBookingFilters(), name: 'Alex' });
+    sessionStorage.setItem(firstAccountStorageKey, saved);
+    const view = render(AdminPage, { data: requestData });
+    const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const count = page.getByTestId('booking-count');
+    const notice = page.getByRole('status').filter({ hasText: 'Filter können nicht gespeichert' });
+    await expect.element(search).toHaveValue('Alex');
+    await expect.element(count).toHaveTextContent('1 von 2 Buchungen');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    });
+
+    // Act
+    await search.fill('Robin');
+
+    // Assert
+    await expect.element(notice).toBeVisible();
+    expect(sessionStorage.getItem(firstAccountStorageKey)).toBe(saved);
+
+    // Act
+    await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+
+    // Assert
+    await expect.element(notice).not.toBeInTheDocument();
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
+
+    // Act
+    await view.unmount();
+    render(AdminPage, { data: requestData });
+
+    // Assert
+    await expect.element(search).toHaveValue('');
+    await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
   });
 
   it('AdminPage_AllAndNoBinaryChoices_Expect_UnrestrictedRowsAndRetainedChoices', async () => {

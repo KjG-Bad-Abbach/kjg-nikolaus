@@ -159,12 +159,12 @@ Goal: Preserve the working filters across navigation and reload without changing
 
 #### Acceptance criteria (AC)
 
-- [ ] Searches and checkbox selections survive navigation away/back and reload in the same browser tab through account-scoped `sessionStorage`.
+- [x] Searches and checkbox selections survive navigation away/back and reload in the same browser tab through account-scoped `sessionStorage`.
       They are not written to URL parameters, `localStorage`, server storage or another account's filter state.
       Preserve entered search text, including edits whose debounce has not expired, and exact checked choices, including none selected.
-- [ ] Restore finishes before initial defaults can overwrite saved choices.
+- [x] Restore finishes before initial defaults can overwrite saved choices.
       Restored text drives matching without waiting for a typing debounce; an obsolete pending query cannot replace restored or reset values.
-- [ ] Missing or malformed state falls back to defaults.
+- [x] Missing or malformed state falls back to defaults.
       Inaccessible storage leaves filters usable in memory with a nonblocking persistence-unavailable message.
       Reset all remains effective after navigation and reload.
 

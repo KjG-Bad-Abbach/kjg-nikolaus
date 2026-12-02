@@ -7,6 +7,7 @@ import {
   getOverviewBookingName,
   matchesBookingFilters,
   normalizeBookingSearch,
+  parseStoredBookingFilters,
   type BookingFilters,
 } from './adminOverview';
 import type { AdminBooking } from '$lib/types/admin';
@@ -33,6 +34,50 @@ const completeBooking: AdminBooking = {
   present_location: 'Hallway',
   children: [{ name: 'Child', identification_trait: 'Red shirt', speech: 'Hello' }],
 };
+
+describe('parseStoredBookingFilters', () => {
+  it('ParseStoredBookingFilters_RawTextAndExactChoices_Expect_UnchangedFilters', () => {
+    // Arrange
+    const filters = {
+      ...createBookingFilters(),
+      name: '  RoBiN  ',
+      email: '  @EXAMPLE.COM  ',
+      address: ['complete', 'empty'],
+      delivery: [],
+    };
+
+    // Act
+    const restored = parseStoredBookingFilters(JSON.stringify(filters));
+
+    // Assert
+    expect(restored).toEqual(filters);
+  });
+
+  it.each([
+    ['missing', null],
+    ['broken JSON', '{'],
+    ['null record', 'null'],
+    ['array', '[]'],
+    ['scalar', 'true'],
+    ['omitted field', JSON.stringify({ ...createBookingFilters(), email: undefined })],
+    ['extra field', JSON.stringify({ ...createBookingFilters(), sort: 'name' })],
+    ['non-string query', JSON.stringify({ ...createBookingFilters(), name: 7 })],
+    ['non-array group', JSON.stringify({ ...createBookingFilters(), gift: 'filled' })],
+    ['unknown choice', JSON.stringify({ ...createBookingFilters(), delivery: ['complete'] })],
+    ['non-string choice', JSON.stringify({ ...createBookingFilters(), assignment: [null] })],
+    [
+      'duplicate choice',
+      JSON.stringify({ ...createBookingFilters(), address: ['empty', 'empty'] }),
+    ],
+  ])('ParseStoredBookingFilters_%s_Expect_NoRestoredFilters', (_, raw) => {
+    // Arrange
+    // Act
+    const restored = parseStoredBookingFilters(raw);
+
+    // Assert
+    expect(restored).toBeNull();
+  });
+});
 
 describe('getBookingCompletionCounts', () => {
   it('GetBookingCompletionCounts_ZeroRequiredPreferences_Expect_LegacyCompletePlanning', () => {

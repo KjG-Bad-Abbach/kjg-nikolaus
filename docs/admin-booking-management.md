@@ -263,14 +263,19 @@ Queued saves can start and running saves can finish while the destination loads;
 flowchart LR
     Data["Loaded bookings and<br>preference requirement"]
     Completion["Shared completion states"]
+    Account["Authenticated account ID"]
+    Session["Tab-local sessionStorage"]
     Filters["Overview header filters"]
-    Search["Separate name and email<br>queries after 300 ms"]
+    Search["Applied name and<br>email queries"]
     Match["Match all active filters"]
     Sort["Sort matching rows"]
     Data --> Completion
     Completion --> Match
+    Account --> Session
+    Session -->|Validate and restore on mount| Filters
+    Filters -->|Save raw edits and Reset| Session
     Filters -->|Checkboxes immediately| Match
-    Filters --> Search
+    Filters -->|Debounce typing 300 ms;<br>restore and Reset immediately| Search
     Search --> Match
     Match --> Sort
 ```
@@ -286,6 +291,12 @@ Planning covers street address and preferred slots; Details covers contact, gift
 Assignment and delivery use the saved assigned-slot relation and sent flag, not email receipt.
 Reset clears both searches and restores every checkbox immediately, including when a search is pending.
 No matches leave the controls and matching/total count visible.
+
+After mounting, the overview reads `sessionStorage` using the authenticated account ID before saving any filters.
+Navigation and reload in the same tab restore the exact checkbox choices and raw search text, even if a typed query had not yet applied.
+Only those filter values are saved; sorting, booking details, and booking records are not stored.
+Missing or invalid data uses the default filters, and blocked storage shows a notice while leaving filters usable in memory.
+Search text may contain personal data; session storage is not a secure store.
 
 Sorting never changes filters; the most recently used columns break ties in order and retain their directions.
 Only the primary header exposes its direction through `aria-sort`.

@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import {
   ADMIN_BACKEND_ORIGIN,
   ADMIN_CREDENTIALS,
@@ -35,6 +35,13 @@ export async function submitLogin(
 export async function loginAdmin(page: Page): Promise<void> {
   await submitLogin(page, ADMIN_CREDENTIALS);
   await expect(page).toHaveURL(/\/admin$/);
+}
+
+export async function followInternalLink(page: Page, link: Locator): Promise<void> {
+  await link.click({ noWaitAfter: true });
+  // SvelteKit waits for a repaint (with a timer fallback) before intercepting internal links.
+  const repaintDelay_ms = 100;
+  await page.clock.runFor(repaintDelay_ms);
 }
 
 export const test = base.extend<{ adminBackend: typeof controlAdminBackend }>({
