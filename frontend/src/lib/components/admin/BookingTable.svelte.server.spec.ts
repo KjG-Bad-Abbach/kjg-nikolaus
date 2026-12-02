@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 import BookingTable from './BookingTable.svelte';
 import type { AdminBooking } from '$lib/types/admin';
-import { createBookingFilters } from '$lib/utils/adminOverview';
+import { createBookingFilters, createBookingSortOrder } from '$lib/utils/adminOverview';
 
 describe('BookingTable SSR', () => {
   it('BookingTable_UTCServer_Expect_NeutralAssignedSlotUntilBrowserZoneIsKnown', () => {
@@ -35,6 +35,7 @@ describe('BookingTable SSR', () => {
           finalDeadline: '2026-12-03T18:00:00Z',
           filters: createBookingFilters(),
           searches: { name: '', email: '' },
+          sortOrder: createBookingSortOrder(),
           resetFilters: vi.fn(),
           onOpenDetails: vi.fn(),
         },

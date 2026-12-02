@@ -94,6 +94,52 @@ export function parseStoredBookingFilters(raw: string | null): BookingFilters | 
   }
 }
 
+const SORT_COLUMNS = [
+  'address',
+  'timeSlots',
+  'name',
+  'email',
+  'contact',
+  'gift',
+  'children',
+  'status',
+  'assignment',
+  'delivery',
+] as const;
+
+export type BookingSortColumn = (typeof SORT_COLUMNS)[number];
+type BookingSortRule = Readonly<{ column: BookingSortColumn; direction: 'asc' | 'desc' }>;
+export type BookingSortOrder = readonly [BookingSortRule, ...BookingSortRule[]];
+
+export function createBookingSortOrder(): BookingSortOrder {
+  return [{ column: 'name', direction: 'asc' }];
+}
+
+function isBookingSortRule(value: unknown): value is BookingSortRule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.keys(value).length === 2 &&
+    'column' in value &&
+    'direction' in value &&
+    SORT_COLUMNS.some((column) => column === value.column) &&
+    (value.direction === 'asc' || value.direction === 'desc')
+  );
+}
+
+export function parseStoredBookingSortOrder(raw: string | null): BookingSortOrder | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value) || !value.every(isBookingSortRule)) return null;
+    const [primary, ...ties] = value;
+    const uniqueColumns = new Set(value.map(({ column }) => column));
+    return primary && uniqueColumns.size === value.length ? [primary, ...ties] : null;
+  } catch {
+    return null;
+  }
+}
+
 function completion(anyFilled: boolean, allFilled: boolean): Completion {
   return !anyFilled ? 'empty' : allFilled ? 'complete' : 'partial';
 }

@@ -6,6 +6,7 @@ import BookingTable from './BookingTable.svelte';
 import type { AdminBooking, ContactPerson } from '$lib/types/admin';
 import {
   createBookingFilters,
+  createBookingSortOrder,
   normalizeBookingSearch,
   type BookingFilters,
 } from '$lib/utils/adminOverview';
@@ -14,7 +15,10 @@ type TableProps = ComponentProps<typeof BookingTable>;
 
 function render(
   component: typeof BookingTable,
-  props: Omit<TableProps, 'filters' | 'searches' | 'resetFilters' | 'onOpenDetails'> & {
+  props: Omit<
+    TableProps,
+    'filters' | 'searches' | 'sortOrder' | 'resetFilters' | 'onOpenDetails'
+  > & {
     filters?: BookingFilters;
     searches?: TableProps['searches'];
     onOpenDetails?: TableProps['onOpenDetails'];
@@ -23,6 +27,7 @@ function render(
   return renderComponent(component, {
     filters: createBookingFilters(),
     searches: { name: '', email: '' },
+    sortOrder: createBookingSortOrder(),
     resetFilters: vi.fn(),
     onOpenDetails: vi.fn(),
     ...props,
