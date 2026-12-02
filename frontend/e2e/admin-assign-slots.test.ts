@@ -1,6 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
 import { createAdminScenario, type AdminSnapshot } from './fixtures/adminHttpBackend';
-import { controlAdminBackend, expect, loginAdmin, test as adminTest } from './fixtures/adminTest';
+import {
+  controlAdminBackend,
+  expect,
+  followInternalLink,
+  loginAdmin,
+  test as adminTest,
+} from './fixtures/adminTest';
 
 function assignmentScenario(): ReturnType<typeof createAdminScenario> {
   const scenario = createAdminScenario();
@@ -213,13 +219,6 @@ async function openAssignment(page: Page): Promise<void> {
 async function reloadAssignment(page: Page): Promise<void> {
   await page.reload();
   await expandSchedulingRows(page);
-}
-
-async function followInternalLink(page: Page, link: Locator): Promise<void> {
-  await link.click({ noWaitAfter: true });
-  // SvelteKit waits for a repaint (with a timer fallback) before intercepting internal links.
-  const repaintDelay_ms = 100;
-  await page.clock.runFor(repaintDelay_ms);
 }
 
 async function expectSavedAssignment(

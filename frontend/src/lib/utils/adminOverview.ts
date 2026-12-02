@@ -63,6 +63,37 @@ export function createBookingFilters(): BookingFilters {
   };
 }
 
+function isBookingFilterRecord(value: unknown): value is BookingFilters {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const defaults = Object.entries(createBookingFilters());
+  return (
+    Object.keys(record).length === defaults.length &&
+    defaults.every(([key, defaultValue]: [string, string | readonly string[]]) => {
+      if (!Object.hasOwn(record, key)) return false;
+      const field = record[key];
+      if (typeof defaultValue === 'string') return typeof field === 'string';
+      return (
+        Array.isArray(field) &&
+        new Set(field).size === field.length &&
+        field.every(
+          (choice: unknown) => typeof choice === 'string' && defaultValue.includes(choice),
+        )
+      );
+    })
+  );
+}
+
+export function parseStoredBookingFilters(raw: string | null): BookingFilters | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return isBookingFilterRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 function completion(anyFilled: boolean, allFilled: boolean): Completion {
   return !anyFilled ? 'empty' : allFilled ? 'complete' : 'partial';
 }

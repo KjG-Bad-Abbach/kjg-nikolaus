@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { createAdminScenario } from './fixtures/adminHttpBackend';
-import { expect, loginAdmin, test } from './fixtures/adminTest';
+import { expect, followInternalLink, loginAdmin, test } from './fixtures/adminTest';
 
 test.use({ timezoneId: 'Europe/Berlin' });
 
@@ -617,6 +617,78 @@ test('overview loads all paginated documents and nested relations through privat
   expect(scenario.bookings.every((booking) => booking.documentId !== String(booking.id))).toBe(
     true,
   );
+
+  const localStorageBefore = await page.evaluate(() => ({ ...localStorage }));
+  // Act
+  await notSent.uncheck();
+  const sent = filter.getByRole('checkbox', { name: 'Versendet', exact: true });
+  await sent.uncheck();
+  await page.getByTestId('sort-email').click();
+  const rawName = '  gRaCe  ';
+  const rawEmail = '  @EXAMPLE.TEST  ';
+  await page.clock.pauseAt('2030-11-15T18:05:00Z');
+  await nameSearch.fill(rawName);
+  await search.fill(rawEmail);
+
+  // Assert
+  await expect(names).toHaveCount(4);
+  await expect(page).toHaveURL('/admin');
+  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual(localStorageBefore);
+
+  // Act
+  const leaveOverview = page.getByRole('link', { name: 'E-Mails versenden', exact: true });
+  const returnToOverview = page.getByRole('link', { name: 'Zur Übersicht', exact: true });
+  // The repaint advance stays below the 300 ms search debounce.
+  await followInternalLink(page, leaveOverview);
+  await expect(page).toHaveURL('/admin/send-emails');
+  await followInternalLink(page, returnToOverview);
+
+  // Assert
+  await expect(page).toHaveURL('/admin');
+  await expect(names).toHaveText(['Grace Bravo']);
+  await expect(nameSearch).toHaveValue(rawName);
+  await expect(search).toHaveValue(rawEmail);
+  await expect(notSent).not.toBeChecked();
+  await expect(sent).not.toBeChecked();
+  await expect(page.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+
+  // Act
+  await page.reload();
+
+  // Assert
+  await expect(names).toHaveText(['Grace Bravo']);
+  await expect(nameSearch).toHaveValue(rawName);
+  await expect(search).toHaveValue(rawEmail);
+  await expect(notSent).not.toBeChecked();
+  await expect(sent).not.toBeChecked();
+
+  // Act
+  await nameSearch.fill('Zoe');
+  await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  await followInternalLink(page, leaveOverview);
+  await expect(page).toHaveURL('/admin/send-emails');
+  await followInternalLink(page, returnToOverview);
+
+  // Assert
+  await expect(page).toHaveURL('/admin');
+  await expect(names).toHaveCount(4);
+  await expect(nameSearch).toBeEmpty();
+  await expect(search).toBeEmpty();
+  await expect(notSent).toBeChecked();
+  await expect(sent).toBeChecked();
+
+  // Act
+  await page.reload();
+
+  // Assert
+  await expect(names).toHaveCount(4);
+  await expect(nameSearch).toBeEmpty();
+  await expect(search).toBeEmpty();
+  await expect(notSent).toBeChecked();
+  await expect(sent).toBeChecked();
 });
 
 for (const { stage, page: failedPage } of [

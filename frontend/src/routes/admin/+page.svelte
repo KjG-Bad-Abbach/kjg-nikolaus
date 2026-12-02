@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { groupTimeSlotsByDay, isTimeSlotFull } from '$lib/utils/bookingInventory';
   import { formatDateTimeRange } from '$lib/utils/dateFormat';
   import BookingTable from '$lib/components/admin/BookingTable.svelte';
@@ -9,7 +9,12 @@
   import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getAdminWorkFocus } from '$lib/utils/adminWorkFocus';
-  import { createBookingFilters, normalizeBookingSearch } from '$lib/utils/adminOverview';
+  import {
+    createBookingFilters,
+    normalizeBookingSearch,
+    parseStoredBookingFilters,
+    type BookingFilters,
+  } from '$lib/utils/adminOverview';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -18,6 +23,11 @@
   const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
   const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
   const searches = $derived({ name: nameSearch.value, email: emailSearch.value });
+  // The parent load requires auth for /admin; only /admin/login has a nullable layout user.
+  const filterAccountId = $derived(data.user!.id);
+  let restoredAccountId: number | undefined;
+  let filterStorage: Storage | undefined;
+  let filterStorageUnavailable = $state(false);
 
   let detailsBookingId = $state<string | null>(null);
   let detailsOrigin: HTMLButtonElement | null = null;
@@ -53,10 +63,43 @@
     if (detailsBookingId !== null && !detailsBooking) void closeDetails();
   });
 
-  function resetFilters(): void {
-    filters = createBookingFilters();
+  function applyFilters(next: BookingFilters): void {
+    filters = next;
     nameSearch.applyImmediately();
     emailSearch.applyImmediately();
+  }
+
+  function resetFilters(): void {
+    applyFilters(createBookingFilters());
+  }
+
+  function filterStorageKey(accountId: number): string {
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) throw new Error('Invalid admin ID.');
+    return `kjg:admin-overview-filters:${accountId}`;
+  }
+
+  function restoreFilters(accountId: number): void {
+    let restored: BookingFilters | null = null;
+    filterStorage = undefined;
+    filterStorageUnavailable = false;
+    try {
+      const storage = window.sessionStorage;
+      restored = parseStoredBookingFilters(storage.getItem(filterStorageKey(accountId)));
+      filterStorage = storage;
+    } catch {
+      filterStorageUnavailable = true;
+    }
+    applyFilters(restored ?? createBookingFilters());
+  }
+
+  function writeFilters(accountId: number): void {
+    if (!filterStorage) return;
+    try {
+      filterStorage.setItem(filterStorageKey(accountId), JSON.stringify(filters));
+      filterStorageUnavailable = false;
+    } catch {
+      filterStorageUnavailable = true;
+    }
   }
 
   const clock = useAdminDeadlineClock();
@@ -68,6 +111,16 @@
     mounted = true;
   });
   const groupedSlots = $derived(mounted ? groupTimeSlotsByDay(data.timeSlots) : {});
+
+  $effect(() => {
+    const accountId = filterAccountId;
+    // Restore the current account before tracking raw edits for writes, independently of debounce.
+    if (restoredAccountId !== accountId) {
+      untrack(() => restoreFilters(accountId));
+      restoredAccountId = accountId;
+    }
+    writeFilters(accountId);
+  });
 </script>
 
 {#snippet workHint(hint: ReturnType<typeof getAdminWorkFocus>['bookings'], testId: string)}
@@ -184,6 +237,12 @@
       >
         Buchungsübersicht
       </h2>
+
+      {#if filterStorageUnavailable}
+        <p role="status" class="mb-4 text-sm text-gray-700">
+          Filter können nicht gespeichert werden. Sie bleiben nur auf dieser Seite aktiv.
+        </p>
+      {/if}
 
       {#if data.bookingsError || data.configError}
         <div
