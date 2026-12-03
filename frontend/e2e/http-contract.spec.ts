@@ -13,6 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -33,6 +34,9 @@ import { createBaseScenario, createResumeScenario } from './fixtures/scenarioFac
 import type { BookingScenario } from './fixtures/types';
 import { freezeDate } from './fixtures/visual';
 import { WizardPage } from './pages/wizardPage';
+
+// In the full run, keep runtime processes in the owning Playwright process group.
+const detached = !process.env.PLAYWRIGHT_RUN_DIR;
 
 async function reserveFrontendOrigin(): Promise<URL> {
   const server = createServer();
@@ -58,8 +62,8 @@ async function startFrontendRuntime(
     try {
       if (child?.pid && child.exitCode === null && child.signalCode === null) {
         const exited = once(child, 'close');
-        // pnpm launches Vite through a shell; stop its children before removing the fixture.
-        process.kill(-child.pid, 'SIGTERM');
+        if (detached) process.kill(-child.pid, 'SIGTERM');
+        else child.kill('SIGTERM');
         await exited;
       }
     } finally {
@@ -110,9 +114,10 @@ async function startNodeArtifact(
     const shutdownTimeout_s = 1;
     return spawn('sh', ['docker-startup.sh'], {
       cwd: directory,
-      detached: true,
+      detached,
       env: {
         PATH: process.env.PATH,
+        KJG_FULL_SUITE_JOB: process.env.KJG_FULL_SUITE_JOB,
         NODE_ENV: 'production',
         HOST: frontend.hostname,
         PORT: frontend.port,
@@ -145,7 +150,14 @@ async function startViteDevelopment(
     ]) {
       await cp(path, join(directory, path), { recursive: true });
     }
-    await symlink(resolve('node_modules'), join(directory, 'node_modules'), 'dir');
+    const installedModules = resolve('node_modules');
+    const fixtureModules = join(directory, 'node_modules');
+    await mkdir(fixtureModules);
+    // Keep Vite's optimizer and config-loader caches in the disposable checkout.
+    for (const name of await readdir(installedModules)) {
+      if (!name.startsWith('.'))
+        await symlink(join(installedModules, name), join(fixtureModules, name));
+    }
     await writeFile(
       join(directory, '.env.local'),
       [
@@ -155,13 +167,21 @@ async function startViteDevelopment(
         `INTERNAL_API_BASE_URL=${privateApiOrigin}`,
       ].join('\n'),
     );
+    const vite = join(
+      createRequire(import.meta.url).resolve('vite/package.json'),
+      '../bin/vite.js',
+    );
     return spawn(
-      'pnpm',
-      ['dev', '--host', frontend.hostname, '--port', frontend.port, '--strictPort'],
+      process.execPath,
+      [vite, '--host', frontend.hostname, '--port', frontend.port, '--strictPort'],
       {
         cwd: directory,
-        detached: true,
-        env: { PATH: process.env.PATH, NODE_ENV: 'development' },
+        detached,
+        env: {
+          PATH: process.env.PATH,
+          KJG_FULL_SUITE_JOB: process.env.KJG_FULL_SUITE_JOB,
+          NODE_ENV: 'development',
+        },
         stdio: 'pipe',
       },
     );

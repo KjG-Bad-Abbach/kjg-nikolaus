@@ -19,7 +19,7 @@
     "test:e2e:fast": "playwright test --project=chromium",
     "test": "pnpm test:unit && pnpm test:e2e",
     "test:fast": "pnpm test:unit && pnpm test:e2e:fast",
-    "ci": "pnpm format && pnpm lint && pnpm check && pnpm build && pnpm test",
+    "ci": "node ../scripts/test-full.mjs frontend",
     "ci:fast": "pnpm format && pnpm lint && pnpm check && pnpm build && pnpm test:fast",
     "storybook": "storybook dev -p 6006 --no-open",
     "build-storybook": "storybook build"

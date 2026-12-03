@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   childEnvironment,
   copySources,
@@ -270,6 +271,25 @@ for (const [name, stage, replacement, expectedError] of [
     }
   });
 
+async function assertDescendantStopped(pid) {
+  // SIGKILL delivery does not wait for the descendant to exit.
+  const timeout_ms = 1000;
+  const interval_ms = 10;
+  const deadline_ms = performance.now() + timeout_ms;
+  while (true) {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch((error) => {
+      if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+      return null;
+    });
+    if (stat === null) return;
+    const state = stat.split(' ')[2];
+    if (state === 'Z') return;
+    if (performance.now() >= deadline_ms)
+      assert.equal(state, 'Z', 'Descendant must not remain running');
+    await delay(interval_ms);
+  }
+}
+
 for (const exitedLeader of [false, true])
   test(`stopChildren_${exitedLeader ? 'exitedLeaderResistantDescendant' : 'ownedProcessGroup'}_Expect_DescendantsStoppedAndOtherProcessAlive`, async (t) => {
     // Arrange
@@ -294,9 +314,9 @@ for (const exitedLeader of [false, true])
       { detached: true },
     );
     t.after(() => stopChildren([owned]));
-    const [output] = await once(owned.stdout, 'data');
+    const leaderExit = exitedLeader ? once(owned, 'exit') : undefined;
+    const [[output]] = await Promise.all([once(owned.stdout, 'data'), leaderExit]);
     const descendantPid = Number(output.toString().trim());
-    if (exitedLeader) await once(owned, 'exit');
     const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
     t.after(() => other.kill());
     // Act
@@ -304,11 +324,6 @@ for (const exitedLeader of [false, true])
     // Assert
     if (exitedLeader) assert.equal(owned.exitCode, 0);
     else assert.notEqual(owned.signalCode, null);
+    await assertDescendantStopped(descendantPid);
     assert.doesNotThrow(() => process.kill(other.pid, 0));
-    try {
-      const state = await readFile(`/proc/${descendantPid}/stat`, 'utf8');
-      assert.equal(state.split(' ')[2], 'Z', 'Descendant must not remain running');
-    } catch (error) {
-      if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
-    }
   });
