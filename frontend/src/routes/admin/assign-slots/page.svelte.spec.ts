@@ -3095,6 +3095,67 @@ describe('AssignmentPage', () => {
     expect(unloadPrevented()).toBe(false);
   });
 
+  it.each([
+    ['2030-12-06T18:30:00.000Z', 'Freitag 06.12.2030 um 19:30 Uhr'],
+    [null, 'Donnerstag 05.12.2030 um 18:00 Uhr'],
+  ] as const)(
+    'AssignmentPage_LoadedEmailAppointment%s_Expect_ExistingSlotAndTeamWithExactDetails',
+    async (override, appointment) => {
+      // Arrange
+      const options = new Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: 'Europe/Berlin',
+      });
+      const data = confirmedData();
+      const booking = data.bookings[0];
+      booking.contact_person.first_name = 'Grace';
+      booking.contact_person.last_name = 'Bravo';
+      const team = { documentId: 'team-current', name: 'Current team', date: '2030-12-05' };
+      const originalSlot = {
+        ...slot,
+        documentId: 'admin-slot-1',
+        start: '2030-12-05T17:00:00.000Z',
+        end: '2030-12-05T17:30:00.000Z',
+      };
+      data.teams = [team];
+      data.timeSlots = [originalSlot];
+      booking.time_slots = [originalSlot];
+      Object.assign(booking.confirmation!, {
+        assigned_team: team,
+        assigned_time_slot: originalSlot,
+        assigned_time_slot_overwrite: override,
+        confirmation_sent: false,
+        additional_hint_text: 'Keep current membership',
+      });
+
+      // Act
+      render(AssignmentPage, { data });
+
+      // Assert
+      const cell = page.getByTestId('time-slot-cell').nth(0);
+      await expect.element(cell).toHaveAttribute('data-slot-id', originalSlot.documentId);
+      const row = cell.getByRole('group', { name: 'Grace Bravo', exact: true });
+      await expect.element(row).toHaveAttribute('data-booking-id', booking.documentId);
+      await expect
+        .element(row.getByRole('combobox', { name: 'Team: Grace Bravo', exact: true }))
+        .toHaveValue(team.documentId);
+      await expect.element(row.getByTestId('effective-appointment')).not.toBeInTheDocument();
+
+      // Act
+      await row.getByRole('button', { name: 'Details: Grace Bravo', exact: true }).click();
+
+      // Assert
+      const details = page.getByTestId('booking-details');
+      await expect.element(details).toBeVisible();
+      const summary = details.getByTestId('effective-appointment').element();
+      expect(summary.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        `Termin: ${appointment} · Team: Current team (2030-12-05)`,
+      );
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([true, false])(
     'AssignmentPage_TimeAcknowledgmentCatalogContainsTeam%s_Expect_AuthoritativeTeamReplacementWithoutMembershipReplay',
     async (catalogContainsTeam) => {

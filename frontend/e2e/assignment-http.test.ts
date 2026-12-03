@@ -70,6 +70,7 @@ async function postAction(
     | 'saveAssignment'
     | 'refreshAssignment'
     | 'saveCustomization'
+    | 'previewEmail'
     | 'createTeam'
     | 'renameTeam'
     | 'deleteTeam',
@@ -79,7 +80,8 @@ async function postAction(
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
   // Playwright's multipart encoder skips empty strings, but the browser sends them to clear fields.
   const body = new Response(form);
-  const path = action === 'saveCustomization' ? emailPath : assignmentPath;
+  const path =
+    action === 'saveCustomization' || action === 'previewEmail' ? emailPath : assignmentPath;
   return request.post(`${path}?/${action}`, {
     headers: {
       Accept: 'application/json',
@@ -901,37 +903,215 @@ test('email customization rereads rejected, held and acknowledged field-only wri
   ).toEqual([]);
 });
 
-test('email customization acknowledges a reassign without rereading bookings', async ({
+test('email customization persists both bookings through canonical preview without rereading bookings', async ({
   request,
   baseURL,
 }) => {
   // Arrange
   const origin = new URL(baseURL!).origin;
   const scenario = assignedScenario(0, editedTime);
-  const [, grace] = scenario.bookings;
+  const [, grace, , zoe] = scenario.bookings;
+  const original = grace.confirmation!;
+  original.assigned_time_slot_overwrite = null;
   const slot = scenario.timeSlots[1];
   await signIn(request, origin, scenario);
   const before = await readAdminData(request, emailPath);
-  expectLoadedConfirmation(before, grace.confirmation!, bookingId);
-  await saveAssignment(request, origin, { timeSlotId: slot.documentId });
-  const reassigned = await controlAdminBackend({ action: 'snapshot' });
-  const patch = { assigned_time_slot_overwrite: editedTime };
-  const expected = { ...reassigned.bookings[1].confirmation!, ...patch };
+  expectLoadedConfirmation(before, original, bookingId);
+  const slotPatch = { assigned_time_slot: slot.documentId };
+  const overwritePatch = { assigned_time_slot_overwrite: editedTime };
+  const otherPatch = { additional_hint_text: 'Independent booking hint' };
+  const hintPatch = { additional_hint_text: 'Private unsaved hint\nSecond line' };
+  const overwriteSaved = { ...original, assigned_time_slot: slot, ...overwritePatch };
+  const otherSaved = { ...freshConfirmation(zoe, null), ...otherPatch };
+  const saved = { ...overwriteSaved, ...hintPatch };
+  const expectedWrites = [
+    { booking: bookingId, patch: slotPatch },
+    { booking: bookingId, patch: overwritePatch },
+    { booking: zoe.documentId, patch: otherPatch },
+    { booking: bookingId, patch: hintPatch },
+  ];
 
   // Act
-  const response = await postCustomization(request, origin, before.snapshot, bookingId, patch);
+  await saveAssignment(request, origin, { timeSlotId: slot.documentId });
+  const response = await commitWithAssignmentHeld(
+    () => postCustomization(request, origin, before.snapshot, bookingId, overwritePatch),
+    async () => {
+      await expectCustomizationAck(
+        await postCustomization(request, origin, before.snapshot, zoe.documentId, otherPatch),
+        zoe.documentId,
+        otherSaved,
+      );
+      // Assert
+      const held = await controlAdminBackend({ action: 'snapshot' });
+      expect(held.heldAssignments).toBe(1);
+      expect(held.bookings[1].confirmation).toEqual(overwriteSaved);
+      expect(held.bookings[3].confirmation).toEqual(otherSaved);
+      expectWrites(held, expectedWrites.slice(0, 3));
+    },
+  );
+  await expectCustomizationAck(response, bookingId, overwriteSaved);
+
+  // Act
+  await expectCustomizationAck(
+    await postCustomization(request, origin, before.snapshot, bookingId, hintPatch),
+    bookingId,
+    saved,
+  );
+  const preview = { bookingId, customization: {}, timeZone: scenario.config.time_zone };
+  await expectAction(
+    await postAction(request, origin, 'previewEmail', {
+      ...preview,
+      customization: JSON.stringify(preview.customization),
+    }),
+    'success',
+    200,
+    scenario.previews[bookingId],
+  );
 
   // Assert
-  expect(expected.assigned_time_slot).toEqual(slot);
-  await expectCustomizationAck(response, bookingId, expected);
-  const acknowledged = await controlAdminBackend({ action: 'snapshot' });
-  expect(acknowledged.requests.slice(reassigned.requests.length)).not.toContainEqual(
-    expect.objectContaining({ path: '/api/bookings' }),
-  );
+  const previewed = await controlAdminBackend({ action: 'snapshot' });
+  expectWrites(previewed, expectedWrites);
+  expect(previewed.bookings[1].confirmation).toEqual(saved);
+  expect(previewed.bookings[3].confirmation).toEqual(otherSaved);
+  const bookingReads = (snapshot: AdminSnapshot) =>
+    snapshot.requests.filter(({ path }) => path === '/api/bookings');
+  expect(bookingReads(previewed)).toEqual(bookingReads(before.snapshot));
+  expect(
+    previewed.requests
+      .filter(({ path }) => path === previewPath)
+      .map(({ method, status, body }) => ({
+        method,
+        status,
+        body,
+      })),
+  ).toEqual([{ method: 'POST', status: 200, body: preview }]);
+  expect(previewed.requests.filter(({ path }) => path === sendPath)).toEqual([]);
+
+  // Act
   const read = await readAdminData(request, emailPath);
-  expectLoadedConfirmation(read, expected, bookingId);
-  expectWrites(read.snapshot, graceWrites([{ assigned_time_slot: slot.documentId }, patch]));
+
+  // Assert
+  expectLoadedConfirmation(read, saved, bookingId);
+  expectLoadedConfirmation(read, otherSaved, zoe.documentId);
 });
+
+for (const { variant, initialOverride, savedOverride } of [
+  {
+    variant: 'timestamp',
+    initialOverride: '2030-12-05T18:30:00.000Z',
+    savedOverride: '2030-12-06T18:30:00.000Z',
+  },
+  { variant: 'clear', initialOverride: '2030-12-05T16:00:00.000Z', savedOverride: null },
+]) {
+  test(`fresh ${variant} email customization persists exactly three writes through both rereads`, async ({
+    request,
+    baseURL,
+  }) => {
+    // Arrange
+    const origin = new URL(baseURL!).origin;
+    const scenario = editableScenario();
+    const team = { id: 1101, documentId: 'team-current', name: 'Current team', date: teamDate };
+    const original: Confirmation = {
+      id: 902,
+      documentId: 'admin-confirmation-grace',
+      assigned_time_slot: scenario.timeSlots[0],
+      assigned_team: team,
+      confirmation_sent: false,
+      assigned_time_slot_overwrite: initialOverride,
+      additional_hint_text: null,
+    };
+    scenario.teams = [team];
+    scenario.bookings[1].confirmation = original;
+    const blocker = scenario.bookings[2];
+    if (savedOverride === null) {
+      blocker.confirmation = {
+        ...original,
+        id: 903,
+        documentId: 'admin-confirmation-linus',
+        assigned_time_slot: scenario.timeSlots[1],
+        assigned_time_slot_overwrite: '2030-12-05T17:15:00.000Z',
+      };
+    }
+    await signIn(request, origin, scenario);
+    const loaded = await readAdminData(request, emailPath);
+    expectLoadedConfirmation(loaded, original, bookingId);
+    if (savedOverride === null) {
+      expectLoadedConfirmation(loaded, blocker.confirmation, blocker.documentId);
+      expect(loaded.data).toContainEqual(
+        expect.objectContaining({
+          bookings: expect.arrayContaining([
+            expect.objectContaining({
+              documentId: blocker.documentId,
+              contact_person: expect.objectContaining({
+                first_name: 'Linus',
+                last_name: 'Charlie',
+              }),
+            }),
+          ]),
+        }),
+      );
+    }
+    const hint = { additional_hint_text: 'Keep current membership' };
+    const sameDay = { assigned_time_slot_overwrite: '2030-12-04T23:30:00.000Z' };
+    const finalPatch = { assigned_time_slot_overwrite: savedOverride };
+
+    // Act
+    const withHint = { ...original, ...hint };
+    await expectCustomizationAck(
+      await postCustomization(request, origin, loaded.snapshot, bookingId, hint),
+      bookingId,
+      withHint,
+    );
+    const sameDaySaved = { ...withHint, ...sameDay };
+    await expectCustomizationAck(
+      await postCustomization(request, origin, loaded.snapshot, bookingId, sameDay),
+      bookingId,
+      sameDaySaved,
+    );
+
+    // Assert
+    const sameDaySnapshot = await controlAdminBackend({ action: 'snapshot' });
+    expect(sameDaySnapshot.bookings[1].confirmation).toEqual(sameDaySaved);
+    expectWrites(sameDaySnapshot, graceWrites([hint, sameDay]));
+
+    // Act
+    const saved = { ...sameDaySaved, ...finalPatch };
+    await expectCustomizationAck(
+      await postCustomization(request, origin, loaded.snapshot, bookingId, finalPatch),
+      bookingId,
+      saved,
+    );
+    const acknowledged = await controlAdminBackend({ action: 'snapshot' });
+    const email = await readAdminData(request, emailPath);
+    const assignment = await readAdminData(request, assignmentPath);
+
+    // Assert
+    expect(acknowledged.bookings[1].confirmation).toEqual(saved);
+    expectLoadedConfirmation(email, saved, bookingId);
+    expectLoadedConfirmation(assignment, saved, bookingId);
+    for (const read of [loaded, email, assignment]) {
+      expect(
+        read.requests
+          .filter(({ path }) => path === '/api/bookings')
+          .map(({ method, query, status }) => [
+            method,
+            new URLSearchParams(query).get('pagination[page]'),
+            status,
+          ]),
+      ).toEqual([
+        ['GET', '1', 200],
+        ['GET', '2', 200],
+      ]);
+    }
+    expect(acknowledged.requests.slice(loaded.snapshot.requests.length)).not.toContainEqual(
+      expect.objectContaining({ path: '/api/bookings' }),
+    );
+    expectWrites(assignment.snapshot, graceWrites([hint, sameDay, finalPatch]));
+    expect(
+      assignment.snapshot.requests.filter(({ path }) => path === previewPath || path === sendPath),
+    ).toEqual([]);
+  });
+}
 
 test('sent team-day email customization writes only the appointment and clears sent on reread', async ({
   request,
@@ -1120,7 +1300,7 @@ function capacityScenario(capacities: [number, number, number]): AdminScenario {
 
 function freshConfirmation(
   booking: AdminScenario['bookings'][number],
-  slot: AdminScenario['timeSlots'][number],
+  slot: Confirmation['assigned_time_slot'],
 ): Confirmation {
   return {
     id: 1000 + booking.id,
