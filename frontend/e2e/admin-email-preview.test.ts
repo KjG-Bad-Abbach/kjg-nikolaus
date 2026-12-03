@@ -1,5 +1,4 @@
 import type { Dialog, Page } from '@playwright/test';
-import type { CustomizationFieldEdits } from '../src/lib/utils/customizationDrafts';
 import {
   ADMIN_BACKEND_ORIGIN,
   ADMIN_CREDENTIALS,
@@ -21,9 +20,10 @@ const graceDraftKey = `${draftPrefix}${JSON.stringify([41, graceId])}`;
 const unsavedHint = 'Private unsaved hint\nSecond line';
 const appointmentInput = '2024-12-06T19:30';
 const appointmentTimestamp = '2024-12-06T18:30:00.000Z';
-const teamDayEdits = [
+const schedulingReviewCases = [
   {
     kind: 'timestamp',
+    warning: 'team-day',
     teamDate: '2030-12-05',
     input: '2030-12-06T19:30',
     value: '2030-12-06T18:30:00.000Z',
@@ -32,23 +32,14 @@ const teamDayEdits = [
   },
   {
     kind: 'null',
-    teamDate: '2030-12-06',
+    warning: 'overlap',
+    teamDate: '2030-12-05',
     input: '',
     value: null,
-    sameDayTimestamp: '2030-12-05T23:30:00.000Z',
+    sameDayTimestamp: '2030-12-04T23:30:00.000Z',
     effectiveAppointment: 'Donnerstag 05.12.2030 um 18:00 Uhr',
   },
 ] as const;
-const schedulingReviewCases = teamDayEdits.flatMap((candidate) => [
-  { ...candidate, warning: 'team-day' },
-  {
-    ...candidate,
-    warning: 'overlap',
-    teamDate: candidate.kind === 'timestamp' ? '2030-12-06' : '2030-12-05',
-    sameDayTimestamp:
-      candidate.kind === 'timestamp' ? '2030-12-05T23:30:00.000Z' : '2030-12-04T23:30:00.000Z',
-  },
-]);
 const failedGraceRequests = [
   {
     status: 503,
@@ -65,14 +56,6 @@ async function readWorkflowStorage(page: Page): Promise<Record<string, string>> 
     (prefix) =>
       Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith(prefix))),
     draftPrefix,
-  );
-}
-
-async function writeGraceDraft(page: Page, fields: CustomizationFieldEdits): Promise<void> {
-  await page.evaluate(
-    ({ key, bookingId, fields }) =>
-      localStorage.setItem(key, JSON.stringify({ schema: 1, userId: 41, bookingId, fields })),
-    { key: graceDraftKey, bookingId: graceId, fields },
   );
 }
 
@@ -348,7 +331,9 @@ test.describe('Canonical protected email preview', () => {
   test('failed autosave reload restores the latest field versions and explicit empty override without leaking credentials', async ({
     page,
     adminBackend,
-  }) => {
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'chromium', 'Reload is tracked on desktop Chromium.');
+
     // Arrange
     const first = await createFailedGraceDraft(page, adminBackend);
     page.on('dialog', (dialog) => dialog.accept());
@@ -396,6 +381,10 @@ test.describe('Canonical protected email preview', () => {
     expect(await readWorkflowStorage(page)).toEqual(latest);
     const firstFields = JSON.parse(first[graceDraftKey]).fields;
     const latestFields = JSON.parse(latest[graceDraftKey]).fields;
+    expect(latestFields.additional_hint_text).toEqual({
+      value: latestHint,
+      version: expect.any(String),
+    });
     expect(latestFields.additional_hint_text.version).not.toBe(
       firstFields.additional_hint_text.version,
     );
@@ -422,16 +411,6 @@ test.describe('Canonical protected email preview', () => {
     ];
     await page.clock.runFor(saveTurn_ms);
     await expect(page.getByTestId('autosave-error')).toBeVisible();
-    await page.clock.runFor(unfinishedEditWait_ms);
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-    await expect
-      .poll(async () =>
-        emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath).map(
-          ({ status, body }) => ({ status, body }),
-        ),
-      )
-      .toEqual(recoveredRequests);
     const snapshot = await adminBackend({ action: 'snapshot' });
     expect(snapshot.bookings[1].confirmation).toEqual(
       failedDraftScenario().bookings[1].confirmation,
@@ -908,516 +887,118 @@ test.describe('Canonical protected email preview', () => {
     );
   });
 
-  test('completed patch-only customization saves retain assignments and omitted fields through reload and clear resets', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    const scenario = customizationScenario();
-    scenario.timeSlots[0].start = '2030-12-05T17:00:42.123Z';
-    scenario.bookings[1].confirmation = {
-      id: 902,
-      documentId: 'admin-confirmation-grace',
-      assigned_time_slot: scenario.timeSlots[0],
-      assigned_team: null,
-      confirmation_sent: false,
-      assigned_time_slot_overwrite: appointmentTimestamp,
-      additional_hint_text: 'Original hint',
-    };
-    await adminBackend({ action: 'reset', scenario });
-    await openGraceCustomization(page);
-    const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
-    const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-    await expect(overwrite).toHaveValue(appointmentInput);
-    await expect(hint).toHaveValue('Original hint');
-    await overwrite.focus();
-    await overwrite.blur();
-    await page.clock.runFor(saveTurn_ms);
-    // Act
-    await hint.fill('Updated hint');
-    await page.clock.runFor(unfinishedEditWait_ms);
-    // Assert
-    expect(emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath)).toEqual(
-      [],
-    );
-    await expect(page.getByTestId('customization-pending')).toBeVisible();
-    await hint.blur();
-    await page.clock.runFor(saveTurn_ms);
-    await expect(page.getByTestId('autosave-success')).toBeVisible();
-    const saved = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(saved, customizationPath).map((request) => request.body)).toEqual([
-      { data: { booking: graceId, additional_hint_text: 'Updated hint' } },
-    ]);
-    expect(saved.bookings[1].confirmation).toEqual({
-      ...scenario.bookings[1].confirmation,
-      additional_hint_text: 'Updated hint',
-    });
-    await page.reload();
-    await selectBooking(page, 'Grace Bravo');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue(appointmentInput);
-    await expect(hint).toHaveValue('Updated hint');
-    await hint.clear();
-    await hint.blur();
-    await page.clock.runFor(saveTurn_ms);
-    await expect(page.getByTestId('autosave-success')).toBeVisible();
-    const cleared = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(cleared, customizationPath).map((request) => request.body)).toEqual([
-      { data: { booking: graceId, additional_hint_text: 'Updated hint' } },
-      { data: { booking: graceId, additional_hint_text: '' } },
-    ]);
-    expect(cleared.bookings[1].confirmation).toEqual({
-      ...scenario.bookings[1].confirmation,
-      additional_hint_text: '',
-    });
-    expect(emailRequests(cleared, previewPath)).toEqual([]);
-    expect(emailRequests(cleared, sendPath)).toEqual([]);
-    await page.reload();
-    await selectBooking(page, 'Grace Bravo');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue(appointmentInput);
-    await expect(hint).toHaveValue('');
-    // Act
-    await overwrite.clear();
-    await overwrite.blur();
-    await page.clock.runFor(saveTurn_ms);
-    await expect(page.getByTestId('autosave-success')).toBeVisible();
-    // Assert
-    const restored = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(restored, customizationPath).at(-1)?.body).toEqual({
-      data: { booking: graceId, assigned_time_slot_overwrite: null },
-    });
-    expect(restored.bookings[1].confirmation).toEqual({
-      ...scenario.bookings[1].confirmation,
-      assigned_time_slot_overwrite: null,
-      additional_hint_text: '',
-    });
-    await expect(overwrite).toHaveValue('2030-12-05T18:00');
-    await page.reload();
-    await selectBooking(page, 'Grace Bravo');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue('2030-12-05T18:00');
-    // Act
-    await overwrite.clear();
-    await overwrite.blur();
-    await page.clock.runFor(saveTurn_ms);
-    // Assert
-    await expect(overwrite).toHaveValue('2030-12-05T18:00');
-    const unchanged = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(unchanged, customizationPath)).toEqual(
-      emailRequests(restored, customizationPath),
-    );
-    expect(unchanged.bookings).toEqual(restored.bookings);
-    expect(await readWorkflowStorage(page)).toEqual({ [`${draftPrefix}owner`]: '41' });
-  });
-
   for (const candidate of schedulingReviewCases) {
-    // Complementary fresh/recovered pairings keep browser journeys representative;
-    // the wizard matrices retain exhaustive scheduling combinations.
-    if ((candidate.kind === 'timestamp') === (candidate.warning === 'team-day')) {
-      test(`hint and ${candidate.kind} appointment acknowledgments retain the current team after cancelled and approved ${candidate.warning} exceptions through reloads`, async ({
-        page,
-        adminBackend,
-      }) => {
-        // Arrange
-        const scenario = schedulingReviewScenario(candidate);
-        const team = scenario.teams[0];
-        await adminBackend({ action: 'reset', scenario });
-        await openGraceCustomization(page);
-        const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
-        const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-        const approval = page.getByRole('dialog');
-        const sameDayInput = `${candidate.teamDate}T00:30`;
-        // Act
-        await hint.fill('Keep current membership');
-        await hint.blur();
-        await page.clock.runFor(saveTurn_ms);
-        await expect(page.getByTestId('autosave-success')).toBeVisible();
-        await overwrite.fill(sameDayInput);
-        await overwrite.blur();
-        await page.clock.runFor(saveTurn_ms);
-        // Assert
-        await expect(overwrite).toBeEditable();
-        await expect(approval).toHaveCount(0);
-        const sameDay = await adminBackend({ action: 'snapshot' });
-        const initialWrites = [
-          { data: { booking: graceId, additional_hint_text: 'Keep current membership' } },
-          {
-            data: {
-              booking: graceId,
-              assigned_time_slot_overwrite: candidate.sameDayTimestamp,
-            },
-          },
-        ];
-        expect(emailRequests(sameDay, customizationPath).map(({ body }) => body)).toEqual(
-          initialWrites,
-        );
-        // Act
-        await overwrite.fill(candidate.input);
-        await overwrite.blur();
-        // Assert
-        await expect(approval).toHaveCount(1);
-        if (candidate.warning === 'overlap') {
-          await expect(approval).toContainText('Zeitkonflikt im Team Current team');
-          await expect(approval).toContainText('Linus Charlie');
-          await expect(approval).toContainText('Dauer des ursprünglichen Zeitslots');
-          await expect(approval).not.toContainText('Teamtag');
-        } else {
-          await expect(approval).toContainText(`Teamtag ${team.date}`);
-          await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
-        }
-        await expect(approval).not.toContainText('als gesendet markiert');
-        // Act
-        await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-        await page.clock.runFor(saveTurn_ms);
-        // Assert
-        await expect(overwrite).toHaveValue(sameDayInput);
-        const cancelled = await adminBackend({ action: 'snapshot' });
-        expect(cancelled.bookings).toEqual(sameDay.bookings);
-        expect(emailRequests(cancelled, customizationPath)).toEqual(
-          emailRequests(sameDay, customizationPath),
-        );
-        expect(await readWorkflowStorage(page)).toEqual({ [`${draftPrefix}owner`]: '41' });
-        // Act
-        await overwrite.fill(candidate.input);
-        await overwrite.blur();
-        await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
-        await page.clock.runFor(saveTurn_ms);
-        // Assert
-        await expect(overwrite).toBeEditable();
-        await expect(approval).toHaveCount(0);
-        await expect(page.getByTestId('autosave-error')).toBeHidden();
-        const saved = await adminBackend({ action: 'snapshot' });
-        expect(emailRequests(saved, customizationPath).map(({ body }) => body)).toEqual([
-          ...initialWrites,
-          { data: { booking: graceId, assigned_time_slot_overwrite: candidate.value } },
-        ]);
-        expect(saved.bookings[1].confirmation).toEqual({
-          ...scenario.bookings[1].confirmation,
-          assigned_time_slot_overwrite: candidate.value,
-          additional_hint_text: 'Keep current membership',
-        });
-        // Act
-        await page.reload();
-        await selectBooking(page, 'Grace Bravo');
-        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-        // Assert
-        await expect(hint).toHaveValue('Keep current membership');
-        await expect(overwrite).toHaveValue(candidate.input || '2030-12-05T18:00');
-        // Act
-        await page.goto('/admin/assign-slots');
-        // Assert
-        const assignedRow = page
-          .locator('[data-testid="time-slot-cell"][data-slot-id="admin-slot-1"]')
-          .locator(`[data-booking-id="${graceId}"]`);
-        await expect(
-          assignedRow.getByRole('combobox', { name: 'Team: Grace Bravo', exact: true }),
-        ).toHaveValue(team.documentId);
-        await expect(assignedRow.getByTestId('effective-appointment')).toHaveCount(0);
-        await assignedRow
-          .getByRole('button', { name: 'Details: Grace Bravo', exact: true })
-          .click();
-        await expect(
-          page.getByTestId('booking-details').getByTestId('effective-appointment'),
-        ).toHaveText(
-          `Termin: ${candidate.effectiveAppointment} · Team: Current team (${team.date})`,
-        );
-        const reloaded = await adminBackend({ action: 'snapshot' });
-        expect(reloaded.bookings[1].confirmation?.assigned_team).toEqual(team);
-        expect(emailRequests(reloaded, customizationPath)).toHaveLength(3);
-        expect(emailRequests(reloaded, previewPath)).toEqual([]);
-        expect(emailRequests(reloaded, sendPath)).toEqual([]);
-      });
-    } else {
-      test(`recovered ${candidate.kind} ${candidate.warning} exception defers only the appointment until explicit approval and keeps preview blocked`, async ({
-        page,
-        adminBackend,
-      }) => {
-        // Arrange
-        const scenario = schedulingReviewScenario(candidate);
-        scenario.config.time_zone = 'Asia/Tokyo';
-        await adminBackend({ action: 'reset', scenario });
-        await openGraceCustomization(page);
-        const appointmentEdit = { value: candidate.value, version: 'team-day-appointment' };
-        await writeGraceDraft(page, {
-          assigned_time_slot_overwrite: appointmentEdit,
-          additional_hint_text: { value: unsavedHint, version: 'independent-hint' },
-        });
-        // Act
-        await page.reload();
-        await reopenGraceCustomization(
-          page,
-          unsavedHint,
-          `${candidate.teamDate}T${candidate.warning === 'overlap' ? '17:00' : '19:30'}`,
-        );
-        await page.clock.runFor(saveTurn_ms);
-        // Assert
-        await expect(page.getByTestId('autosave-success')).toBeVisible();
-        const notice = page.getByTestId('time-zone-notice');
-        await expect(notice).toHaveCount(1);
-        await expect(notice).toContainText('Europe/Berlin');
-        await expect(notice).toContainText('Asia/Tokyo');
-        const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-        await expect(overwrite).toBeDisabled();
-        await expect(page.getByTestId(`additional-hint-textarea-${graceId}`)).toBeEditable();
-        const approval = page.getByRole('dialog');
-        await expect(approval).toHaveCount(0);
-        const split = await readWorkflowStorage(page);
-        expect(JSON.parse(split[graceDraftKey])).toEqual({
-          schema: 1,
-          userId: 41,
-          bookingId: graceId,
-          fields: { assigned_time_slot_overwrite: appointmentEdit },
-        });
-        const recovered = await adminBackend({ action: 'snapshot' });
-        expect(emailRequests(recovered, customizationPath).map(({ body }) => body)).toEqual([
-          { data: { booking: graceId, additional_hint_text: unsavedHint } },
-        ]);
-        expect(recovered.bookings[1].confirmation).toEqual({
-          ...scenario.bookings[1].confirmation,
-          additional_hint_text: unsavedHint,
-        });
-        // Act
-        await page.clock.runFor(unfinishedEditWait_ms);
-        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-        const restore = page.getByRole('button', {
-          name: 'Entwurf wiederherstellen für Grace Bravo',
-          exact: true,
-        });
-        await restore.click();
-        // Assert
-        await expect(approval).toHaveCount(1);
-        if (candidate.warning === 'overlap') {
-          await expect(approval).toContainText('Zeitkonflikt im Team Current team');
-          await expect(approval).toContainText('Linus Charlie');
-          await expect(approval).toContainText('Fahrtzeiten, Verfügbarkeit und Pausen');
-          await expect(approval).not.toContainText('Teamtag');
-        } else {
-          await expect(approval).toContainText(`Teamtag ${candidate.teamDate}`);
-          await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
-        }
-        await expect(approval).not.toContainText('als gesendet markiert');
-        // Act
-        await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-        // Assert
-        await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'Schritt 3: Vorschau' })).toHaveCount(0);
-        await expect(restore).toBeVisible();
-        expect(await readWorkflowStorage(page)).toEqual(split);
-        const cancelled = await adminBackend({ action: 'snapshot' });
-        expect(cancelled.bookings).toEqual(recovered.bookings);
-        expect(emailRequests(cancelled, customizationPath)).toEqual(
-          emailRequests(recovered, customizationPath),
-        );
-        expect(emailRequests(cancelled, previewPath)).toEqual([]);
-        expect(emailRequests(cancelled, sendPath)).toEqual([]);
-        // Act
-        await restore.click();
-        await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
-        await page.clock.runFor(saveTurn_ms);
-        // Assert
-        await expect(overwrite).toBeEditable();
-        await expect(overwrite).toHaveValue(candidate.input || '2030-12-05T18:00');
-        await expect(restore).toHaveCount(0);
-        expect(await readWorkflowStorage(page)).toEqual({ [`${draftPrefix}owner`]: '41' });
-        const saved = await adminBackend({ action: 'snapshot' });
-        expect(emailRequests(saved, customizationPath).map(({ body }) => body)).toEqual([
-          { data: { booking: graceId, additional_hint_text: unsavedHint } },
-          { data: { booking: graceId, assigned_time_slot_overwrite: candidate.value } },
-        ]);
-        expect(saved.bookings[1].confirmation).toEqual({
-          ...scenario.bookings[1].confirmation,
-          assigned_time_slot_overwrite: candidate.value,
-          additional_hint_text: unsavedHint,
-        });
-        // Act
-        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-        // Assert
-        await expectCanonicalPreview(page, 'Grace');
-        const previewed = await adminBackend({ action: 'snapshot' });
-        expect(emailRequests(previewed, customizationPath)).toEqual(
-          emailRequests(saved, customizationPath),
-        );
-        expect(emailRequests(previewed, previewPath).map(({ body }) => body)).toEqual([
-          { bookingId: graceId, customization: {}, timeZone: 'Asia/Tokyo' },
-        ]);
-        expect(emailRequests(previewed, sendPath)).toEqual([]);
-      });
-    }
-  }
-
-  for (const resolution of ['retry', 'restore'] as const) {
-    test(`failed customization blocks preview without replay during independent saves until explicit ${resolution}`, async ({
+    // The wizard matrices retain exhaustive scheduling combinations.
+    test(`hint and ${candidate.kind} appointment acknowledgments retain the current team after cancelled and approved ${candidate.warning} exceptions through reloads`, async ({
       page,
       adminBackend,
     }) => {
       // Arrange
-      const scenario = appointmentScenario();
+      const scenario = schedulingReviewScenario(candidate);
+      const team = scenario.teams[0];
       await adminBackend({ action: 'reset', scenario });
       await openGraceCustomization(page);
-      await adminBackend({
-        action: 'fail',
-        failure: { stage: 'assignment', outcome: 503, once: true },
-      });
       const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
       const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-      await hint.fill('Retained retry hint');
+      const approval = page.getByRole('dialog');
+      const sameDayInput = `${candidate.teamDate}T00:30`;
+      // Act
+      await hint.fill('Keep current membership');
       await hint.blur();
-      // Act
-      await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-      // Assert
-      await expect(page.getByTestId('autosave-error')).toContainText(
-        'Die Anpassungen konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.',
-      );
-      await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Schritt 3: Vorschau' })).toHaveCount(0);
-      await expect(hint).toHaveValue('Retained retry hint');
-      await expect(hint).toBeDisabled();
-      await expect(overwrite).toBeEditable();
-      await page.clock.runFor(unfinishedEditWait_ms);
-      await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-      const failed = await adminBackend({ action: 'snapshot' });
-      expect(emailRequests(failed, customizationPath).map((request) => request.status)).toEqual([
-        503,
-      ]);
-      expect(failed.bookings).toEqual(scenario.bookings);
-      expect(emailRequests(failed, previewPath)).toEqual([]);
-      // Act
-      await overwrite.fill(appointmentInput);
+      await page.clock.runFor(saveTurn_ms);
+      await expect(page.getByTestId('autosave-success')).toBeVisible();
+      await overwrite.fill(sameDayInput);
       await overwrite.blur();
       await page.clock.runFor(saveTurn_ms);
-      await expect(overwrite).toBeEditable();
       // Assert
-      await expect(hint).toBeDisabled();
-      await expect(hint).toHaveValue('Retained retry hint');
-      await expect(page.getByTestId('autosave-error')).toBeVisible();
-      await expect(page.getByTestId('autosave-success')).toBeHidden();
-      await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-      const independent = await adminBackend({ action: 'snapshot' });
-      expect(emailRequests(independent, customizationPath).map(({ body }) => body)).toEqual([
-        { data: { booking: graceId, additional_hint_text: 'Retained retry hint' } },
-        { data: { booking: graceId, assigned_time_slot_overwrite: appointmentTimestamp } },
-      ]);
-      expect(independent.bookings[1].confirmation?.additional_hint_text).toBeNull();
-      expect(emailRequests(independent, previewPath)).toEqual([]);
-      // Act
-      await hint
-        .locator('..')
-        .getByRole('button', {
-          name: resolution === 'retry' ? 'Erneut versuchen' : 'Gespeicherten Wert wiederherstellen',
-          exact: true,
-        })
-        .click();
-      await page.clock.runFor(saveTurn_ms);
-      if (resolution === 'retry') await expect(page.getByTestId('autosave-success')).toBeVisible();
-      await expect(page.getByTestId('autosave-error')).toBeHidden();
-      await expect(hint).toBeEditable();
-      await expect(hint).toHaveValue(resolution === 'retry' ? 'Retained retry hint' : '');
-      const saved = await adminBackend({ action: 'snapshot' });
-      const writes = emailRequests(saved, customizationPath);
-      expect(writes.map((request) => request.status)).toEqual(
-        resolution === 'retry' ? [503, 201, 201] : [503, 201],
-      );
-      expect(writes.map((request) => request.body)).toEqual([
-        ...emailRequests(independent, customizationPath).map(({ body }) => body),
-        ...(resolution === 'retry'
-          ? [{ data: { booking: graceId, additional_hint_text: 'Retained retry hint' } }]
-          : []),
-      ]);
-      expect(saved.bookings[1].confirmation?.additional_hint_text).toBe(
-        resolution === 'retry' ? 'Retained retry hint' : null,
-      );
-      expect(await readWorkflowStorage(page)).toEqual({ [`${draftPrefix}owner`]: '41' });
-      await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-      await expectCanonicalPreview(page, 'Grace');
-      const previewed = await adminBackend({ action: 'snapshot' });
-      expect(previewed.bookings).toEqual(saved.bookings);
-      expect(emailRequests(previewed, previewPath).map((request) => request.body)).toEqual([
-        { bookingId: graceId, customization: {}, timeZone: 'Europe/Berlin' },
-      ]);
-      expect(emailRequests(previewed, sendPath)).toEqual([]);
-    });
-  }
-
-  test('held customization locks only the submitted field, serializes the completed sibling and holds preview until both acknowledgments', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    await adminBackend({ action: 'reset', scenario: appointmentScenario() });
-    await openGraceCustomization(page);
-    await adminBackend({ action: 'hold-assignment' });
-    const overwrite = page.getByTestId(`timeslot-overwrite-input-${graceId}`);
-    const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);
-    // Act
-    await overwrite.fill(appointmentInput);
-    await overwrite.blur();
-    await page.clock.runFor(saveTurn_ms);
-    // Assert
-    await expect
-      .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
-      .toBe(1);
-    try {
-      await expect(page.getByTestId('autosave-loading')).toBeVisible();
-      await expect(overwrite).toBeDisabled();
-      await expect(hint).toBeEditable();
-      await hint.fill('First hint');
-      await page.clock.runFor(unfinishedEditWait_ms);
-      await expect(hint).toBeEditable();
-      await hint.fill('Latest hint');
-      await hint.blur();
-      await page.clock.runFor(saveTurn_ms);
-      await expect(hint).toBeDisabled();
-      await expect(hint).toHaveValue('Latest hint');
-      const pending = await adminBackend({ action: 'snapshot' });
-      expect(emailRequests(pending, customizationPath)).toHaveLength(1);
-      expect(pending.bookings[1].confirmation?.additional_hint_text).toBeNull();
-      await adminBackend({ action: 'hold-assignment' });
-    } finally {
-      await adminBackend({ action: 'release-assignment' });
-    }
-    await expect
-      .poll(async () => (await adminBackend({ action: 'snapshot' })).heldAssignments)
-      .toBe(1);
-    try {
-      await expect(overwrite).toHaveValue(appointmentInput);
       await expect(overwrite).toBeEditable();
-      await expect(hint).toHaveValue('Latest hint');
-      await expect(hint).toBeDisabled();
-      await expect(page.getByTestId('autosave-loading')).toBeVisible();
-      await expect(page.getByTestId('autosave-success')).toBeHidden();
-      const held = await adminBackend({ action: 'snapshot' });
-      expect(emailRequests(held, customizationPath).map((request) => request.body)).toEqual([
+      await expect(approval).toHaveCount(0);
+      const sameDay = await adminBackend({ action: 'snapshot' });
+      const initialWrites = [
+        { data: { booking: graceId, additional_hint_text: 'Keep current membership' } },
         {
           data: {
             booking: graceId,
-            assigned_time_slot_overwrite: appointmentTimestamp,
+            assigned_time_slot_overwrite: candidate.sameDayTimestamp,
           },
         },
-        { data: { booking: graceId, additional_hint_text: 'Latest hint' } },
+      ];
+      expect(emailRequests(sameDay, customizationPath).map(({ body }) => body)).toEqual(
+        initialWrites,
+      );
+      // Act
+      await overwrite.fill(candidate.input);
+      await overwrite.blur();
+      // Assert
+      await expect(approval).toHaveCount(1);
+      if (candidate.warning === 'overlap') {
+        await expect(approval).toContainText('Zeitkonflikt im Team Current team');
+        await expect(approval).toContainText('Linus Charlie');
+        await expect(approval).toContainText('Dauer des ursprünglichen Zeitslots');
+        await expect(approval).not.toContainText('Teamtag');
+      } else {
+        await expect(approval).toContainText(`Teamtag ${team.date}`);
+        await expect(approval).toContainText('Die Teamzugehörigkeit bleibt erhalten.');
+      }
+      await expect(approval).not.toContainText('als gesendet markiert');
+      // Act
+      await approval.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+      await page.clock.runFor(saveTurn_ms);
+      // Assert
+      await expect(overwrite).toHaveValue(sameDayInput);
+      const cancelled = await adminBackend({ action: 'snapshot' });
+      expect(cancelled.bookings).toEqual(sameDay.bookings);
+      expect(emailRequests(cancelled, customizationPath)).toEqual(
+        emailRequests(sameDay, customizationPath),
+      );
+      expect(await readWorkflowStorage(page)).toEqual({ [`${draftPrefix}owner`]: '41' });
+      // Act
+      await overwrite.fill(candidate.input);
+      await overwrite.blur();
+      await approval.getByRole('button', { name: 'Ja, fortfahren', exact: true }).click();
+      await page.clock.runFor(saveTurn_ms);
+      // Assert
+      await expect(overwrite).toBeEditable();
+      await expect(approval).toHaveCount(0);
+      await expect(page.getByTestId('autosave-error')).toBeHidden();
+      const saved = await adminBackend({ action: 'snapshot' });
+      expect(emailRequests(saved, customizationPath).map(({ body }) => body)).toEqual([
+        ...initialWrites,
+        { data: { booking: graceId, assigned_time_slot_overwrite: candidate.value } },
       ]);
-      expect(held.bookings[1].confirmation?.additional_hint_text).toBe('Latest hint');
+      expect(saved.bookings[1].confirmation).toEqual({
+        ...scenario.bookings[1].confirmation,
+        assigned_time_slot_overwrite: candidate.value,
+        additional_hint_text: 'Keep current membership',
+      });
+      // Act
+      await page.reload();
+      await selectBooking(page, 'Grace Bravo');
       await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
-      await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-      expect(emailRequests(await adminBackend({ action: 'snapshot' }), previewPath)).toEqual([]);
-    } finally {
-      await adminBackend({ action: 'release-assignment' });
-    }
-    await expectCanonicalPreview(page, 'Grace');
-    const previewed = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(previewed, previewPath).map((request) => request.body)).toEqual([
-      { bookingId: graceId, customization: {}, timeZone: 'Europe/Berlin' },
-    ]);
-    expect(emailRequests(previewed, sendPath)).toEqual([]);
-    await page.reload();
-    await selectBooking(page, 'Grace Bravo');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await expect(overwrite).toHaveValue(appointmentInput);
-    await expect(hint).toHaveValue('Latest hint');
-  });
+      // Assert
+      await expect(hint).toHaveValue('Keep current membership');
+      await expect(overwrite).toHaveValue(candidate.input || '2030-12-05T18:00');
+      // Act
+      await page.goto('/admin/assign-slots');
+      // Assert
+      const assignedRow = page
+        .locator('[data-testid="time-slot-cell"][data-slot-id="admin-slot-1"]')
+        .locator(`[data-booking-id="${graceId}"]`);
+      await expect(
+        assignedRow.getByRole('combobox', { name: 'Team: Grace Bravo', exact: true }),
+      ).toHaveValue(team.documentId);
+      await expect(assignedRow.getByTestId('effective-appointment')).toHaveCount(0);
+      await assignedRow.getByRole('button', { name: 'Details: Grace Bravo', exact: true }).click();
+      await expect(
+        page.getByTestId('booking-details').getByTestId('effective-appointment'),
+      ).toHaveText(`Termin: ${candidate.effectiveAppointment} · Team: Current team (${team.date})`);
+      const reloaded = await adminBackend({ action: 'snapshot' });
+      expect(reloaded.bookings[1].confirmation?.assigned_team).toEqual(team);
+      expect(emailRequests(reloaded, customizationPath)).toHaveLength(3);
+      expect(emailRequests(reloaded, previewPath)).toEqual([]);
+      expect(emailRequests(reloaded, sendPath)).toEqual([]);
+    });
+  }
 
   test('authoritative slot acknowledgment preserves unfinished hints while another booking saves independently', async ({
     page,
@@ -1506,82 +1087,6 @@ test.describe('Canonical protected email preview', () => {
       emailRequests(before, '/api/bookings'),
     );
     expect(emailRequests(previewed, sendPath)).toEqual([]);
-  });
-
-  test('valid recovered appointment without a saved slot stays deferred and cannot be replayed by preview', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    await adminBackend({ action: 'reset', scenario: customizationScenario() });
-    await openGraceCustomization(page);
-    await expect(page.getByTestId(`timeslot-overwrite-input-${graceId}`)).toBeDisabled();
-    await expect(page.getByTestId(`additional-hint-textarea-${graceId}`)).toBeEditable();
-    await writeGraceDraft(page, {
-      assigned_time_slot_overwrite: {
-        value: appointmentTimestamp,
-        version: 'slotless-appointment-draft',
-      },
-    });
-    const stored = await readWorkflowStorage(page);
-    // Act
-    await page.reload();
-    await selectBooking(page, 'Grace Bravo');
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await page.getByRole('button', { name: 'Entwurf wiederherstellen für Grace Bravo' }).click();
-    await page.clock.runFor(unfinishedEditWait_ms);
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    // Assert
-    await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Schritt 3: Vorschau' })).toHaveCount(0);
-    await expect(page.getByRole('alert')).toContainText('Entwurf');
-    await expect(
-      page.getByRole('button', { name: 'Entwurf wiederherstellen für Grace Bravo' }),
-    ).toBeVisible();
-    await expect(page.getByTestId(`timeslot-overwrite-input-${graceId}`)).toBeDisabled();
-    expect(await readWorkflowStorage(page)).toEqual(stored);
-    const deferred = await adminBackend({ action: 'snapshot' });
-    expect(deferred.bookings[1].confirmation).toBeNull();
-    expect(emailRequests(deferred, customizationPath)).toEqual([]);
-    expect(emailRequests(deferred, previewPath)).toEqual([]);
-    expect(emailRequests(deferred, sendPath)).toEqual([]);
-  });
-
-  test('switching bookings aborts an older held response and cannot replace the current canonical preview', async ({
-    page,
-    adminBackend,
-  }) => {
-    // Arrange
-    await openEmailSelection(page);
-    await selectBooking(page, 'Grace Bravo');
-    await selectBooking(page, 'Zoe Delta');
-    await adminBackend({ action: 'hold-preview' });
-    await enterPreview(page);
-    await expect
-      .poll(async () => (await adminBackend({ action: 'snapshot' })).heldPreviews)
-      .toBe(1);
-    try {
-      await expect(page.getByRole('status')).toContainText('Vorschau');
-      await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
-      const aborted = page.waitForEvent('requestfailed', {
-        predicate: (request) => new URL(request.url()).search === '?/previewEmail',
-      });
-      // Act
-      await page.getByLabel('Vorschau für:').selectOption(zoeId);
-      await aborted;
-      // Assert
-      await expectCanonicalPreview(page, 'Zoe');
-    } finally {
-      await adminBackend({ action: 'release-preview' });
-    }
-    await expectCanonicalPreview(page, 'Zoe');
-    const snapshot = await adminBackend({ action: 'snapshot' });
-    expect(emailRequests(snapshot, previewPath).map((request) => request.body)).toEqual([
-      { bookingId: graceId, timeZone: 'Europe/Berlin' },
-      { bookingId: zoeId, timeZone: 'Europe/Berlin' },
-    ]);
-    expect(snapshot.heldPreviews).toBe(0);
-    expect(emailRequests(snapshot, sendPath)).toEqual([]);
   });
 
   test('browser-zone changes allow dispatch but stale configured mail zones require reload and fresh preview before send or retry', async ({

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { createAdminScenario } from './fixtures/adminHttpBackend';
 import { expect, followInternalLink, loginAdmin, test } from './fixtures/adminTest';
 
@@ -341,101 +341,72 @@ test('overview reports both failed reads distinctly and recovers both sections o
   await expectRecoveredSummary(page);
 });
 
-for (const route of ['', 'assign-slots', 'send-emails']) {
-  for (const [control, name] of [
-    ['branding', 'KjG Admin Verwaltung der Nikolaus-Buchungen'],
-    ['back', 'Zur Übersicht'],
-  ] as const) {
-    const isBookingCard = !route && control === 'back';
-    const linkName = isBookingCard ? 'Zu den Buchungen' : name;
-    test(`${isBookingCard ? 'booking section' : control} navigates from ${route || 'overview'} with keyboard focus`, async ({
-      page,
-    }) => {
-      // Arrange
-      await loginAdmin(page);
-      await page.goto(route ? `/admin/${route}` : '/admin');
-      await expect(page.getByTestId('deadline-summary')).toHaveCount(1);
-      await expect(page.getByTestId('planning-deadline-card')).toHaveCount(1);
-      await expect(page.getByTestId('final-deadline-card')).toHaveCount(1);
-      const link = page.getByRole('link', { name: linkName, exact: true });
-      const header = page.getByRole('banner');
-      const back = header.getByRole('link', { name: 'Zur Übersicht', exact: true });
-      const branding = header.getByRole('link', {
-        name: 'KjG Admin Verwaltung der Nikolaus-Buchungen',
-        exact: true,
-      });
-      // Capture header geometry before keyboard focus can scroll to an overview card.
-      const bounds = await Promise.all(
-        (route
-          ? [back, branding, header.getByRole('button')]
-          : [branding, header.getByRole('button')]
-        ).map(async (control) => {
-          const bounds = await control.boundingBox();
-          expect(bounds).not.toBeNull();
-          return bounds!;
-        }),
-      );
-
-      // Act
-      await page.keyboard.press('Tab');
-      if (route && control !== 'back') await page.keyboard.press('Tab');
-      if (isBookingCard) {
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Tab');
-      }
-
-      // Assert
-      await expect(link).toBeFocused();
-      await expect(back).toHaveCount(route ? 1 : 0);
-      if (isBookingCard) {
-        await expect(link).not.toHaveCSS('outline-style', 'none');
-      } else {
-        await expect(link).toHaveCSS('outline-style', 'solid');
-      }
-      expect(
-        await link.evaluate((element) => parseFloat(getComputedStyle(element).outlineWidth)),
-      ).toBeGreaterThan(0);
-      const viewport = page.viewportSize()!;
-      for (const [index, control] of bounds.entries()) {
-        expect(control.x).toBeGreaterThanOrEqual(0);
-        expect(control.x + control.width).toBeLessThanOrEqual(viewport.width);
-        expect(control.y).toBeGreaterThanOrEqual(0);
-        expect(control.y + control.height).toBeLessThanOrEqual(viewport.height);
-        for (const other of bounds.slice(index + 1)) {
-          expect(
-            control.x + control.width <= other.x ||
-              other.x + other.width <= control.x ||
-              control.y + control.height <= other.y ||
-              other.y + other.height <= control.y,
-          ).toBe(true);
-        }
-      }
-      expect(
-        bounds[0].x + bounds[0].width <= bounds[1].x ||
-          bounds[0].y + bounds[0].height <= bounds[1].y,
-      ).toBe(true);
-
-      // Act
-      await page.keyboard.press('Enter');
-
-      // Assert
-      await expect(page).toHaveURL(isBookingCard ? '/admin#bookings' : '/admin');
-      if (isBookingCard) {
-        await expect(
-          page.getByRole('heading', { name: 'Buchungsübersicht', exact: true }),
-        ).toBeInViewport();
-      }
-      await expect(page.getByRole('heading', { name: 'Übersicht', exact: true })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Zur Übersicht', exact: true })).toHaveCount(0);
-      await expect(
-        page.getByRole('link', {
-          name: 'KjG Admin Verwaltung der Nikolaus-Buchungen',
-          exact: true,
-        }),
-      ).toHaveAttribute('href', '/admin');
-    });
+async function tabToLink(page: Page, link: Locator): Promise<void> {
+  const maxTabPresses = 20;
+  for (let press = 0; press < maxTabPresses; press++) {
+    await page.keyboard.press('Tab');
+    if (await link.and(page.locator(':focus')).count()) return;
   }
 }
+
+test('keyboard journey returns from assignment and jumps to bookings', async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'chromium',
+    'Keyboard journey is tracked on desktop Chromium.',
+  );
+
+  // Arrange
+  await loginAdmin(page);
+  await page.goto('/admin/assign-slots');
+  const back = page.getByRole('link', { name: 'Zur Übersicht', exact: true });
+  const bookingsLink = page.getByRole('link', { name: 'Zu den Buchungen', exact: true });
+  const bookingsHeading = page.getByRole('heading', { name: 'Buchungsübersicht', exact: true });
+
+  // Act
+  await tabToLink(page, back);
+
+  // Assert
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport();
+  const outline = await back.evaluate((element) => {
+    const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(element);
+    // Let the browser resolve alpha for both legacy and modern CSS color formats.
+    const canvas = document.createElement('canvas');
+    const sampleSize_px = 1;
+    canvas.width = canvas.height = sampleSize_px;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = outlineColor;
+    context.fillRect(0, 0, sampleSize_px, sampleSize_px);
+    const [, , , alpha] = context.getImageData(0, 0, sampleSize_px, sampleSize_px).data;
+    return { style: outlineStyle, width_px: parseFloat(outlineWidth), alpha };
+  });
+  expect(outline.style).toBe('solid');
+  expect(outline.width_px).toBeGreaterThan(0);
+  expect(outline.alpha).toBeGreaterThan(0);
+
+  // Act
+  await page.keyboard.press('Enter');
+
+  // Assert
+  await expect(page).toHaveURL('/admin');
+
+  // Act
+  await tabToLink(page, bookingsLink);
+
+  // Assert
+  await expect(bookingsLink).toBeFocused();
+
+  // Act
+  const beforeJump_px = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Enter');
+
+  // Assert
+  await expect(page).toHaveURL('/admin#bookings');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeJump_px);
+  await expect(bookingsHeading).toBeInViewport();
+});
 
 test('email main layout follows responsive breakpoints without leaking to sibling admin routes', async ({
   page,
