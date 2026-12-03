@@ -6,7 +6,7 @@ WORKDIR /app
 
 # Install pnpm globally
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.24.0
+ARG PNPM_VERSION=12.25.1
 RUN npm install -g pnpm@"${PNPM_VERSION}"
 
 # Copy package files
