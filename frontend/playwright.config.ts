@@ -1,6 +1,10 @@
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import { projectDevices } from './playwright.projects.mjs';
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL?.trim() || 'http://127.0.0.1:4173';
+const runDir = process.env.PLAYWRIGHT_RUN_DIR;
+const reportDir = runDir ? join(runDir, 'playwright-report') : 'playwright-report';
 const isCI = !!process.env.CI;
 const headed = !!process.env.PLAYWRIGHT_HEADED;
 const assignmentHttp = '**/assignment-http.test.ts';
@@ -17,12 +21,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: isCI,
   retries: isCI ? 2 : 0,
-  // Serialize native validation popovers so browser focus cannot destabilize screenshots.
+  // Serialize native validation popovers within each browser process.
   workers: 1,
   reporter: [
     ['list'],
-    ['html', { open: 'never', outputFolder: 'playwright-report' }],
-    ['junit', { outputFile: 'playwright-report/junit/results.xml' }],
+    ['html', { open: 'never', outputFolder: reportDir }],
+    ['junit', { outputFile: join(reportDir, 'junit/results.xml') }],
   ],
   use: {
     baseURL,
@@ -34,49 +38,26 @@ export default defineConfig({
     navigationTimeout: 20_000,
     viewport: { width: 1440, height: 900 },
   },
-  outputDir: 'test-results',
-  projects: [
-    {
-      name: 'chromium',
-      testIgnore: assignmentHttp,
-      use: {
-        ...devices['Desktop Chrome'],
-        baseURL,
+  outputDir: runDir ? join(runDir, 'test-results') : 'test-results',
+  projects: Object.entries(projectDevices).map(([name, device]) =>
+    device === null
+      ? { name, testMatch: assignmentHttp }
+      : { name, testIgnore: assignmentHttp, use: { ...devices[device], baseURL } },
+  ),
+  webServer: runDir
+    ? undefined
+    : {
+        command:
+          'node --experimental-strip-types --test e2e/fixtures/adminHttpBackend.check.ts && node --experimental-strip-types e2e/fixtures/adminServer.ts',
+        url: baseURL,
+        env: {
+          PLAYWRIGHT_BASE_URL: baseURL,
+          PUBLIC_EXTERNAL_API_BASE_URL: baseURL,
+          PUBLIC_EXTERNAL_API_TOKEN: '',
+        },
+        reuseExistingServer: false,
+        gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
+        timeout: 60_000,
       },
-    },
-    {
-      name: 'firefox',
-      testIgnore: assignmentHttp,
-      use: {
-        ...devices['Desktop Firefox'],
-        baseURL,
-      },
-    },
-    {
-      name: 'chromium-mobile',
-      testIgnore: assignmentHttp,
-      use: {
-        ...devices['Pixel 5'],
-        baseURL,
-      },
-    },
-    {
-      name: 'assignment-http',
-      testMatch: assignmentHttp,
-    },
-  ],
-  webServer: {
-    command:
-      'node --experimental-strip-types --test e2e/fixtures/adminHttpBackend.check.ts && node --experimental-strip-types e2e/fixtures/adminServer.ts',
-    url: baseURL,
-    env: {
-      PLAYWRIGHT_BASE_URL: baseURL,
-      PUBLIC_EXTERNAL_API_BASE_URL: baseURL,
-      PUBLIC_EXTERNAL_API_TOKEN: '',
-    },
-    reuseExistingServer: false,
-    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
-    timeout: 60_000,
-  },
   testDir: 'e2e',
 });

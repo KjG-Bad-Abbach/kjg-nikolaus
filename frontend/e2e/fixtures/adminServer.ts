@@ -7,6 +7,7 @@ import {
 } from './adminHttpBackend.ts';
 
 const frontend = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:4173');
+const prebuilt = process.argv.includes('--prebuilt');
 assert.equal(frontend.hostname, '127.0.0.1');
 assert.equal(frontend.protocol, 'http:');
 assert.equal(frontend.pathname, '/');
@@ -44,6 +45,7 @@ function run(
       },
       stdio: ['inherit', 'pipe', 'pipe'],
     });
+    let startupOutput: string | undefined = prebuilt && process.send ? '' : undefined;
     for (const [source, target] of [
       [child.stdout, process.stdout],
       [child.stderr, process.stderr],
@@ -51,6 +53,13 @@ function run(
       source!.on('data', (chunk: Buffer) => {
         target.write(chunk);
         if (nodeEnv === 'development') backend.recordOutput(chunk.toString());
+        if (startupOutput !== undefined) {
+          startupOutput += chunk.toString();
+          if (startupOutput.includes(`Listening on ${frontend.origin}`)) {
+            process.send!(frontend.origin);
+            startupOutput = undefined;
+          }
+        }
       });
     }
     child.once('error', reject);
@@ -59,7 +68,7 @@ function run(
 }
 
 try {
-  const buildExit = await run('pnpm', ['build'], 'production');
+  const buildExit = prebuilt ? 0 : await run('pnpm', ['build'], 'production');
   process.exitCode = buildExit;
   if (buildExit === 0 && !stopping) {
     // Built assets remain production output; loopback HTTP uses development cookie policy.

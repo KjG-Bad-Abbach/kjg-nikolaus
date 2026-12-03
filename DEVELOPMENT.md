@@ -37,5 +37,36 @@ See the [locked-restoration review](security-reviews/locked-restoration-2026-11-
 ## Run frontend verification serially
 
 Frontend generators and tests share `.svelte-kit` artifacts and coverage/blob output in one checkout.
-Finish E2E/build/review checks and stop the frontend dev server before running the full unit coverage command.
+When running commands separately, finish E2E/build/review checks and stop the frontend dev server before running the full unit coverage command.
 Do not run another collector while it gathers and merges reports.
+
+## Run pre-commit checks for the repository or one package
+
+For repository-wide verification, run from the root with dependencies and Playwright browsers already provisioned:
+
+```sh
+./pre-commit.sh
+```
+
+The repository hook requires Linux.
+To check one package, run `./backend/pre-commit.sh` or `./frontend/pre-commit.sh` from the checkout root.
+`pnpm run ci` in `frontend/` runs the same checks as the frontend hook; set both dependency-check variables above before invoking it.
+Use these same entry points for automated agent verification.
+None of the hooks installs dependencies; if pnpm reports stale dependencies, follow the [approved restore procedure](#reuse-approval-for-unchanged-dependency-restores).
+
+The root hook runs the booking-review demo tests alone, then runs the backend build alongside the serialized frontend format, lint, type check, and build.
+The Strapi version check and tests and the fixture checks start after formatting finishes.
+Backend coverage (including disposable SQLite tests) then runs before frontend coverage to limit contention on the four-CPU development machine.
+
+On Linux, headless Playwright starts with Firefox after the build and fixture checks pass, then takes the Chromium projects and the request-only project in that order.
+Only one project runs at a time during coverage; up to two run at a time once coverage finishes.
+Each project uses the same frontend build, with one headless worker and a separate loopback app and fixture.
+Keep ports 4180–4183 and 13480–13483 free, and do not run a dev server or other verification commands in the same checkout during the run.
+For other platforms or headed frontend runs, the frontend hook and `ci` use standalone Playwright, whose fixture performs the build once.
+
+The runner prints colored stage results and one final status, plus each stage's duration and offsets in seconds.
+On failure, use the printed `cat` command to read the relevant color-preserving logs.
+Repository and frontend logs are under `frontend/.full-suite/`; Linux headless runs also write each project's HTML, JUnit and test artifacts there.
+Backend-only logs are in the printed temporary directory.
+Coverage reports stay at `backend/coverage/` and `frontend/coverage/`.
+Use the [standalone frontend commands](frontend/README.md#check-and-test) for focused runs, headed debugging and screenshot updates.

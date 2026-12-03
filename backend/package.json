@@ -13,7 +13,7 @@
     "strapi:codemods": "bash ../scripts/apply-strapi-codemods.sh",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
-    "ci": "pnpm build && pnpm test"
+    "ci": "node ../scripts/test-full.mjs backend"
   },
   "dependencies": {
     "@kjg/booking-completion": "file:../shared/booking-completion",

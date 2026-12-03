@@ -438,6 +438,14 @@ async function expandBookingCopies(): Promise<void> {
   }
 }
 
+async function expandSlotBookingCopy(slotId: string, name: string): Promise<void> {
+  const cell = () => document.querySelector(`[data-slot-id="${CSS.escape(slotId)}"]`);
+  await expect.poll(cell).not.toBeNull();
+  const row = page.elementLocator(cell()!).getByRole('group', { name, exact: true });
+  await row.getByRole('button', { name: `Aufklappen: ${name}`, exact: true }).click();
+  await expect.element(row.getByRole('checkbox')).toBeVisible();
+}
+
 async function openBookingDetails(
   name: string,
   rowIndex: number,
@@ -5450,7 +5458,8 @@ describe('AssignmentPage', () => {
         }),
       );
     const view = render(AssignmentPage, { data });
-    await expandBookingCopies();
+    await expandSlotBookingCopy(secondSlot.documentId, 'Alex Family');
+    await expandSlotBookingCopy(laterSlot.documentId, 'Alex Family');
     const alex = page.getByRole('group', { name: 'Alex Family', exact: true });
     const robin = page.getByRole('group', { name: 'Robin Family', exact: true });
     const alexChoices = alex.getByRole('checkbox');
@@ -5557,8 +5566,10 @@ describe('AssignmentPage', () => {
 
     // Assert
     await expect.element(success).toBeVisible();
+    // The global success indicator can still belong to Robin's completed write.
+    await expect.element(pending).not.toBeInTheDocument();
     expectAssignmentForms(forms.slice(0, 2));
-    await expandBookingCopies();
+    await expandSlotBookingCopy(slot.documentId, 'Alex Family');
     await expect.element(alexChoices.nth(1)).toBeChecked();
     await expect.element(alexChoices.nth(2)).toBeEnabled();
     await expect.element(alex.nth(1).getByLabelText('Geplante Uhrzeit: Alex Family')).toBeEnabled();
@@ -5617,7 +5628,8 @@ describe('AssignmentPage', () => {
     };
     await view.unmount();
     render(AssignmentPage, { data: fresh });
-    await expandBookingCopies();
+    await expandSlotBookingCopy(slot.documentId, 'Alex Family');
+    await expandSlotBookingCopy(secondSlot.documentId, 'Alex Family');
 
     // Assert
     await expect.element(alexChoices.nth(2)).toBeChecked();
@@ -5651,7 +5663,8 @@ describe('AssignmentPage', () => {
       vi.mocked(TimeSlotGrid).mockClear();
       const view = render(AssignmentPage, { data });
       let grid = vi.mocked(TimeSlotGrid).mock.calls.at(-1)![1];
-      await expandBookingCopies();
+      await expandSlotBookingCopy(slot.documentId, 'Robin Family');
+      await expandSlotBookingCopy(secondSlot.documentId, 'Alex Family');
       const rows = page.getByRole('group', { name: 'Alex Family', exact: true });
       const times = page.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
       const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
@@ -5832,7 +5845,6 @@ describe('AssignmentPage', () => {
         // Act
         complete(saved(null, slot, 'booking-a', false, changedOverride.toISOString()));
         await expect.element(page.getByTestId('autosave-success')).toBeVisible();
-        await expandBookingCopies();
 
         // Assert
         await expectRecoveryState('success', true);
@@ -5850,7 +5862,8 @@ describe('AssignmentPage', () => {
         });
       render(AssignmentPage, { data: reloaded });
       grid = vi.mocked(TimeSlotGrid).mock.calls.at(-1)![1];
-      await expandBookingCopies();
+      await expandSlotBookingCopy(slot.documentId, 'Robin Family');
+      await expandSlotBookingCopy(secondSlot.documentId, 'Alex Family');
 
       // Assert
       await expectRecoveryState('none', retryApproved);

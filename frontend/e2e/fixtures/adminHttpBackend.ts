@@ -9,7 +9,7 @@ import {
 } from '@kjg/booking-completion/appointment';
 import type { BookingRecord, ConfigBlockNode, ConfigData, TimeSlotRecord } from './types';
 
-export const ADMIN_BACKEND_PORT = 13479;
+export const ADMIN_BACKEND_PORT = Number(process.env.PLAYWRIGHT_ADMIN_BACKEND_PORT ?? 13479);
 export const ADMIN_BACKEND_ORIGIN = `http://127.0.0.1:${ADMIN_BACKEND_PORT}`;
 export const ADMIN_FIXTURE_CONTROL = 'isolated-admin-fixture-control';
 export const ADMIN_CREDENTIALS = {
