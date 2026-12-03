@@ -826,7 +826,7 @@ test('writes only the non-null time override, then explicitly clears it on a slo
   });
 });
 
-test('email customization serializes a rejected write, an empty hint and an explicit null override', async ({
+test('email customization rereads rejected, held and acknowledged field-only writes', async ({
   request,
   baseURL,
 }) => {
@@ -837,6 +837,8 @@ test('email customization serializes a rejected write, an empty hint and an expl
   original.additional_hint_text = 'Original hint';
   await signIn(request, origin, scenario);
   const before = await controlAdminBackend({ action: 'snapshot' });
+  const updatedHint = { additional_hint_text: 'Updated hint' };
+  const updatedAppointment = { assigned_time_slot_overwrite: '2030-12-07T18:30:00.000Z' };
   const hint = { additional_hint_text: '' };
   const override = { assigned_time_slot_overwrite: null };
   await controlAdminBackend({
@@ -845,26 +847,90 @@ test('email customization serializes a rejected write, an empty hint and an expl
   });
 
   // Act
-  const rejected = await postCustomization(request, origin, before, bookingId, hint);
+  const rejected = await postCustomization(request, origin, before, bookingId, updatedHint);
 
   // Assert
   await expectAction(rejected, 'failure', 502, {
     error:
       'Die Anpassungen konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.',
   });
+  expectLoadedConfirmation(await readAdminData(request, emailPath), original, bookingId);
 
   // Act
+  const appointmentSaved = { ...original, ...updatedAppointment };
+  const appointment = await commitWithAssignmentHeld(
+    () => postCustomization(request, origin, before, bookingId, updatedAppointment),
+    async () => {
+      // The write becomes visible upstream before the action acknowledgment.
+      const read = await readAdminData(request, emailPath);
+      expectLoadedConfirmation(read, appointmentSaved, bookingId);
+      expect(read.snapshot.heldAssignments).toBe(1);
+    },
+  );
+  await expectCustomizationAck(appointment, bookingId, appointmentSaved);
+  const bothSaved = { ...appointmentSaved, ...updatedHint };
+  const retried = await commitWithAssignmentHeld(
+    () => postCustomization(request, origin, before, bookingId, updatedHint),
+    async () => {
+      const read = await readAdminData(request, emailPath);
+      expectLoadedConfirmation(read, bothSaved, bookingId);
+      expect(read.snapshot.heldAssignments).toBe(1);
+    },
+  );
+  await expectCustomizationAck(retried, bookingId, bothSaved);
   const emptyHint = await postCustomization(request, origin, before, bookingId, hint);
+  const hintCleared = { ...bothSaved, ...hint };
+  await expectCustomizationAck(emptyHint, bookingId, hintCleared);
+  expectLoadedConfirmation(await readAdminData(request, emailPath), hintCleared, bookingId);
   const clearedOverride = await postCustomization(request, origin, before, bookingId, override);
 
   // Assert
-  await expectCustomizationAck(emptyHint, bookingId, { ...original, ...hint });
-  await expectCustomizationAck(clearedOverride, bookingId, { ...original, ...hint, ...override });
-  expect(assignmentWrites(await controlAdminBackend({ action: 'snapshot' }))).toEqual([
-    { method: 'POST', status: 503, body: { data: { booking: bookingId, ...hint } } },
+  const bothCleared = { ...hintCleared, ...override };
+  await expectCustomizationAck(clearedOverride, bookingId, bothCleared);
+  const read = await readAdminData(request, emailPath);
+  expectLoadedConfirmation(read, bothCleared, bookingId);
+  expect(assignmentWrites(read.snapshot)).toEqual([
+    { method: 'POST', status: 503, body: { data: { booking: bookingId, ...updatedHint } } },
+    { method: 'POST', status: 201, body: { data: { booking: bookingId, ...updatedAppointment } } },
+    { method: 'POST', status: 201, body: { data: { booking: bookingId, ...updatedHint } } },
     { method: 'POST', status: 201, body: { data: { booking: bookingId, ...hint } } },
     { method: 'POST', status: 201, body: { data: { booking: bookingId, ...override } } },
   ]);
+  expect(
+    read.snapshot.requests.filter(({ path }) => path === previewPath || path === sendPath),
+  ).toEqual([]);
+});
+
+test('email customization acknowledges a reassign without rereading bookings', async ({
+  request,
+  baseURL,
+}) => {
+  // Arrange
+  const origin = new URL(baseURL!).origin;
+  const scenario = assignedScenario(0, editedTime);
+  const [, grace] = scenario.bookings;
+  const slot = scenario.timeSlots[1];
+  await signIn(request, origin, scenario);
+  const before = await readAdminData(request, emailPath);
+  expectLoadedConfirmation(before, grace.confirmation!, bookingId);
+  await saveAssignment(request, origin, { timeSlotId: slot.documentId });
+  const reassigned = await controlAdminBackend({ action: 'snapshot' });
+  const patch = { assigned_time_slot_overwrite: editedTime };
+  const expected = { ...reassigned.bookings[1].confirmation!, ...patch };
+
+  // Act
+  const response = await postCustomization(request, origin, before.snapshot, bookingId, patch);
+
+  // Assert
+  expect(expected.assigned_time_slot).toEqual(slot);
+  await expectCustomizationAck(response, bookingId, expected);
+  const acknowledged = await controlAdminBackend({ action: 'snapshot' });
+  expect(acknowledged.requests.slice(reassigned.requests.length)).not.toContainEqual(
+    expect.objectContaining({ path: '/api/bookings' }),
+  );
+  const read = await readAdminData(request, emailPath);
+  expectLoadedConfirmation(read, expected, bookingId);
+  expectWrites(read.snapshot, graceWrites([{ assigned_time_slot: slot.documentId }, patch]));
 });
 
 test('sent team-day email customization writes only the appointment and clears sent on reread', async ({

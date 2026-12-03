@@ -5,10 +5,49 @@ import Page from './+page.svelte';
 import { SvelteDate } from 'svelte/reactivity';
 import { bookingStore, uiStore, optionsStore, validationStore, derivedStores } from '$lib/stores';
 import { sendRequest } from '$lib/api/client';
+import type { Booking } from '$lib/types/booking';
 
 const pageData = {
   publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
 };
+const config = {
+  id: '1',
+  documentId: 'config-1',
+  time_zone: 'Europe/Berlin',
+  show_search_for_time_slots: false,
+  max_time_slots: 3,
+  route_planning_deadline: '2099-12-01T00:00:00.000Z',
+  final_deadline: '2099-12-05T00:00:00.000Z',
+  introduction_text: [],
+  privacy_policy_link: null,
+  legal_notice_link: null,
+};
+const timeSlots = [
+  {
+    id: 1,
+    documentId: 'slot-1',
+    start: '2099-12-05T17:00:00Z',
+    end: '2099-12-05T18:00:00Z',
+    available_reservations: 2,
+  },
+  {
+    id: 2,
+    documentId: 'slot-2',
+    start: '2099-12-06T19:00:00Z',
+    end: '2099-12-06T20:00:00Z',
+    available_reservations: 2,
+  },
+  {
+    id: 3,
+    documentId: 'slot-3',
+    start: '2099-12-07T17:00:00Z',
+    end: '2099-12-07T18:00:00Z',
+    available_reservations: 2,
+  },
+];
+const serverErrorStatus = { code: 500, text: 'Server Error' };
+const legalNoticeUrl = 'https://kjg-bad-abbach.de/impressum/';
+const privacyPolicyUrl = 'https://kjg-bad-abbach.de/datenschutz/';
 
 // Mock the API client
 vi.mock('$lib/api/client', () => ({
@@ -21,34 +60,90 @@ vi.mock('$lib/utils/unsavedChanges', () => ({
 }));
 
 describe('/+page.svelte', () => {
-  beforeEach(async () => {
-    vi.clearAllMocks();
+  let originalUrl: string;
+
+  beforeEach(() => {
+    originalUrl = window.location.href;
+    vi.mocked(sendRequest).mockReset().mockResolvedValue({ data: config });
     bookingStore.reset();
     uiStore.reset();
     optionsStore.reset();
     validationStore.clearAll();
-    // Mock API responses for config
-    const { sendRequest } = await import('$lib/api/client');
-    vi.mocked(sendRequest).mockResolvedValue({
-      data: {
-        id: '1',
-        documentId: 'config-1',
-        time_zone: 'Europe/Berlin',
-        show_search_for_time_slots: false,
-        max_time_slots: 3,
-        route_planning_deadline: new SvelteDate('2099-12-01').toISOString(),
-        final_deadline: new SvelteDate('2099-12-05').toISOString(),
-        introduction_text: [],
-        privacy_policy_link: null,
-        legal_notice_link: null,
-      },
-    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    window.history.replaceState(window.history.state, '', originalUrl);
   });
+
+  function savedBooking(
+    slots: typeof timeSlots,
+    children: Booking['children'],
+  ): Omit<Booking, 'documentId' | 'time_slots'> & {
+    documentId: string;
+    time_slots: typeof timeSlots;
+  } {
+    return {
+      ...bookingStore.booking,
+      documentId: 'saved-booking',
+      contact_person: {
+        first_name: 'Alex',
+        last_name: 'Example',
+        email: 'alex@example.com',
+        phone_number: '+49 123 456789',
+      },
+      location: {
+        street: 'Main Street',
+        house_number: '1',
+        zip_code: '93077',
+        place: 'Bad Abbach',
+      },
+      present_location: 'Behind the garage',
+      time_slots: slots,
+      children,
+    };
+  }
+
+  function arrangeResume(
+    booking: ReturnType<typeof savedBooking>,
+    resumeConfig: typeof config,
+  ): void {
+    vi.mocked(sendRequest).mockImplementation(async ({ url, method = 'GET' }) => {
+      if (method === 'GET') {
+        switch (url) {
+          case '/api/config?populate=*':
+            return { data: resumeConfig };
+          case `/api/bookings/${booking.documentId}?populate=*`:
+            return { data: booking };
+          case '/api/time-slots':
+            return { data: timeSlots };
+        }
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    const resumeUrl = new URL(originalUrl);
+    resumeUrl.searchParams.set('id', booking.documentId);
+    window.history.replaceState(window.history.state, '', resumeUrl);
+  }
+
+  async function expectDeadlineBanners(expired: boolean): Promise<void> {
+    for (const testId of ['qa-deadline-route-planning', 'qa-deadline-final']) {
+      const deadline = page.getByTestId(testId);
+      await expect.element(deadline).toBeVisible();
+      if (expired) {
+        await expect.element(deadline).toHaveClass(/line-through/);
+      } else {
+        await expect.element(deadline).not.toHaveClass(/line-through/);
+      }
+    }
+  }
+
+  async function expectErrorDetails(code: string): Promise<void> {
+    const modal = page.getByTestId('qa-error-modal');
+    await expect.element(modal.getByText('500 (Server Error)')).toBeVisible();
+    await expect.element(modal.getByRole('code')).toHaveTextContent(code);
+  }
 
   it.each([
     { browserZone: 'Europe/Berlin', mailZone: 'Europe/Berlin', notice: false },
@@ -203,12 +298,97 @@ describe('/+page.svelte', () => {
     await expect.element(root.getByTestId('qa-view-steps')).toBeVisible();
     await expect.element(root.getByTestId('qa-contact-form')).toBeVisible();
     await expect.element(page.getByTestId('qa-error-modal')).not.toBeInTheDocument();
-    for (const testId of ['qa-deadline-route-planning', 'qa-deadline-final']) {
-      const deadline = page.getByTestId(testId);
-      await expect.element(deadline).toBeVisible();
-      await expect.element(deadline).not.toHaveClass(/line-through/);
-    }
+    await expectDeadlineBanners(false);
   });
+
+  it('StepNavigation_AfterIntroStart_Expect_FutureStepsBlocked', async () => {
+    // Arrange
+    vi.mocked(sendRequest).mockResolvedValueOnce({
+      data: {
+        ...config,
+        introduction_text: [
+          { type: 'paragraph', children: [{ type: 'text', text: 'Book a Nikolaus visit.' }] },
+        ],
+      },
+    });
+    render(Page, { data: pageData });
+    await expect.element(page.getByTestId('qa-view-intro')).toBeVisible();
+    await expectDeadlineBanners(false);
+
+    // Act
+    await page.getByTestId('qa-intro-start').click();
+    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+    await page.getByTestId('qa-step-address').click();
+
+    // Assert
+    for (const step of ['address', 'time-slot', 'children', 'summary']) {
+      await expect.element(page.getByTestId(`qa-step-${step}`).getByRole('button')).toBeDisabled();
+    }
+    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+    await expect.element(page.getByTestId('qa-address-form')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { date: '2099-11-30T12:00:00Z', expired: false },
+    { date: '2099-12-10T12:00:00Z', expired: true },
+  ])(
+    'Deadlines_ResumedBooking_Expect_MatchingEditabilityForExpired=$expired',
+    async ({ date, expired }) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(date));
+      arrangeResume(
+        savedBooking(timeSlots.slice(0, 1), [
+          {
+            name: 'Mila',
+            identification_trait: 'Blue scarf',
+            speech: '',
+          },
+        ]),
+        config,
+      );
+      render(Page, { data: pageData });
+      await expect.element(page.getByTestId('qa-step-address').getByRole('button')).toBeEnabled();
+
+      // Act
+      await page.getByTestId('qa-step-address').click();
+
+      // Assert
+      await expectDeadlineBanners(expired);
+      const street = page.getByTestId('qa-address-street');
+      const saveAddress = page.getByTestId('qa-address-submit');
+      await expect.element(street).toBeVisible();
+      if (expired) {
+        await expect.element(street).toHaveAttribute('readonly');
+        await expect.element(saveAddress).not.toBeInTheDocument();
+      } else {
+        await expect.element(street).not.toHaveAttribute('readonly');
+        await expect.element(street).toBeEnabled();
+        await expect.element(saveAddress).toBeEnabled();
+      }
+
+      // Act
+      await page.getByTestId('qa-step-children').click();
+
+      // Assert
+      for (const field of ['qa-child-name-0', 'qa-additional-notes']) {
+        const input = page.getByTestId(field);
+        await expect.element(input).toBeVisible();
+        if (expired) {
+          await expect.element(input).toHaveAttribute('readonly');
+        } else {
+          await expect.element(input).not.toHaveAttribute('readonly');
+          await expect.element(input).toBeEnabled();
+        }
+      }
+      const saveChildren = page.getByTestId('qa-children-submit');
+      if (expired) {
+        await expect.element(saveChildren).not.toBeInTheDocument();
+      } else {
+        await expect.element(saveChildren).toBeEnabled();
+      }
+    },
+  );
 
   it('should render deadline banner', async () => {
     render(Page, { data: pageData });
@@ -338,87 +518,124 @@ describe('/+page.svelte', () => {
     await expect.element(page.getByText('Saved slot', { exact: true })).not.toBeInTheDocument();
   });
 
+  it('TimeSlotSelection_RemoveAndSave_Expect_SelectionAndBelowLimitWarningOnReturn', async () => {
+    // Arrange
+    const [existingSlot, addedSlot] = timeSlots;
+    const booking = savedBooking([existingSlot], []);
+    arrangeResume(booking, config);
+    render(Page, { data: pageData });
+    await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
+    const existingSelection = page.getByTestId(`qa-selected-time-slot-${existingSlot.documentId}`);
+    const addedSelection = page.getByTestId(`qa-selected-time-slot-${addedSlot.documentId}`);
+    await expect.element(existingSelection).toBeVisible();
+
+    // Act
+    await page.getByTestId(`qa-time-slot-${addedSlot.documentId}`).getByRole('checkbox').click();
+    await expect.element(addedSelection).toBeVisible();
+    await existingSelection.getByRole('button', { name: 'Zeitslot entfernen' }).click();
+
+    // Assert
+    await expect.element(existingSelection).not.toBeInTheDocument();
+
+    // Act
+    const resumeRequest = vi.mocked(sendRequest).getMockImplementation()!;
+    vi.mocked(sendRequest).mockImplementation(async (request) => {
+      if (request.method === 'PUT' && request.url === `/api/bookings/${booking.documentId}`) {
+        booking.time_slots = [addedSlot];
+        return { data: booking };
+      }
+      return resumeRequest(request);
+    });
+    await page.getByTestId('qa-time-slot-submit').click();
+    await expect.element(page.getByTestId('qa-children-form')).toBeVisible();
+    await page.getByTestId('qa-step-time-slot').click();
+
+    // Assert
+    expect(sendRequest).toHaveBeenCalledWith({
+      url: `/api/bookings/${booking.documentId}`,
+      method: 'PUT',
+      body: { data: { time_slots: [addedSlot.documentId] } },
+    });
+    await expect
+      .element(page.getByTestId('qa-time-slot-form'))
+      .toHaveTextContent('Bitte wähle mindestens 3 Zeitslots');
+    await expect.element(addedSelection).toBeVisible();
+    await expect.element(existingSelection).not.toBeInTheDocument();
+  });
+
+  it('TimeSlotSearch_DisabledInConfig_Expect_HiddenSearchWithAvailableSlots', async () => {
+    // Arrange
+    arrangeResume(savedBooking([timeSlots[0]], []), config);
+
+    // Act
+    render(Page, { data: pageData });
+
+    // Assert
+    await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
+    await expect.element(page.getByTestId('qa-time-slot-slot-1')).toBeVisible();
+    await expect.element(page.getByTestId('qa-time-slot-search')).not.toBeInTheDocument();
+  });
+
   it('TimeSlotSearch_AddressRoundTrip_Expect_QueryAndFilteredRowsRetained', async () => {
     // Arrange
-    const timeSlots = [
-      {
-        id: 1,
-        documentId: 'slot-1',
-        start: '2099-12-05T17:00:00Z',
-        end: '2099-12-05T18:00:00Z',
-        available_reservations: 2,
-      },
-      {
-        id: 2,
-        documentId: 'slot-2',
-        start: '2099-12-06T19:00:00Z',
-        end: '2099-12-06T20:00:00Z',
-        available_reservations: 2,
-      },
-    ];
-    const savedBooking = {
-      ...bookingStore.booking,
-      documentId: 'saved-booking',
-      contact_person: {
-        first_name: 'Alex',
-        last_name: 'Example',
-        email: 'alex@example.com',
-        phone_number: '+49 123 456789',
-      },
-      location: {
-        street: 'Main Street',
-        house_number: '1',
-        zip_code: '93077',
-        place: 'Bad Abbach',
-      },
-      present_location: 'Behind the garage',
-      time_slots: [timeSlots[0]],
-    };
-    const configuredResponse = vi.mocked(sendRequest).getMockImplementation()!;
-    vi.mocked(sendRequest)
-      .mockImplementationOnce(configuredResponse)
-      .mockResolvedValueOnce({ data: savedBooking })
-      .mockResolvedValue({ data: timeSlots });
-    const originalUrl = window.location.href;
-    const resumeUrl = new URL(originalUrl);
-    resumeUrl.searchParams.set('id', savedBooking.documentId);
-    window.history.replaceState(window.history.state, '', resumeUrl);
-    try {
-      render(Page, { data: pageData });
-      await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
-      optionsStore.update({ show_search_for_time_slots: true });
-      const matchingSlot = page.getByTestId('qa-time-slot-slot-1');
-      const otherSlot = page.getByTestId('qa-time-slot-slot-2');
-      await expect.element(matchingSlot).toBeVisible();
-      await expect.element(otherSlot).toBeVisible();
-      const searchQuery = matchingSlot.element().textContent!.trim();
+    arrangeResume(savedBooking([timeSlots[0]], []), {
+      ...config,
+      show_search_for_time_slots: true,
+    });
+    render(Page, { data: pageData });
+    await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
+    const matchingSlot = page.getByTestId('qa-time-slot-slot-1');
+    const otherSlot = page.getByTestId('qa-time-slot-slot-2');
+    await expect.element(matchingSlot).toBeVisible();
+    await expect.element(otherSlot).toBeVisible();
+    const searchQuery = matchingSlot.element().textContent!.trim();
 
-      // Act
-      await page.getByTestId('qa-time-slot-search').fill(searchQuery);
+    // Act
+    await page.getByTestId('qa-time-slot-search').fill(searchQuery);
 
-      // Assert
-      await expect.element(matchingSlot).toBeVisible();
-      await expect.element(otherSlot).not.toBeInTheDocument();
+    // Assert
+    await expect.element(matchingSlot).toBeVisible();
+    await expect.element(otherSlot).not.toBeInTheDocument();
 
-      // Act
-      await page.getByTestId('qa-step-address').click();
-      await expect.element(page.getByTestId('qa-address-form')).toBeVisible();
-      await expect.element(page.getByTestId('qa-time-slot-form')).not.toBeInTheDocument();
-      await page.getByTestId('qa-step-time-slot').click();
+    // Act
+    await page.getByTestId('qa-step-address').click();
+    await expect.element(page.getByTestId('qa-address-form')).toBeVisible();
+    await expect.element(page.getByTestId('qa-time-slot-form')).not.toBeInTheDocument();
+    await page.getByTestId('qa-step-time-slot').click();
 
-      // Assert
-      await expect.element(page.getByTestId('qa-time-slot-search')).toHaveValue(searchQuery);
-      await expect.element(matchingSlot).toBeVisible();
-      await expect.element(otherSlot).not.toBeInTheDocument();
-      await expect.element(matchingSlot.getByRole('checkbox')).toBeChecked();
-      expect(bookingStore.selectedTimeSlotIds).toEqual(['slot-1']);
-      expect(
-        bookingStore.bookingLoadedFromDatabase.time_slots.map((slot) => slot.documentId),
-      ).toEqual(['slot-1']);
-      expect(bookingStore.hasChanges()).toBe(false);
-    } finally {
-      window.history.replaceState(window.history.state, '', originalUrl);
-    }
+    // Assert
+    await expect.element(page.getByTestId('qa-time-slot-search')).toHaveValue(searchQuery);
+    await expect.element(matchingSlot).toBeVisible();
+    await expect.element(otherSlot).not.toBeInTheDocument();
+    await expect.element(matchingSlot.getByRole('checkbox')).toBeChecked();
+    expect(bookingStore.selectedTimeSlotIds).toEqual(['slot-1']);
+    expect(
+      bookingStore.bookingLoadedFromDatabase.time_slots.map((slot) => slot.documentId),
+    ).toEqual(['slot-1']);
+    expect(bookingStore.hasChanges()).toBe(false);
+  });
+
+  it('Summary_CompleteRouteWithMissingChildDetails_Expect_BothBanners', async () => {
+    // Arrange
+    arrangeResume(
+      savedBooking(timeSlots, [
+        {
+          name: 'Mila',
+          identification_trait: 'Blue scarf',
+          speech: '',
+        },
+      ]),
+      config,
+    );
+    render(Page, { data: pageData });
+    await expect.element(page.getByTestId('qa-children-form')).toBeVisible();
+
+    // Act
+    await page.getByTestId('qa-step-summary').click();
+
+    // Assert
+    await expect.element(page.getByTestId('qa-summary-route-complete')).toBeVisible();
+    await expect.element(page.getByTestId('qa-summary-details-missing')).toBeVisible();
   });
 
   it.each([
@@ -478,16 +695,18 @@ describe('/+page.svelte', () => {
     [null, null],
     ['/legal', null],
     [null, '/privacy'],
-    ['/legal', '/privacy'],
-  ])('Footer_Links%s%s_Expect_OnlyConfiguredLinksAndSeparator', async (legal, privacy) => {
+    [legalNoticeUrl, privacyPolicyUrl],
+  ] as const)('Footer_Links%s%s_Expect_OnlyConfiguredLinksAndSeparator', async (legal, privacy) => {
     // Arrange
-    render(Page, { data: pageData });
-    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+    vi.mocked(sendRequest).mockResolvedValueOnce({
+      data: { ...config, legal_notice_link: legal, privacy_policy_link: privacy },
+    });
 
     // Act
-    optionsStore.update({ legal_notice_link: legal, privacy_policy_link: privacy });
+    render(Page, { data: pageData });
 
     // Assert
+    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
     const footer = page.getByRole('contentinfo');
     await expect.element(footer).toHaveTextContent(`© ${new Date().getFullYear()} KjG Bad Abbach`);
     await expect
@@ -496,8 +715,8 @@ describe('/+page.svelte', () => {
     for (const [name, href] of [
       ['Impressum', legal],
       ['Datenschutz', privacy],
-    ]) {
-      const link = footer.getByRole('link', { name: name! });
+    ] as const) {
+      const link = footer.getByRole('link', { name, exact: true });
       if (href) {
         await expect.element(link).toHaveAttribute('href', href);
       } else {
@@ -539,6 +758,42 @@ describe('/+page.svelte', () => {
     // Assert
     expect(recover).toHaveBeenCalledExactlyOnceWith();
     await expect.element(page.getByTestId('qa-error-modal')).not.toBeInTheDocument();
+  });
+
+  it('TimeSlotFetch_ResumeFailure_Expect_ErrorDetailsAndDismissalToBlockedContactStep', async () => {
+    // Arrange
+    arrangeResume(savedBooking([timeSlots[0]], []), config);
+    const error = {
+      message: 'Slots unavailable',
+      status: serverErrorStatus,
+      body: { error: { code: 'TIME_SLOT_FETCH_FAILED' } },
+    };
+    const resumeRequest = vi.mocked(sendRequest).getMockImplementation()!;
+    vi.mocked(sendRequest).mockImplementation(async (request) => {
+      if (request.url === '/api/time-slots') throw error;
+      return resumeRequest(request);
+    });
+    render(Page, { data: pageData });
+    const modal = page.getByTestId('qa-error-modal');
+    await expect.element(modal).toHaveTextContent(error.message);
+    await expect.element(modal.getByRole('code')).not.toBeInTheDocument();
+
+    // Act
+    await modal.getByTestId('qa-error-details-toggle').click();
+
+    // Assert
+    expect(sendRequest).toHaveBeenLastCalledWith({ url: '/api/time-slots' });
+    await expectErrorDetails(error.body.error.code);
+
+    // Act
+    await modal.getByTestId('qa-error-dismiss').click();
+    await expect.element(modal).not.toBeInTheDocument();
+    await page.getByTestId('qa-step-time-slot').click();
+
+    // Assert
+    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+    await expect.element(page.getByTestId('qa-time-slot-form')).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('qa-step-time-slot').getByRole('button')).toBeDisabled();
   });
 
   it('Deadlines_OpenPage_Expect_LiveRestrictionsAndClockCleanup', async () => {
@@ -764,6 +1019,45 @@ describe('/+page.svelte', () => {
     await expect.element(page.getByTestId('qa-loading')).not.toBeInTheDocument();
     await expect.element(page.getByTestId('qa-email-verification')).toBeVisible();
     await expect.element(page.getByTestId('qa-address-form')).not.toBeInTheDocument();
+  });
+
+  it('VerificationResend_RepeatedFailure_Expect_ErrorDetailsAndDismissalToVerification', async () => {
+    // Arrange
+    await createNewBooking();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const error = {
+      message: 'E-Mail konnte nicht gesendet werden',
+      status: serverErrorStatus,
+      body: { error: { code: 'SEND_FAIL' } },
+    };
+    vi.mocked(sendRequest).mockClear().mockRejectedValue(error);
+    const modal = page.getByTestId('qa-error-modal');
+
+    for (const attempt of [1, 2]) {
+      // Act
+      await page.getByTestId('qa-email-resend').click();
+      await expect.element(modal).toHaveTextContent(error.message);
+      if (attempt === 1) {
+        await expect.element(modal.getByRole('code')).not.toBeInTheDocument();
+        await modal.getByTestId('qa-error-details-toggle').click();
+      }
+
+      // Assert
+      await expectErrorDetails(error.body.error.code);
+      expect(confirm).toHaveBeenCalledTimes(attempt);
+      expect(sendRequest).toHaveBeenCalledTimes(attempt);
+      expect(sendRequest).toHaveBeenLastCalledWith({
+        url: '/api/bookings/new-booking/send-verification-email',
+        method: 'POST',
+      });
+
+      // Act
+      await modal.getByTestId('qa-error-dismiss').click();
+
+      // Assert
+      await expect.element(modal).not.toBeInTheDocument();
+      await expect.element(page.getByTestId('qa-email-verification')).toBeVisible();
+    }
   });
 
   it('VerificationResend_MissingBookingId_Expect_NoConfirmationOrRequest', async () => {

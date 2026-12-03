@@ -1,46 +1,90 @@
-import { describe, expect, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
+import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import { Window, type HTMLInputElement } from 'happy-dom';
+import { within } from 'storybook/test';
+import AdminLayout from './+layout.svelte';
 import AdminPage from './+page.svelte';
 
-describe('AdminPage SSR', () => {
-  it('AdminPage_NativeInventory_Expect_BrowserTimezonePlaceholderWithoutServerDateGrouping', () => {
+const { route } = vi.hoisted(() => ({ route: { id: '/admin' } }));
+const backLinkName = { name: 'Zur Übersicht' };
+
+vi.mock('$app/state', () => ({
+  navigating: { to: null },
+  page: { route },
+}));
+
+describe('Admin dashboard SSR', () => {
+  const data = {
+    publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
+    user: {
+      id: 1,
+      username: 'Admin',
+      email: 'admin@example.com',
+      role: { id: 1, name: 'Admin', type: 'admin' },
+    },
+    logoutUnconfirmed: false,
+    timeSlots: [
+      {
+        documentId: 'slot-a',
+        start: '2026-12-05T23:45:00Z',
+        end: '2026-12-06T00:15:00Z',
+        available_reservations: 0,
+      },
+    ],
+    bookingsError: null,
+    configError: null,
+    bookings: [],
+    config: {
+      time_zone: 'Europe/Berlin',
+      max_time_slots: 2,
+      route_planning_deadline: '2026-12-01T12:00:00Z',
+      final_deadline: '2026-12-04T12:00:00Z',
+      external_frontend_url: null,
+      usesDefaultTemplates: false,
+    },
+    inventoryError: null,
+  };
+
+  it.for([
+    ['/admin', false],
+    ['/admin/assign-slots', true],
+    ['/admin/send-emails', true],
+  ] as const)(
+    'AdminLayout_Route%s_Expect_BrandingDestinationAndBackPresence%s',
+    ([routeId, showBack], { expect }) => {
+      // Arrange
+      route.id = routeId;
+      const children = createRawSnippet(() => ({ render: () => '<p>Admin route content</p>' }));
+      const { document } = new Window();
+
+      // Act
+      document.body.innerHTML = render(AdminLayout, { props: { data, children } }).body;
+
+      // Assert
+      const dashboard = within(document.body as unknown as HTMLElement);
+      const header = within(dashboard.getByRole('banner'));
+      expect(
+        header
+          .getByRole('link', { name: 'KjG Admin Verwaltung der Nikolaus-Buchungen' })
+          .getAttribute('href'),
+      ).toBe('/admin');
+      if (showBack) {
+        expect(header.getByRole('link', backLinkName).getAttribute('href')).toBe('/admin');
+      } else {
+        expect(dashboard.queryByRole('link', backLinkName)).toBeNull();
+      }
+    },
+  );
+
+  it('AdminPage_NativeInventory_Expect_BrowserTimezonePlaceholderWithoutServerDateGrouping', ({
+    expect,
+  }) => {
     // Arrange
-    const data = {
-      publicConfig: { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' },
-      user: {
-        id: 1,
-        username: 'Admin',
-        email: 'admin@example.com',
-        role: { id: 1, name: 'Admin', type: 'admin' },
-      },
-      logoutUnconfirmed: false,
-      timeSlots: [
-        {
-          documentId: 'slot-a',
-          start: '2026-12-05T23:45:00Z',
-          end: '2026-12-06T00:15:00Z',
-          available_reservations: 0,
-        },
-      ],
-      bookingsError: null,
-      configError: null,
-      bookings: [],
-      config: {
-        time_zone: 'Europe/Berlin',
-        max_time_slots: 2,
-        route_planning_deadline: '2026-12-01T12:00:00Z',
-        final_deadline: '2026-12-04T12:00:00Z',
-        external_frontend_url: null,
-        usesDefaultTemplates: false,
-      },
-      inventoryError: null,
-    };
-    // Act
-    const html = render(AdminPage, { props: { data } }).body;
-    // Assert
     const window = new Window();
-    window.document.body.innerHTML = html;
+    // Act
+    window.document.body.innerHTML = render(AdminPage, { props: { data } }).body;
+    // Assert
     const document = window.document;
     const inventory = document.querySelector(
       'section[aria-labelledby="time-slot-overview-heading"]',
@@ -90,7 +134,6 @@ describe('AdminPage SSR', () => {
       }
     }
     for (const [label, href] of [
-      ['Zu den Buchungen', '/admin#bookings'],
       ['Zeitslots zuweisen', '/admin/assign-slots'],
       ['E-Mails versenden', '/admin/send-emails'],
     ]) {
@@ -99,5 +142,10 @@ describe('AdminPage SSR', () => {
       );
       expect(link?.getAttribute('href')).toBe(href);
     }
+    const overview = within(document.body as unknown as HTMLElement);
+    const link = overview.getByRole('link', { name: 'Zu den Buchungen' });
+    expect(link.getAttribute('href')).toBe('/admin#bookings');
+    expect(overview.getByRole('region', { name: 'Buchungsübersicht' })).toBe(bookings);
+    expect(overview.queryByRole('link', backLinkName)).toBeNull();
   });
 });
