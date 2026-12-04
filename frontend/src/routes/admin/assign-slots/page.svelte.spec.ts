@@ -1,6 +1,7 @@
 import { page, userEvent, type Locator } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
+import { flushSync } from 'svelte';
 import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import { beforeNavigate } from '$app/navigation';
 import type { BeforeNavigate } from '@sveltejs/kit';
@@ -431,10 +432,9 @@ function expectAssignmentForms(forms: Record<string, string>[]): void {
 
 async function expandBookingCopies(): Promise<void> {
   await expect.element(page.getByTestId('time-slot-cell').nth(0)).toBeVisible();
-  const buttons = page.getByRole('button', { name: /^Aufklappen:/ });
-  const collapsedCount = buttons.all().length;
-  for (let index = 0; index < collapsedCount; index++) {
-    await buttons.nth(0).click();
+  // This is setup only; the disclosure and focus tests use native browser actions.
+  for (const button of page.getByRole('button', { name: /^Aufklappen:/ }).elements()) {
+    flushSync(() => (button as HTMLButtonElement).click());
   }
 }
 
@@ -1045,7 +1045,7 @@ describe('AssignmentPage', () => {
         assigned_time_slot_overwrite: finalOverride,
       });
       render(AssignmentPage, { data });
-      await expandBookingCopies();
+      await expandSlotBookingCopy(secondSlot.documentId, 'Alex Family');
       const reloaded = await openBookingDetails('Alex Family', 1);
 
       // Assert
@@ -1091,10 +1091,10 @@ describe('AssignmentPage', () => {
           saved(team, target, 'booking-a', state === 'sent retained', override),
         );
       render(AssignmentPage, { data });
-      await expandBookingCopies();
-      const select = page
-        .getByRole('combobox', { name: 'Team: Alex Family', exact: true })
-        .nth(state === 'same-team other row' ? 1 : 0);
+      if (state === 'same-team other row')
+        await expandSlotBookingCopy(target.documentId, 'Alex Family');
+      const cell = page.getByTestId('time-slot-cell').nth(state === 'same-team other row' ? 1 : 0);
+      const select = cell.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
       const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
       const initialRemainingCount = state === 'first assignment' ? 1 : 0;
       const initialTeamlessCount =

@@ -927,21 +927,27 @@ describe("Disposable Strapi persistence", () => {
     integrationTimeout_ms,
   );
 
-  it.each(["success", "cleared", "transport", "persistence"])(
-    "SendEmails_%s_Expect_HonestOutcomesAndIndependentPersistedFlags",
-    async (scenario) => {
+  it(
+    "SendEmails_Matrix_Expect_IndependentOutcomesAndFlagsAcrossRestart",
+    async () => {
       // Arrange
       const fixture = await createDisposableStrapi();
       try {
         let app = await fixture.load();
-        await seedRecords(app);
+        const scenarios = ["success", "cleared", "transport", "persistence"];
+        for (const _scenario of scenarios) await seedRecords(app);
+
         const confirmationUid =
           "api::booking-confirmation.booking-confirmation";
-        const config = await app.documents("api::config.config").findFirst();
-        await app.documents("api::config.config").update({
+        const configUid = "api::config.config";
+        const confirmations = app.documents(confirmationUid);
+        const config = await app.documents(configUid).findFirst();
+        await app.documents(configUid).update({
           documentId: config.documentId,
           data: {
             time_zone: "Asia/Tokyo",
+            verification_email_body_template:
+              defaults.verification_email_body_template,
             confirmation_email_subject_template: "Confirmation {{first_name}}",
             confirmation_email_body_template: [
               {
@@ -956,15 +962,27 @@ describe("Disposable Strapi persistence", () => {
             ],
           },
         });
-        const confirmations = await app
-          .documents(confirmationUid)
-          .findMany({ sort: "id:asc" });
-        for (const [index, confirmation] of confirmations.entries()) {
-          await app.documents(confirmationUid).update({
-            documentId: confirmation.documentId,
+        const savedConfig = await app.documents(configUid).findFirst();
+        const { bookings } = await readRecords(app);
+        expect(bookings).toHaveLength(scenarios.length * 2);
+        const matrix = scenarios.map((scenario, index) => {
+          const pair = bookings.slice(index * 2, index * 2 + 2);
+          return {
+            scenario,
+            pair,
+            bookingIds: pair.map(({ documentId }) => documentId),
+            confirmationIds: pair.map(
+              ({ confirmation }) => confirmation.documentId,
+            ),
+          };
+        });
+        for (const { scenario, confirmationIds } of matrix) {
+          const [leadId, siblingId] = confirmationIds;
+          await confirmations.update({
+            documentId: leadId,
             data: {
               confirmation_sent: false,
-              ...(scenario === "cleared" && index === 0
+              ...(scenario === "cleared"
                 ? {
                     assigned_time_slot_overwrite: null,
                     additional_hint_text: null,
@@ -972,114 +990,166 @@ describe("Disposable Strapi persistence", () => {
                 : {}),
             },
           });
+          await confirmations.update({
+            documentId: siblingId,
+            data: { confirmation_sent: false },
+          });
         }
-        const original = await readRecords(app);
-        const ids = original.bookings.map(({ documentId }) => documentId);
+
         const send = vi.mocked(app.plugin("email").provider.send);
-        send.mockClear();
-        const log = vi.spyOn(app.log, "error").mockImplementation(() => {});
         const secret = new Error(
           "Provider/DB secret-token personal@example.invalid",
         );
-        let failure: ReturnType<typeof vi.spyOn> | undefined;
-        if (scenario === "transport") send.mockRejectedValueOnce(secret);
-        if (scenario === "persistence")
-          failure = vi
-            .spyOn(app.documents(confirmationUid), "update")
-            .mockRejectedValueOnce(secret);
-        const request = new IncomingMessage(new Socket());
-        const ctx = app.server.app.createContext(
-          request,
-          new ServerResponse(request),
-        );
-        ctx.state = {
-          user: { id: 42, role: { type: "admin" } },
-          auth: { strategy: { name: "users-permissions" } },
-        };
-        ctx.request.body = {
-          bookingIds: ids,
-          timeZone: "Asia/Tokyo",
-          customizations: {
-            [ids[0]]: {
-              assigned_time_slot_overwrite:
-                scenario === "cleared" ? null : "2026-12-06T18:30:00.000Z",
-              additional_hint_text:
-                scenario === "cleared"
+        let before = await readRecords(app);
+        expect(before.history).toHaveLength(bookings.length * 2);
+        expect(before.rawHistory).toHaveLength(before.history.length);
+        for (const { scenario, pair, bookingIds, confirmationIds } of matrix) {
+          // Arrange
+          expect(
+            confirmationIds.map(
+              (id) =>
+                before.confirmations.find(({ documentId }) => documentId === id)
+                  ?.confirmation_sent,
+            ),
+            scenario,
+          ).toEqual([false, false]);
+          const cleared = scenario === "cleared";
+          const uncertain =
+            scenario === "transport" || scenario === "persistence";
+          send.mockClear();
+          const log = vi.spyOn(app.log, "error").mockImplementation(() => {});
+          const update = vi.spyOn(confirmations, "update");
+          if (scenario === "transport") send.mockRejectedValueOnce(secret);
+          if (scenario === "persistence") update.mockRejectedValueOnce(secret);
+          const request = new IncomingMessage(new Socket());
+          const ctx = app.server.app.createContext(
+            request,
+            new ServerResponse(request),
+          );
+          ctx.state = {
+            user: { id: 42, role: { type: "admin" } },
+            auth: { strategy: { name: "users-permissions" } },
+          };
+          ctx.request.body = {
+            bookingIds,
+            timeZone: "Asia/Tokyo",
+            customizations: {
+              [bookingIds[0]]: {
+                assigned_time_slot_overwrite: cleared
+                  ? null
+                  : "2026-12-06T18:30:00.000Z",
+                additional_hint_text: cleared
                   ? ""
                   : "Ring twice\nUse the side entrance",
+              },
             },
-          },
-        };
-        // Act
-        try {
-          await app.controller(confirmationUid).sendEmails(ctx);
-        } finally {
-          failure?.mockRestore();
-        }
-        // Assert
-        const success = ["success", "cleared"].includes(scenario);
-        const uncertain = ["transport", "persistence"].includes(scenario);
-        expect(ctx.body).toEqual({
-          results: {
-            [ids[0]]: success
-              ? { success: true }
-              : {
-                  success: false,
-                  error:
-                    "Email delivery could not be confirmed. Check sent status before retrying.",
-                  ...(uncertain ? { deliveryUncertain: true } : {}),
-                },
-            [ids[1]]: { success: true },
-          },
-        });
-        expect(send).toHaveBeenCalledTimes(original.bookings.length);
-        for (const [index, booking] of original.bookings.entries()) {
-          const email = send.mock.calls[index][0];
-          expect(email).toMatchObject({
-            to: booking.contact_person.email,
-            subject: `Confirmation ${booking.contact_person.first_name}`,
-          });
-          for (const content of [email.html, email.text]) {
-            expect(content).toContain(
-              `https://booking.example.invalid/?id=${booking.documentId}`,
-            );
-            expect(content).toContain("Montag 7.12. um 02:00 Uhr");
-            if (scenario === "cleared" && booking.documentId === ids[0]) {
-              expect(content).not.toContain("Montag 07.12.2026 um 03:30 Uhr");
-              expect(content).not.toContain("Ring twice");
-            } else {
-              expect(content).toContain("Montag 07.12.2026 um 03:30 Uhr");
-              expect(content).toContain("Ring twice");
-            }
-            expect(content).not.toContain("Unsaved hint");
-            expect(content).not.toContain("2026-12-06T18:30:00.000Z");
-            expect(content).not.toContain("Preserved rich hint");
-          }
-        }
-        expect(log.mock.calls).toEqual(
-          uncertain ? [["Confirmation email processing failed."]] : [],
-        );
-        log.mockRestore();
-        const after = await readRecords(app);
-        expect(after.history).toEqual(original.history);
-        expect(after.rawHistory).toEqual(original.rawHistory);
-        for (const [index, confirmation] of after.confirmations.entries()) {
-          const sent = index === 1 || success;
-          expect(confirmation).toEqual({
-            ...original.confirmations[index],
-            ...(sent
-              ? {
-                  updatedAt: confirmation.updatedAt,
-                  publishedAt: confirmation.publishedAt,
+          };
+
+          try {
+            // Act
+            await app.controller(confirmationUid).sendEmails(ctx);
+
+            // Assert
+            expect(ctx.body, scenario).toEqual({
+              results: {
+                [bookingIds[0]]: uncertain
+                  ? {
+                      success: false,
+                      error:
+                        "Email delivery could not be confirmed. Check sent status before retrying.",
+                      deliveryUncertain: true,
+                    }
+                  : { success: true },
+                [bookingIds[1]]: { success: true },
+              },
+            });
+            expect(send, scenario).toHaveBeenCalledTimes(pair.length);
+            for (const [bookingIndex, booking] of pair.entries()) {
+              const email = send.mock.calls[bookingIndex][0];
+              expect(email).toMatchObject({
+                to: booking.contact_person.email,
+                subject: `Confirmation ${booking.contact_person.first_name}`,
+              });
+              const clearedBooking = cleared && bookingIndex === 0;
+              const originalSlot = "Montag 7.12. um 02:00 Uhr";
+              const overwrittenSlot = "Montag 07.12.2026 um 03:30 Uhr";
+              const assignedSlot = clearedBooking
+                ? originalSlot
+                : overwrittenSlot;
+              const bookingUrl = `https://booking.example.invalid/?id=${booking.documentId}`;
+              for (const [content, lineBreak] of [
+                [email.html, "<br />"],
+                [email.text, "\n"],
+              ]) {
+                const hint = clearedBooking
+                  ? ""
+                  : `Ring twice${lineBreak}Use the side entrance`;
+                expect(content).toContain(
+                  [assignedSlot, originalSlot, hint, bookingUrl].join("|"),
+                );
+                if (clearedBooking) {
+                  expect(content).not.toContain(overwrittenSlot);
+                  expect(content).not.toContain("Ring twice");
                 }
-              : {}),
-            confirmation_sent: sent,
+                expect(content).not.toContain("Unsaved hint");
+                expect(content).not.toContain("2026-12-06T18:30:00.000Z");
+                expect(content).not.toContain("Preserved rich hint");
+              }
+            }
+            const writeOffset = scenario === "transport" ? 1 : 0;
+            expect(
+              update.mock.calls.map(([params]) => params.documentId),
+              scenario,
+            ).toEqual(confirmationIds.slice(writeOffset));
+            const writeOrders = update.mock.invocationCallOrder;
+            for (const [writeIndex, order] of writeOrders.entries()) {
+              expect(order).toBeGreaterThan(
+                send.mock.invocationCallOrder[writeIndex + writeOffset],
+              );
+            }
+            expect(log.mock.calls, scenario).toEqual(
+              uncertain ? [["Confirmation email processing failed."]] : [],
+            );
+          } finally {
+            update.mockRestore();
+            log.mockRestore();
+          }
+
+          const after = await readRecords(app);
+          const sentIds = confirmationIds.slice(uncertain ? 1 : 0);
+          const sentFlag = {
+            confirmation_sent: true,
+            updatedAt: expect.any(String),
+            publishedAt: expect.any(String),
+          };
+          expect(after, scenario).toEqual({
+            ...before,
+            bookings: before.bookings.map((booking) =>
+              sentIds.includes(booking.confirmation.documentId)
+                ? {
+                    ...booking,
+                    confirmation: { ...booking.confirmation, ...sentFlag },
+                  }
+                : booking,
+            ),
+            confirmations: before.confirmations.map((confirmation) =>
+              sentIds.includes(confirmation.documentId)
+                ? { ...confirmation, ...sentFlag }
+                : confirmation,
+            ),
           });
+          expect(await app.documents(configUid).findFirst()).toEqual(
+            savedConfig,
+          );
+          before = after;
         }
+
         // Act
         app = await fixture.load();
+
         // Assert
-        expect(await readRecords(app)).toEqual(after);
+        expect(await readRecords(app)).toEqual(before);
+        expect(await app.documents(configUid).findFirst()).toEqual(savedConfig);
         expect(app.server.httpServer.listening).toBe(false);
       } finally {
         await fixture.destroy();

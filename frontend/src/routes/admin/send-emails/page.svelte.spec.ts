@@ -505,23 +505,52 @@ describe('customization autosave action integration', () => {
     render(SendEmailsPage, { data: { ...structuredClone(data), bookingFocusError } });
     // Assert
     await expect.element(page.getByRole('status')).toHaveTextContent(bookingFocusError);
+    expect(page.getByRole('checkbox', { checked: true }).elements()).toHaveLength(0);
     await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('SendEmailsPage_ReturnToSelection_Expect_ConsumedEntryFocusAndUnchangedManualSelection', async () => {
     // Arrange
-    render(SendEmailsPage, { data: { ...structuredClone(data), focusBookingId: 'booking-a' } });
-    const row = page.getByRole('group', { name: 'a Family', exact: true });
+    render(SendEmailsPage, {
+      data: {
+        ...structuredClone(data),
+        bookings: structuredClone(filterBookings),
+        focusBookingId: 'booking-c',
+      },
+    });
+    const row = page.getByRole('group', { name: 'Sam Pending', exact: true });
+    const checkbox = row.getByRole('checkbox');
+    const next = page.getByRole('button', { name: 'Weiter', exact: true });
     await expect.element(row).toHaveFocus();
+    expect(
+      page
+        .getByTestId('email-wizard-progress')
+        .getByRole('button')
+        .elements()
+        .map((button) => button.textContent?.trim().replace(/\s+/g, ' ')),
+    ).toEqual(['1 Auswahl', '2 Anpassungen', '3 Vorschau', '4 Bestätigung', '5 Ergebnisse']);
     // Act
-    await row.getByRole('checkbox').click();
-    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await checkbox.click();
+    await next.click();
+    // Assert
+    await expect
+      .element(page.getByRole('heading', { name: 'Anpassungen pro Buchung', exact: true }))
+      .toBeVisible();
+    expect(
+      page
+        .getByTestId('bookings-scroll-container')
+        .getByTestId(/^booking-card-/)
+        .elements(),
+    ).toHaveLength(1);
+    await expect.element(page.getByTestId('booking-card-booking-c')).toBeVisible();
+    // Act
     await page.getByRole('button', { name: 'Zurück', exact: true }).click();
     // Assert
     await expect.element(row).toBeVisible();
     await expect.element(row).not.toHaveFocus();
-    await expect.element(row.getByRole('checkbox')).toBeChecked();
+    expect(page.getByRole('checkbox', { checked: true }).elements()).toEqual([checkbox.element()]);
+    await expect.element(next).toBeEnabled();
     expect(fetch).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,4 @@
-import { cdp, page } from 'vitest/browser';
+import { cdp, page, type Locator } from 'vitest/browser';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import type { ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
@@ -185,6 +185,12 @@ function progressStep(label: string) {
     .getByTestId('email-wizard-progress')
     .getByRole('button')
     .filter({ has: page.getByText(label, { exact: true }) });
+}
+
+async function resultFor(booking: AdminBooking): Promise<Locator> {
+  const recipient = page.getByText(booking.contact_person.email, { exact: true });
+  await expect.element(recipient).toBeVisible();
+  return page.elementLocator(recipient.element().parentElement!);
 }
 
 async function selectBookings(indexes: number[]): Promise<void> {
@@ -4498,7 +4504,7 @@ describe('EmailWizard.svelte', () => {
       )
       .mockResolvedValueOnce(
         new Map<string, EmailSendResult>([
-          ['booking-2', { success: false, error: 'Sign in before sending again' }],
+          ['booking-2', { success: false, error: 'Assignment removed before transport' }],
         ]),
       )
       .mockResolvedValueOnce(recoveredResults);
@@ -4515,16 +4521,19 @@ describe('EmailWizard.svelte', () => {
       .click();
 
     // Assert
-    await expect
-      .element(page.getByText('Fehler: Sign in before sending again', { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(page.getByText('Zustellung ungewiss', { exact: true }).last())
-      .toBeVisible();
+    const [alreadySent, unresolved] = await Promise.all(mockBookings.map(resultFor));
+    const rejection = 'Fehler: Assignment removed before transport';
+    await expect.element(unresolved).toHaveTextContent(rejection);
+    await expect.element(unresolved).toHaveTextContent('Zustellung ungewiss');
+    await expect.element(alreadySent).not.toHaveTextContent(rejection);
+    await expect.element(alreadySent).not.toHaveTextContent('Zustellung ungewiss');
     await expect
       .element(page.getByRole('button', { name: /Fehlgeschlagene E-Mails erneut versenden/ }))
       .not.toBeInTheDocument();
-    await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
+    await expect.element(alreadySent).toHaveTextContent('E-Mail versendet');
+    await expect
+      .element(page.getByRole('button', { name: 'Ungeklärte E-Mails erneut versenden (1)' }))
+      .toBeEnabled();
     expect(onSendEmails).toHaveBeenCalledTimes(2);
 
     // Act
@@ -4547,7 +4556,10 @@ describe('EmailWizard.svelte', () => {
     // Assert
     expect(onSendEmails).toHaveBeenCalledTimes(3);
     for (const call of onSendEmails.mock.calls.slice(1)) expect(call[0]).toEqual(['booking-2']);
-    expect(page.getByText('E-Mail versendet', { exact: true }).elements()).toHaveLength(2);
+    await expect.element(unresolved).toHaveTextContent('E-Mail versendet');
+    await expect.element(unresolved).not.toHaveTextContent('Zustellung ungewiss');
+    await expect.element(unresolved).not.toHaveTextContent(rejection);
+    await expect.element(alreadySent).toHaveTextContent('E-Mail versendet');
   });
 
   it.each(['throws', 'empty', 'partial'])(
@@ -4726,14 +4738,17 @@ describe('EmailWizard.svelte', () => {
     // Act
     await page.getByRole('button', { name: 'Neue E-Mails versenden', exact: true }).click();
     await openConfirmation([0, 1]);
+    await expect
+      .element(page.getByRole('button', { name: 'Ungeklärte E-Mails erneut versenden (1)' }))
+      .toBeEnabled();
     await confirmSend();
 
     // Assert
     expect(onSendEmails).toHaveBeenNthCalledWith(2, ['booking-2'], {}, mailTimeZone);
-    await expect
-      .element(page.getByText('Zustellung ungewiss', { exact: true }).last())
-      .toBeVisible();
-    await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
+    const [unresolved, alreadySent] = await Promise.all(mockBookings.map(resultFor));
+    await expect.element(unresolved).toHaveTextContent('Zustellung ungewiss');
+    await expect.element(alreadySent).toHaveTextContent('E-Mail versendet');
+    await expect.element(alreadySent).not.toHaveTextContent('Zustellung ungewiss');
 
     // Act
     await page
@@ -4745,7 +4760,9 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     expect(onSendEmails).toHaveBeenNthCalledWith(3, ['booking-1'], {}, mailTimeZone);
-    expect(page.getByText('E-Mail versendet', { exact: true }).elements()).toHaveLength(2);
+    await expect.element(unresolved).toHaveTextContent('E-Mail versendet');
+    await expect.element(unresolved).not.toHaveTextContent('Zustellung ungewiss');
+    await expect.element(alreadySent).toHaveTextContent('E-Mail versendet');
   });
 
   it.each(['send-success', 'uncertain'])(
