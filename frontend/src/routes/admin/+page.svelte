@@ -1,11 +1,14 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { onMount, tick, untrack } from 'svelte';
-  import { groupTimeSlotsByDay, isTimeSlotFull } from '$lib/utils/bookingInventory';
-  import { formatDateTimeRange } from '$lib/utils/dateFormat';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { isTimeSlotFull } from '$lib/utils/bookingInventory';
+  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
+  import { formatAdminDate } from '$lib/utils/dateFormat';
   import BookingTable from '$lib/components/admin/BookingTable.svelte';
   import BookingDetailsContent from '$lib/components/admin/BookingDetailsContent.svelte';
   import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
+  import type { InventoryTimeSlot } from '$lib/types/admin';
   import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getAdminWorkFocus } from '$lib/utils/adminWorkFocus';
@@ -131,11 +134,20 @@
   const focus = $derived(getAdminWorkFocus(data, clock.timestamp_ms));
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
-  let mounted = $state(false);
+  let timeZone = $state<string | null>(null);
   onMount(() => {
-    mounted = true;
+    timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   });
-  const groupedSlots = $derived(mounted ? groupTimeSlotsByDay(data.timeSlots) : {});
+  const groupedSlots = $derived.by(() => {
+    const groups = new SvelteMap<string, InventoryTimeSlot[]>();
+    if (timeZone === null) return groups;
+    for (const slot of data.timeSlots) {
+      const day = formatAdminDate(slot.start, timeZone);
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day)!.push(slot);
+    }
+    return groups;
+  });
 
   $effect(() => {
     // Restore the current account before tracking raw edits for writes, independently of debounce.
@@ -232,18 +244,18 @@
       <p role="alert" class="text-red-700">{data.inventoryError}</p>
     {:else if data.timeSlots.length === 0}
       <p class="text-gray-600">Keine Zeitslots vorhanden.</p>
-    {:else if !mounted}
+    {:else if timeZone === null}
       <p role="status" class="text-gray-600">Zeitslots werden geladen …</p>
     {:else}
       <div class="space-y-6">
-        {#each Object.entries(groupedSlots) as [day, slots] (day)}
+        {#each groupedSlots as [day, slots] (day)}
           <div>
             <h3 class="mb-2 text-lg font-medium text-surfie-green">{day}</h3>
             <ul class="grid grid-cols-1 gap-1 sm:grid-cols-2">
               {#each slots as slot (slot.documentId)}
                 <li class="flex items-center rounded-lg border border-gray-200 p-3 shadow-xs">
                   <span class="text-gray-800">
-                    {formatDateTimeRange(new Date(slot.start), new Date(slot.end))}
+                    {formatPlanningSlot(slot, timeZone)}
                   </span>
                   {#if isTimeSlotFull(slot)}
                     <span class="ml-2 text-sm text-sun-700">ausgebucht</span>

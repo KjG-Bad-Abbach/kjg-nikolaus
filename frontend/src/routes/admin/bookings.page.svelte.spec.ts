@@ -156,7 +156,7 @@ describe('AdminPage bookings', () => {
     await expect
       .element(dialog.getByTestId('effective-appointment'))
       .toHaveTextContent(
-        `Termin: ${formatPlanningAppointment(selected, timeZone)} · Team: Team A (2099-12-01)`,
+        `Termin: ${formatPlanningAppointment(selected, timeZone)} · Team: Team A (01.12.2099)`,
       );
     await expect
       .element(dialog.getByTestId('booking-conflicts'))
@@ -177,11 +177,9 @@ describe('AdminPage bookings', () => {
       label.textContent,
       label.nextElementSibling?.textContent?.trim().replace(/\s+/g, ' '),
     ]);
-    const preferredWindow = `${new Date(assignedSlot.start).toLocaleString('de-DE')} – ${new Date(
-      assignedSlot.end,
-    ).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+    const preferredWindow = formatPlanningSlot(assignedSlot, timeZone);
     expect(fields).toEqual([
-      ['Gewählte Zeitfenster', expect.stringContaining(preferredWindow.replace(/\s+/g, ' '))],
+      ['Gewählte Zeitfenster', expect.stringContaining(preferredWindow)],
       ['Kontakt', 'Alex Complete'],
       ['E-Mail', 'alex@example.com'],
       ['Telefon', '123456789'],
@@ -489,8 +487,9 @@ describe('AdminPage bookings', () => {
     await expect.element(page.getByTestId('status-badge')).toHaveTextContent('Vollständig');
     await expect.element(page.getByTestId('booking-count')).toHaveTextContent('1 von 1 Buchungen');
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const expectedDate = new Date(assignedSlot.start).toLocaleString('de-DE', { timeZone });
-    await expect.element(page.getByTestId('assigned-slot')).toHaveTextContent(expectedDate);
+    await expect
+      .element(page.getByTestId('assigned-slot'))
+      .toHaveTextContent(formatPlanningSlot(assignedSlot, timeZone));
     await expect.element(page.getByTestId('deadline-summary')).not.toBeInTheDocument();
     await expect.element(page.getByTestId('deadline-banner')).not.toBeInTheDocument();
   });

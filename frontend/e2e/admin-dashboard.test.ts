@@ -45,25 +45,31 @@ test('removed dashboard URL returns not found without a compatibility redirect',
   }
 });
 
-for (const [timeZone, days, labels] of [
+for (const [timeZone, days, labels, deadlines] of [
   [
     'Europe/Berlin',
-    ['Do 5.12.', 'Fr 6.12.'],
+    ['05.12.2030', '06.12.2030'],
     [
-      'Do 5.12. 23:30 - Fr 6.12. 00:00 Uhr',
-      'Fr 6.12. 00:30 - 01:00 Uhr',
-      'Fr 6.12. 09:00 - 09:30 Uhr',
+      '05.12.2030 23:30 - 06.12.2030 00:00 Uhr',
+      '06.12.2030 00:30 - 01:00 Uhr',
+      '06.12.2030 09:00 - 09:30 Uhr',
     ],
+    ['20.11.2030 23:00 Uhr', '01.12.2030 23:00 Uhr'],
   ],
   [
     'Asia/Tokyo',
-    ['Fr 6.12.'],
-    ['Fr 6.12. 07:30 - 08:00 Uhr', 'Fr 6.12. 08:30 - 09:00 Uhr', 'Fr 6.12. 17:00 - 17:30 Uhr'],
+    ['06.12.2030'],
+    [
+      '06.12.2030 07:30 - 08:00 Uhr',
+      '06.12.2030 08:30 - 09:00 Uhr',
+      '06.12.2030 17:00 - 17:30 Uhr',
+    ],
+    ['21.11.2030 07:00 Uhr', '02.12.2030 07:00 Uhr'],
   ],
 ] as const) {
   test.describe(`overview inventory in ${timeZone}`, () => {
     test.use({ timezoneId: timeZone });
-    test('shows native paginated availability read-only with wizard day and time formatting', async ({
+    test('shows native paginated availability read-only with local day and time formatting', async ({
       page,
       adminBackend,
     }) => {
@@ -100,7 +106,7 @@ for (const [timeZone, days, labels] of [
       const slots = inventory.getByRole('listitem');
       await expect(slots).toHaveCount(3);
       for (const [index, label] of labels.entries()) {
-        await expect(slots.nth(index)).toContainText(label);
+        await expect(slots.nth(index).getByText(label, { exact: true })).toBeVisible();
         if (index === 1) await expect(slots.nth(index)).not.toContainText('ausgebucht');
         else {
           const fullLabel = slots.nth(index).getByText('ausgebucht', { exact: true });
@@ -130,12 +136,12 @@ for (const [timeZone, days, labels] of [
         bookingReads.map(({ query }) => new URLSearchParams(query).get('pagination[page]')),
       ).toEqual(['1', '2']);
       expect(snapshot.requests.filter(({ path }) => path === '/api/config')).toHaveLength(1);
-      await expect(page.getByTestId('planning-deadline-card')).toContainText(
-        new Date(scenario.config.route_planning_deadline).toLocaleString('de-DE', { timeZone }),
-      );
-      await expect(page.getByTestId('final-deadline-card')).toContainText(
-        new Date(scenario.config.final_deadline).toLocaleString('de-DE', { timeZone }),
-      );
+      await expect(
+        page.getByTestId('planning-deadline-card').getByText(deadlines[0], { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('final-deadline-card').getByText(deadlines[1], { exact: true }),
+      ).toBeVisible();
       const bookings = page.getByRole('region', { name: 'Buchungsübersicht' });
       expect(
         await inventory.evaluate(
@@ -317,11 +323,9 @@ test('overview reports both failed reads distinctly and recovers both sections o
   await expect(inventory.getByRole('listitem')).toHaveCount(0);
   await expect(page.getByTestId('booking-row')).toHaveCount(0);
   await expectUnknownSummary(page);
-  await expect(page.getByTestId('planning-deadline-card')).toContainText(
-    new Date(scenario.config.route_planning_deadline).toLocaleString('de-DE', {
-      timeZone: 'Europe/Berlin',
-    }),
-  );
+  await expect(
+    page.getByTestId('planning-deadline-card').getByText('20.11.2030 23:00 Uhr', { exact: true }),
+  ).toBeVisible();
   const snapshot = await adminBackend({ action: 'snapshot' });
   for (const path of ['/api/bookings', '/api/time-slots']) {
     const reads = snapshot.requests.filter((request) => request.path === path);
@@ -512,7 +516,7 @@ test('overview loads all paginated documents and nested relations through privat
       .filter({ hasText: 'maple@example.test' })
       .getByTestId('status-badge'),
   ).toHaveClass(/red/);
-  await expect(ada.getByTestId('assigned-slot')).toHaveText('5.12.2030, 20:00:00');
+  await expect(ada.getByTestId('assigned-slot')).toHaveText('05.12.2030 20:00 - 20:30 Uhr');
   await expect(ada.getByTestId('confirmed-sent')).toHaveText('✓ Versendet');
   await expect(page.getByTestId('not-confirmed')).toHaveCount(3);
   await expect(page.getByTestId('status-badge')).toHaveCount(4);

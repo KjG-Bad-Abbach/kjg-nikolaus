@@ -42,6 +42,7 @@
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import { compareTimeSlotStarts } from '$lib/utils/bookingInventory';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import {
     compareBookingLocations,
     compareTeamNames,
@@ -184,14 +185,6 @@
       month: '2-digit',
       day: '2-digit',
     });
-    const labelFormatter = new Intl.DateTimeFormat('de-DE', {
-      timeZone,
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-
     for (const slot of timeSlots) {
       const date = new Date(slot.start);
       const parts = Object.fromEntries(
@@ -200,11 +193,9 @@
       const dateKey = `${parts.year}-${parts.month}-${parts.day}`; // YYYY-MM-DD
 
       if (!groups.has(dateKey)) {
-        const dateLabel = labelFormatter.format(date);
-
         groups.set(dateKey, {
           date: dateKey,
-          dateLabel,
+          dateLabel: formatAdminCalendarDate(dateKey),
           slots: [],
         });
       }
@@ -217,13 +208,7 @@
       // Team days are calendar labels, never instants interpreted in the device or mail zone.
       groups.set(team.date, {
         date: team.date,
-        dateLabel: new Intl.DateTimeFormat('de-DE', {
-          timeZone: 'UTC',
-          weekday: 'long',
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric',
-        }).format(new Date(`${team.date}T00:00:00Z`)),
+        dateLabel: formatAdminCalendarDate(team.date),
         slots: [],
       });
     }
@@ -427,7 +412,9 @@
       <input
         use:focusCreation={creating}
         data-team-key={key}
-        aria-label={creating ? `Neuer Teamname: ${input!.date}` : `Teamname: ${saved.name}`}
+        aria-label={creating
+          ? `Neuer Teamname: ${formatAdminCalendarDate(input!.date)}`
+          : `Teamname: ${saved.name}`}
         class="mt-1 w-full min-w-0 rounded border border-gray-300 px-2 py-1 disabled:bg-gray-100"
         value={input?.name ?? saved?.name ?? ''}
         disabled={locked}
@@ -571,7 +558,7 @@
                 <button
                   type="button"
                   class="rounded border border-gray-300 px-3 py-1 text-sm disabled:text-gray-500"
-                  aria-label={`Team erstellen: ${dayGroup.date}`}
+                  aria-label={`Team erstellen: ${dayGroup.dateLabel}`}
                   data-create-team
                   disabled={!canEditTeams || teamInputs.has(`create:${dayGroup.date}`)}
                   onclick={() => onCreateTeam(dayGroup.date)}>Team erstellen</button
@@ -579,7 +566,7 @@
                 <button
                   type="button"
                   class="text-sm text-blue-700 underline hover:text-blue-900"
-                  aria-label={`Alle Besuche aufklappen: ${dayGroup.date}`}
+                  aria-label={`Alle Besuche aufklappen: ${dayGroup.dateLabel}`}
                   onclick={() => expandTeamVisits(dayGroup.date)}>Alle Besuche aufklappen</button
                 >
               </div>
@@ -633,7 +620,7 @@
                         </p>
                         {#if teamDayWarning(booking)}
                           <p class="text-xs font-medium text-amber-800">
-                            Abweichung vom Teamtag {team.date}
+                            Abweichung vom Teamtag {formatAdminCalendarDate(team.date)}
                           </p>
                         {/if}
                         <p class="break-words" data-testid="route-address">

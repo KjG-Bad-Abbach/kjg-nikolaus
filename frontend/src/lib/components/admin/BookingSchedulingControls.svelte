@@ -7,6 +7,7 @@
     PlanningTimeSlot,
   } from '$lib/types/admin';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import {
     canEditSlotAssignment,
     compareTeamNames,
@@ -161,7 +162,7 @@
           <option value={null} data-remove-team>{describeTeamRemoval(booking)}</option>
         {/if}
         {#each timeSlotId === null ? [] : teamDays as date (date)}
-          <optgroup label={date}>
+          <optgroup label={formatAdminCalendarDate(date)}>
             {#each (teams ?? [])
               .filter((team) => team.date === date)
               .sort(compareTeamNames) as team (team.documentId)}

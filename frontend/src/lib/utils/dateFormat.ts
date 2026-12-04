@@ -62,3 +62,54 @@ export function formatDateTimeRange(start: Date, end: Date): string {
 export function formatTimeSlotGroup(date: Date): string {
   return formatDate(date);
 }
+
+export function formatAdminCalendarDate(date: string): string {
+  const [year, month, day] = date.split('-');
+  return `${day}.${month}.${year}`;
+}
+
+function adminDateTimeParts(
+  timestamp: string | number,
+  timeZone: string,
+): { date: string; time: string } | null {
+  const instant = new Date(timestamp);
+  if (!Number.isFinite(instant.getTime())) return null;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('de-DE', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, value]),
+  );
+  return {
+    date: `${parts.day}.${parts.month}.${parts.year}`,
+    time: `${parts.hour}:${parts.minute}`,
+  };
+}
+
+export function formatAdminDate(timestamp: string, timeZone: string): string {
+  return adminDateTimeParts(timestamp, timeZone)?.date ?? 'Datum nicht verfügbar';
+}
+
+export function formatAdminDateTime(timestamp: string | number, timeZone: string): string {
+  const parts = adminDateTimeParts(timestamp, timeZone);
+  return parts ? `${parts.date} ${parts.time} Uhr` : 'Zeit nicht verfügbar';
+}
+
+export function formatAdminDateTimeRange(
+  start: string | number,
+  end: string | number,
+  timeZone: string,
+): string {
+  const from = adminDateTimeParts(start, timeZone);
+  const to = adminDateTimeParts(end, timeZone);
+  if (!from || !to) return 'Zeit nicht verfügbar';
+  const endDate = from.date === to.date ? '' : `${to.date} `;
+  return `${from.date} ${from.time} - ${endDate}${to.time} Uhr`;
+}

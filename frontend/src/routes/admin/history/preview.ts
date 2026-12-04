@@ -1,4 +1,5 @@
 import type { ChangeObject } from 'diff';
+import { formatAdminDateTime, formatAdminDateTimeRange } from '$lib/utils/dateFormat';
 import {
   childFields,
   childFieldKeys,
@@ -19,14 +20,28 @@ export type DiffTable = {
   groups: DiffGroup[];
 };
 
-function slotLabel(value: string | null): string {
+function slotLabel(value: string | null, timeZone: string): string {
   if (!value) return 'Nicht zugewiesen';
   const [start, end, override] = JSON.parse(value);
   const from = Date.parse(override ?? start);
   if (!Number.isFinite(from)) return 'Zeit nicht verfügbar';
   const duration = Date.parse(end) - Date.parse(start);
-  const formatter = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-  return duration > 0 ? formatter.formatRange(from, from + duration) : formatter.format(from);
+  return duration > 0
+    ? formatAdminDateTimeRange(from, from + duration, timeZone)
+    : formatAdminDateTime(from, timeZone);
+}
+
+function chosenSlotLabels(value: string | null, timeZone: string): string {
+  if (!value) return '';
+  return value
+    .split('\n')
+    .map((range) => {
+      const [start, end] = range.split(' – ');
+      return end
+        ? formatAdminDateTimeRange(start, end, timeZone)
+        : formatAdminDateTime(start, timeZone);
+    })
+    .join('\n');
 }
 export function childComparisonGroup(
   before: Child | null,
@@ -108,9 +123,16 @@ export function comparisonTables(
 ): DiffTable[] {
   return fields.map((entry) => {
     if (entry.field !== 'Kinder') {
-      const values =
+      const format =
         entry.field === 'Zugewiesener Zeitslot'
-          ? { before: slotLabel(entry.before), after: slotLabel(entry.after) }
+          ? slotLabel
+          : entry.field === 'Gewählte Zeitfenster'
+            ? chosenSlotLabels
+            : null;
+      const timeZone = format && new Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const values =
+        format && timeZone
+          ? { before: format(entry.before, timeZone), after: format(entry.after, timeZone) }
           : { before: entry.before, after: entry.after };
       return { field: entry.field, groups: [{ rows: [{ values }] }] };
     }

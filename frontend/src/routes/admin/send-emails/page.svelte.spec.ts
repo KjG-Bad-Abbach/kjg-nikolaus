@@ -1,8 +1,7 @@
-import { page } from 'vitest/browser';
+import { cdp, page } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
-import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import type { AdminBooking, DailyTeam } from '$lib/types/admin';
 import { getBookingName } from '$lib/utils/bookingName';
 import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
@@ -346,7 +345,7 @@ describe('customization autosave action integration', () => {
     await expect.element(overwrite).toBeDisabled();
     await expect.element(hint).toBeEnabled();
     await expect.element(otherHint).toBeEnabled();
-    await expect.element(displayedSlot).toHaveTextContent('06.12.2026, 18:00');
+    await expect.element(displayedSlot).toHaveTextContent('06.12.2026 18:00 - 18:30 Uhr');
     expect(requests()).toEqual(expectedWrites.slice(0, 1));
 
     // Act
@@ -359,7 +358,7 @@ describe('customization autosave action integration', () => {
     // Assert
     expect(requests()).toEqual(expectedWrites.slice(0, 2));
     await expect.element(overwrite).toBeDisabled();
-    await expect.element(displayedSlot).toHaveTextContent('06.12.2026, 18:00');
+    await expect.element(displayedSlot).toHaveTextContent('06.12.2026 18:00 - 18:30 Uhr');
     await expect.element(otherHint).toBeEnabled();
     await expect.element(otherHint).toHaveValue(otherPatch.additional_hint_text);
     await expect.element(hint).toBeEnabled();
@@ -376,7 +375,7 @@ describe('customization autosave action integration', () => {
     // Assert
     await expect.element(overwrite).toBeEnabled();
     await expect.element(overwrite).toHaveValue(savedAppointment);
-    await expect.element(displayedSlot).toHaveTextContent('08.12.2026, 19:00');
+    await expect.element(displayedSlot).toHaveTextContent('08.12.2026 19:00 - 19:30 Uhr');
     await expect.element(hint).toBeEnabled();
     await expect.element(hint).toHaveValue(hintPatch.additional_hint_text);
     await expect.element(page.getByTestId('customization-pending')).toBeVisible();
@@ -742,12 +741,7 @@ describe('customization autosave action integration', () => {
       });
       await expect
         .element(page.getByTestId('email-preview-slot-warning'))
-        .toHaveTextContent(
-          formatAppointmentTimestamp(
-            new Date(2026, 11, 7, 20, 15).toISOString(),
-            Intl.DateTimeFormat().resolvedOptions().timeZone,
-          ),
-        );
+        .toHaveTextContent('07.12.2026 20:15 Uhr');
       await expect.element(page.getByTestId('email-preview-hint-warning')).not.toBeInTheDocument();
     },
   );
@@ -1558,13 +1552,18 @@ describe('canonical preview callback', () => {
   it('HandlePreviewEmail_SelectedBookingAndCustomization_Expect_ConfiguredZoneEnvelopeAndBrowserLocalDetails', async () => {
     // Arrange
     mockRequests(async () => previewed());
+    await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' });
     const resolved = Intl.DateTimeFormat().resolvedOptions();
     vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
       ...resolved,
       timeZone: 'Asia/Tokyo',
     });
     // Act
-    await openPreview();
+    try {
+      await openPreview();
+    } finally {
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    }
     // Assert
     await expect
       .element(page.getByTestId('email-preview-subject'))
@@ -1590,9 +1589,7 @@ describe('canonical preview callback', () => {
     expect(switched.get('customization')).toBe(JSON.stringify({}));
     await expect
       .element(page.getByTestId('email-preview-slot-warning'))
-      .toHaveTextContent(
-        formatAppointmentTimestamp(new Date(2026, 11, 6, 19, 30).toISOString(), 'Asia/Tokyo'),
-      );
+      .toHaveTextContent('07.12.2026 03:30 Uhr');
     expect(switched.get('timeZone')).toBe(data.config.time_zone);
     expect(sendRequests()).toHaveLength(0);
   });

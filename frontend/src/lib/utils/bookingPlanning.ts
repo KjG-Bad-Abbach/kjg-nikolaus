@@ -7,11 +7,15 @@ import type {
   TimeSlot,
 } from '$lib/types/admin';
 import {
-  formatAppointmentTimestamp,
   isAppointmentTimestamp,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
 import { getBookingName } from './bookingName';
+import {
+  formatAdminCalendarDate,
+  formatAdminDateTime,
+  formatAdminDateTimeRange,
+} from './dateFormat';
 import { trim } from './string';
 
 const textOrder = new Intl.Collator('de', { sensitivity: 'base' });
@@ -94,16 +98,8 @@ export function canEditSlotAssignment(
 }
 
 export function formatPlanningSlot(slot: TimeSlot, timeZone: string): string {
-  const date = new Date(slot.start).toLocaleString('de-DE', {
-    timeZone,
-    weekday: 'short',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  return slot.label ? `${date} · ${slot.label}` : date;
+  const range = formatAdminDateTimeRange(slot.start, slot.end, timeZone);
+  return slot.label ? `${range} · ${slot.label}` : range;
 }
 
 export function getPlanningAppointment(booking: AdminBooking): string | undefined {
@@ -236,7 +232,7 @@ export function teamDayWarning(candidate: AdminBooking): string | null {
   const after = planningDate(getPlanningAppointment(candidate));
   const team = candidate.confirmation?.assigned_team;
   if (team && after !== team.date) {
-    return `Der Termin liegt nicht am Teamtag ${team.date} (${team.name}). Die Teamzugehörigkeit bleibt erhalten. Möchtest du diese Abweichung zuweisen?`;
+    return `Der Termin liegt nicht am Teamtag ${formatAdminCalendarDate(team.date)} (${team.name}). Die Teamzugehörigkeit bleibt erhalten. Möchtest du diese Abweichung zuweisen?`;
   }
   return null;
 }
@@ -256,7 +252,7 @@ export function planningDayWarning(
   const team = candidate.confirmation?.assigned_team;
   // A different slot-card day still needs approval when the effective appointment is unchanged.
   if (sourceSlot && team && planningDate(sourceSlot.start) !== team.date) {
-    return `Das Team ${team.name} gehört zum Teamtag ${team.date}, nicht zum Tag des gewählten Zeitslots. Möchtest du diese Abweichung zuweisen?`;
+    return `Das Team ${team.name} gehört zum Teamtag ${formatAdminCalendarDate(team.date)}, nicht zum Tag des gewählten Zeitslots. Möchtest du diese Abweichung zuweisen?`;
   }
   return null;
 }
@@ -267,7 +263,7 @@ export function formatPlanningAppointment(booking: AdminBooking, timeZone: strin
   if (!isAppointmentTimestamp(timestamp)) {
     return 'Gespeicherter Termin ungültig. Bitte im E-Mail-Bereich korrigieren.';
   }
-  return formatAppointmentTimestamp(timestamp, timeZone);
+  return formatAdminDateTime(timestamp, timeZone);
 }
 
 export function localPlanningTime(booking: AdminBooking): string {
@@ -364,7 +360,11 @@ export function getPlanningConflicts(
 }
 
 export function formatPlanningInterval(interval: PlanningInterval, timeZone: string): string {
-  return `${formatAppointmentTimestamp(new Date(interval.start_min * millisecondsPerMinute_ms).toISOString(), timeZone)} – ${formatAppointmentTimestamp(new Date(interval.end_min * millisecondsPerMinute_ms).toISOString(), timeZone)}`;
+  return formatAdminDateTimeRange(
+    interval.start_min * millisecondsPerMinute_ms,
+    interval.end_min * millisecondsPerMinute_ms,
+    timeZone,
+  );
 }
 
 export const planningConflictExplanation =

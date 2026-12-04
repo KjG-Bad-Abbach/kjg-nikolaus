@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { PageData } from './$types';
   import { resolve } from '$app/paths';
-  import { flushSync } from 'svelte';
+  import { flushSync, onMount } from 'svelte';
+  import { formatAdminDateTime } from '$lib/utils/dateFormat';
   import { JsonReadLimit, readBoundedJson } from '$lib/utils/readBoundedJson';
   import { comparisonTables, type DiffCellRow, type DiffTable } from './preview';
   import {
@@ -21,6 +22,10 @@
   const checkbox =
     'h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500';
   const columns = historyFields;
+  let timeZone = $state<string>();
+  onMount(() => {
+    timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  });
   const failureMessage = 'Vergleich nicht verfügbar. Lade den Verlauf neu und versuche es erneut.';
   let since = $state('');
   let individual = $state(false);
@@ -299,12 +304,9 @@
                   ? 'border-blue-600 bg-blue-50'
                   : 'border-transparent'}"
               >
-                <time class="text-sm text-gray-600" datetime={row.at}
-                  >{new Date(row.at).toLocaleString('de-DE', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  })}</time
-                >
+                <time class="text-sm text-gray-600" datetime={row.at}>
+                  {timeZone ? formatAdminDateTime(row.at, timeZone) : ''}
+                </time>
                 {#if row.deleted}
                   <p>Buchung gelöscht</p>
                 {/if}

@@ -14,6 +14,7 @@
     getPlanningInterval,
     planningConflictExplanation,
   } from '$lib/utils/bookingPlanning';
+  import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import { trim } from '$lib/utils/string';
 
   interface Props {
@@ -83,7 +84,7 @@
     <p class="text-sm text-gray-800" data-testid="effective-appointment">
       Termin: {formatPlanningAppointment(booking, timeZone)}
       {#if confirmation?.assigned_team}
-        {`· Team: ${confirmation.assigned_team.name} (${confirmation.assigned_team.date})`}
+        {`· Team: ${confirmation.assigned_team.name} (${formatAdminCalendarDate(confirmation.assigned_team.date)})`}
       {/if}
     </p>
     <p class="mt-1 text-sm font-medium text-gray-800" data-testid="confirmation-status">
@@ -148,9 +149,7 @@
           <dd>
             {#each booking.time_slots as slot (slot.documentId)}
               <p>
-                {new Date(slot.start).toLocaleString('de-DE')} – {new Date(
-                  slot.end,
-                ).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
+                {formatPlanningSlot(slot, timeZone)}
               </p>
             {:else}
               Keine Zeitfenster gewählt

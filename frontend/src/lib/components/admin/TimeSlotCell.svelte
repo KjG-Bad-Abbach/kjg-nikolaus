@@ -34,6 +34,7 @@
     DailyTeam,
     PlanningTimeSlot,
   } from '$lib/types/admin';
+  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
 
   interface Props {
@@ -94,23 +95,6 @@
     onShowDetails,
     onActivateBooking,
   }: Props = $props();
-
-  // Format time slot label
-  function formatTimeSlot(slot: PlanningTimeSlot): string {
-    if (slot.label) {
-      return slot.label;
-    }
-
-    const start = new Date(slot.start);
-    const end = new Date(slot.end);
-
-    const formatter = new Intl.DateTimeFormat('de-DE', {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    return `${formatter.format(start)} - ${formatter.format(end)}`;
-  }
 </script>
 
 <div
@@ -119,7 +103,7 @@
   data-slot-id={timeSlot.documentId}
 >
   <h3 class="mb-3 font-medium text-gray-900" data-testid="time-slot-label">
-    {formatTimeSlot(timeSlot)}
+    {formatPlanningSlot(timeSlot, timeZone)}
   </h3>
 
   <BookingCheckboxGroup

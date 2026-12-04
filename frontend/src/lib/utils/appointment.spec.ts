@@ -232,12 +232,13 @@ describe('browser allocation intent', () => {
       zone: 'Europe/Berlin',
       day: '2030-12-06',
       clock: '00:30',
-      originalLabel: 'Freitag 06.12.2030 um 00:30 Uhr',
-      nearbyLabel: 'Freitag 06.12.2030 um 00:45 Uhr',
-      overrideLabel: 'Samstag 07.12.2030 um 03:15 Uhr',
-      editedLabel: 'Samstag 07.12.2030 um 00:30 Uhr',
-      reassignedLabel: 'Donnerstag 05.12.2030 um 19:00 Uhr',
-      movedLabel: 'Samstag 07.12.2030 um 18:00 Uhr',
+      reference: '06.12.2030 00:30 - 01:00 Uhr',
+      originalLabel: '06.12.2030 00:30 Uhr',
+      nearbyLabel: '06.12.2030 00:45 Uhr',
+      overrideLabel: '07.12.2030 03:15 Uhr',
+      editedLabel: '07.12.2030 00:30 Uhr',
+      reassignedLabel: '05.12.2030 19:00 Uhr',
+      movedLabel: '07.12.2030 18:00 Uhr',
       composed: '2030-12-06T23:30:00.000Z',
       edited: '2030-12-07T09:15:00.000Z',
       moved: '2030-12-07T17:00:00.000Z',
@@ -246,12 +247,13 @@ describe('browser allocation intent', () => {
       zone: 'America/New_York',
       day: '2030-12-05',
       clock: '18:30',
-      originalLabel: 'Donnerstag 05.12.2030 um 18:30 Uhr',
-      nearbyLabel: 'Donnerstag 05.12.2030 um 18:45 Uhr',
-      overrideLabel: 'Freitag 06.12.2030 um 21:15 Uhr',
-      editedLabel: 'Freitag 06.12.2030 um 18:30 Uhr',
-      reassignedLabel: 'Donnerstag 05.12.2030 um 13:00 Uhr',
-      movedLabel: 'Samstag 07.12.2030 um 12:00 Uhr',
+      reference: '05.12.2030 18:30 - 19:00 Uhr',
+      originalLabel: '05.12.2030 18:30 Uhr',
+      nearbyLabel: '05.12.2030 18:45 Uhr',
+      overrideLabel: '06.12.2030 21:15 Uhr',
+      editedLabel: '06.12.2030 18:30 Uhr',
+      reassignedLabel: '05.12.2030 13:00 Uhr',
+      movedLabel: '07.12.2030 12:00 Uhr',
       composed: '2030-12-07T23:30:00.000Z',
       edited: '2030-12-07T15:15:00.000Z',
       moved: '2030-12-07T17:00:00.000Z',
@@ -260,12 +262,13 @@ describe('browser allocation intent', () => {
       zone: 'Asia/Tokyo',
       day: '2030-12-06',
       clock: '08:30',
-      originalLabel: 'Freitag 06.12.2030 um 08:30 Uhr',
-      nearbyLabel: 'Freitag 06.12.2030 um 08:45 Uhr',
-      overrideLabel: 'Samstag 07.12.2030 um 11:15 Uhr',
-      editedLabel: 'Samstag 07.12.2030 um 08:30 Uhr',
-      reassignedLabel: 'Freitag 06.12.2030 um 03:00 Uhr',
-      movedLabel: 'Samstag 07.12.2030 um 02:00 Uhr',
+      reference: '06.12.2030 08:30 - 09:00 Uhr',
+      originalLabel: '06.12.2030 08:30 Uhr',
+      nearbyLabel: '06.12.2030 08:45 Uhr',
+      overrideLabel: '07.12.2030 11:15 Uhr',
+      editedLabel: '07.12.2030 08:30 Uhr',
+      reassignedLabel: '06.12.2030 03:00 Uhr',
+      movedLabel: '07.12.2030 02:00 Uhr',
       composed: '2030-12-06T23:30:00.000Z',
       edited: '2030-12-07T01:15:00.000Z',
       moved: '2030-12-06T17:00:00.000Z',
@@ -364,7 +367,6 @@ describe('browser allocation intent', () => {
         zone,
         day,
         clock,
-        reference: expect.stringContaining(`${day.slice(8)}.12.2030, ${clock}`),
         select: {
           assigned_time_slot: 'original',
           assigned_team: 'tomorrow',
@@ -376,11 +378,11 @@ describe('browser allocation intent', () => {
         sameTeam: {},
         switchTeam: { assigned_team: 'later', assigned_time_slot_overwrite: composed },
         sourceWarning: expect.stringContaining(
-          'Teamtag 2030-12-07, nicht zum Tag des gewählten Zeitslots',
+          'Teamtag 07.12.2030, nicht zum Tag des gewählten Zeitslots',
         ),
         move: { assigned_time_slot: 'other', assigned_time_slot_overwrite: moved },
         moveWarning: expect.stringContaining(
-          'Teamtag 2030-12-07, nicht zum Tag des gewählten Zeitslots',
+          'Teamtag 07.12.2030, nicht zum Tag des gewählten Zeitslots',
         ),
         effectiveDateEdit: '2030-12-06T23:30:00.000Z',
         reassign: { assigned_time_slot: 'destination', assigned_time_slot_overwrite: null },
@@ -753,7 +755,7 @@ describe('browser allocation intent', () => {
       const warning = teamDayWarning(candidate);
       // Assert
       if (mismatch) {
-        expect(warning).toContain(`Teamtag ${assignedTeam!.date} (${assignedTeam!.name})`);
+        expect(warning).toContain('Teamtag 07.12.2026 (North)');
         expect(warning).toContain('Die Teamzugehörigkeit bleibt erhalten');
         expect(planningDayWarning(booking, candidate)).toBe(warning);
       } else expect(warning).toBeNull();
@@ -838,7 +840,7 @@ describe('browser allocation intent', () => {
       const warning = planningDayWarning(booking, candidate, nextSlot);
 
       // Assert
-      expect(warning).toContain(`Team ${team.name} gehört zum Teamtag ${team.date}`);
+      expect(warning).toContain('Team North gehört zum Teamtag 07.12.2026');
       expect(warning).toContain('nicht zum Tag des gewählten Zeitslots');
       expect(teamDayWarning(candidate)).toBeNull();
       expect(booking).toEqual(before);
@@ -1019,7 +1021,7 @@ describe('browser allocation intent', () => {
     );
     // Assert
     expect(override).toBe(new Date(2026, 11, 7, 18).toISOString());
-    expect(planningDayWarning(booking, candidate)).toContain('Teamtag 2026-12-07');
+    expect(planningDayWarning(booking, candidate)).toContain('Teamtag 07.12.2026');
     expect(candidate.confirmation?.assigned_team).toEqual(team);
     expect(candidate.confirmation?.assigned_time_slot).toEqual(slot);
   });

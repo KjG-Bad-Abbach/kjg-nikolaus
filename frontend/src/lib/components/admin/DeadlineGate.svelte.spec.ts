@@ -1,9 +1,13 @@
 import { page } from 'vitest/browser';
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import DeadlineGateTest from './DeadlineGate.test.svelte';
 
 describe('DeadlineGate', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('DeadlineGate_ViewOnlyToEditable_Expect_CallerDisablesMutationsButDetailsStayEnabled', async () => {
     // Arrange
     const { rerender } = render(DeadlineGateTest, { canEdit: false });
@@ -62,12 +66,8 @@ describe('DeadlineGate', () => {
   it('DeadlineGate_DeadlineProvided_Expect_GermanLocaleDate', async () => {
     // Arrange
     const deadlineDate = '2024-12-01T23:59:59+01:00';
-    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const expectedDeadline = new Date(deadlineDate).toLocaleString('de-DE', {
-      timeZone,
-      dateStyle: 'long',
-      timeStyle: 'short',
-    });
+    const utc = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC' }).resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(utc);
 
     // Act
     render(DeadlineGateTest, {
@@ -79,7 +79,7 @@ describe('DeadlineGate', () => {
 
     // Assert
     await expect.element(warning).toHaveTextContent('Frist:');
-    await expect.element(warning).toHaveTextContent(expectedDeadline);
+    await expect.element(warning).toHaveTextContent('01.12.2024 22:59 Uhr');
   });
 
   it('DeadlineGate_NullDeadline_Expect_NoDeadlineText', async () => {

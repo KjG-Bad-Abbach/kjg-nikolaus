@@ -8,6 +8,7 @@ import {
   type BookingCustomization,
 } from '$lib/stores/emailSelectionStore.svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { formatAdminDateTime, formatAdminDateTimeRange } from '$lib/utils/dateFormat';
 import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 
 vi.mock('$lib/stores/emailSelectionStore.svelte', async (importOriginal) => {
@@ -81,21 +82,9 @@ const canonicalPreview: EmailPreviewContent = {
 
 const overrideTimestamp = '2024-12-06T18:30:00.000Z';
 const mailTimeZone = 'Europe/Berlin';
-const overrideLabel = formatAppointmentTimestamp(
-  overrideTimestamp,
-  Intl.DateTimeFormat().resolvedOptions().timeZone,
-);
-
-const detailsSlot = new Date(
-  mockBookings[0].confirmation!.assigned_time_slot!.start,
-).toLocaleString('de-DE', {
-  weekday: 'long',
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const overrideLabel = formatAppointmentTimestamp(overrideTimestamp, browserTimeZone);
+const adminOverrideLabel = formatAdminDateTime(overrideTimestamp, browserTimeZone);
 
 function renderPreview(selectedBookings: AdminBooking[], onPreviewEmail: PreviewEmail) {
   const onReviewedTimeZone = vi.fn<(timeZone: string | null) => void>();
@@ -191,6 +180,8 @@ describe('EmailPreview.svelte', () => {
     // Arrange
     const selector = page.getByRole('combobox', { name: 'Vorschau für:', exact: true });
     const details = page.getByTestId('email-preview-details');
+    const slot = mockBookings[0].confirmation!.assigned_time_slot!;
+    const detailsSlot = formatAdminDateTimeRange(slot.start, slot.end, browserTimeZone);
 
     // Act
     renderPreview(mockBookings, vi.fn<PreviewEmail>().mockResolvedValue(canonicalPreview));
@@ -430,7 +421,7 @@ describe('EmailPreview.svelte', () => {
       if (customization.assigned_time_slot_overwrite) {
         await expect
           .element(page.getByTestId('email-preview-slot-warning'))
-          .toHaveTextContent(`Zeitslot überschrieben: ${overrideLabel}`);
+          .toHaveTextContent(`Zeitslot überschrieben: ${adminOverrideLabel}`);
       }
       if (customization.additional_hint_text) {
         await expect
@@ -465,7 +456,7 @@ describe('EmailPreview.svelte', () => {
     {
       scenario: 'EmptyHint',
       patch: { additional_hint_text: '' },
-      overwrite: overrideLabel,
+      overwrite: adminOverrideLabel,
       hint: '',
     },
     {
@@ -477,7 +468,7 @@ describe('EmailPreview.svelte', () => {
     {
       scenario: 'NewHint',
       patch: { additional_hint_text: 'Pending hint' },
-      overwrite: overrideLabel,
+      overwrite: adminOverrideLabel,
       hint: 'Pending hint',
     },
   ])(
@@ -493,7 +484,7 @@ describe('EmailPreview.svelte', () => {
       const hintWarning = page.getByTestId('email-preview-hint-warning');
 
       // Act / Assert
-      await expect.element(slotWarning).toHaveTextContent(overrideLabel);
+      await expect.element(slotWarning).toHaveTextContent(adminOverrideLabel);
       await expect.element(hintWarning).toHaveTextContent('Saved hint');
       expect(store.getCustomization(booking.documentId)).toBeUndefined();
 
@@ -745,17 +736,9 @@ describe('EmailPreview.svelte', () => {
       deferred.resolve(canonicalPreview);
       await expect.poll(() => onReviewedTimeZone.mock.calls.at(-1)?.[0]).toBe('Europe/Berlin');
       expect(events).toEqual(['load', 'Europe/Berlin']);
-      await expect.element(page.getByTestId('email-preview-details')).toHaveTextContent(
-        new Date(mockBookings[0].confirmation!.assigned_time_slot!.start).toLocaleString('de-DE', {
-          timeZone: 'Europe/Berlin',
-          weekday: 'long',
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      );
+      await expect
+        .element(page.getByTestId('email-preview-details'))
+        .toHaveTextContent('Zeitslot: 05.12.2024 19:30 - 20:00 Uhr');
       await expect.element(page.getByRole('status')).not.toBeInTheDocument();
     } finally {
       document.removeEventListener('load', loaded, true);
@@ -880,7 +863,7 @@ describe('EmailPreview.svelte', () => {
       if (browserZone) {
         await expect
           .element(page.getByTestId('email-preview-slot-warning'))
-          .toHaveTextContent(formatAppointmentTimestamp(overrideTimestamp, browserZone));
+          .toHaveTextContent('Zeitslot überschrieben: 07.12.2024 03:30 Uhr');
       } else {
         await expect
           .element(page.getByTestId('email-preview-slot-warning'))

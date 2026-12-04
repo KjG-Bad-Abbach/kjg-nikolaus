@@ -2,8 +2,12 @@
  * Unit tests for date formatting utilities
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  formatAdminCalendarDate,
+  formatAdminDate,
+  formatAdminDateTime,
+  formatAdminDateTimeRange,
   formatDate,
   formatDateTime,
   formatDateTimeRange,
@@ -148,4 +152,54 @@ describe('date formatting utilities', () => {
       expect(formatTimeSlotGroup(date)).toBe(formatDate(date));
     });
   });
+
+  it('FormatAdminCalendarDate_IsoCalendarDay_Expect_PaddedDateWithoutTimeZoneConversion', () => {
+    // Arrange
+    const date = '2026-01-05';
+    vi.stubEnv('TZ', 'America/New_York');
+
+    try {
+      // Act
+      const result = formatAdminCalendarDate(date);
+
+      // Assert
+      expect(result).toBe('05.01.2026');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ['Europe/Berlin', '05.01.2026', '00:05'],
+    ['America/New_York', '04.01.2026', '18:05'],
+  ])('FormatAdminDateAndTime_InstantIn%s_Expect_LocalPaddedDateAndClock', (zone, date, time) => {
+    // Arrange
+    const timestamp = '2026-01-04T23:05:00Z';
+
+    // Act
+    const localDate = formatAdminDate(timestamp, zone);
+    const localDateTime = formatAdminDateTime(timestamp, zone);
+
+    // Assert
+    expect(localDate).toBe(date);
+    expect(localDateTime).toBe(`${date} ${time} Uhr`);
+  });
+
+  it.each([
+    ['Europe/Berlin', '04.01.2026 23:55 - 05.01.2026 00:05 Uhr'],
+    ['UTC', '04.01.2026 22:55 - 23:05 Uhr'],
+  ])(
+    'FormatAdminDateTimeRange_InstantsIn%s_Expect_EndDateOnlyIfLocalDayChanges',
+    (zone, expected) => {
+      // Arrange
+      const start = '2026-01-04T22:55:00Z';
+      const end = '2026-01-04T23:05:00Z';
+
+      // Act
+      const result = formatAdminDateTimeRange(start, end, zone);
+
+      // Assert
+      expect(result).toBe(expected);
+    },
+  );
 });

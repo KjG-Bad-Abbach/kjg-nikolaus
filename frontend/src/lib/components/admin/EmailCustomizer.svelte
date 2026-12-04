@@ -10,7 +10,7 @@
   import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import { getBookingName } from '$lib/utils/bookingName';
-  import { isSameLocalMinute } from '$lib/utils/bookingPlanning';
+  import { formatPlanningSlot, isSameLocalMinute } from '$lib/utils/bookingPlanning';
   import type { CustomizationFieldEdits } from '$lib/utils/customizationDrafts';
 
   interface Props {
@@ -133,15 +133,7 @@
       return 'Kein Zeitslot zugewiesen';
     }
     if (!timeZone) return '';
-    return new Date(booking.confirmation.assigned_time_slot.start).toLocaleString('de-DE', {
-      timeZone,
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return formatPlanningSlot(booking.confirmation.assigned_time_slot, timeZone);
   }
 </script>
 

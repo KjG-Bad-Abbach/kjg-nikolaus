@@ -18,6 +18,7 @@
     needsConfirmationWarning,
   } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import {
     canAssignToSlot,
     describeTeamRemoval,
@@ -507,7 +508,7 @@
         : '';
     const team = candidate.confirmation?.assigned_team;
     const removal = patch.assigned_team === null ? `\n${describeTeamRemoval(booking)}` : '';
-    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}\nTeam danach: ${team ? `${team.name} (${team.date})` : 'Nicht zugewiesen'}${retained ? '\nDer vollständige bisherige Termin bleibt erhalten.' : ''}${removal}`;
+    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}\nTeam danach: ${team ? `${team.name} (${formatAdminCalendarDate(team.date)})` : 'Nicht zugewiesen'}${retained ? '\nDer vollständige bisherige Termin bleibt erhalten.' : ''}${removal}`;
   }
 
   async function refreshRemoval(bookingId: string, input: AssignmentInput): Promise<void> {
@@ -762,7 +763,11 @@
             : ''}
       </p>
       {#if input.phase === 'input'}
-        <p>Uhrzeit noch nicht abgeschlossen: {input.timeValue || 'Unvollständig'}</p>
+        <p>
+          Uhrzeit noch nicht abgeschlossen: {input.timeValue
+            ? `${input.timeValue} Uhr`
+            : 'Unvollständig'}
+        </p>
       {:else}
         <p class="whitespace-pre-line">{describeChange(booking, input.patch)}</p>
       {/if}

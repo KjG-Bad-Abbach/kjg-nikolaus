@@ -10,6 +10,7 @@ import {
   setCustomizationDraftOwner,
   writeCustomizationDraft,
 } from '$lib/utils/customizationDrafts';
+import { formatAdminDateTime } from '$lib/utils/dateFormat';
 import AdminLayout from './+layout.svelte';
 import LayoutEditorHarness from './__mocks__/LayoutEditorHarness.svelte';
 
@@ -370,7 +371,7 @@ describe('AdminLayout', () => {
     await expect
       .element(planningCard)
       .toHaveTextContent(
-        new Date(layoutData.config!.route_planning_deadline!).toLocaleString('de-DE', { timeZone }),
+        formatAdminDateTime(layoutData.config!.route_planning_deadline!, timeZone),
       );
     const updated = {
       ...layoutData,
@@ -391,7 +392,7 @@ describe('AdminLayout', () => {
     ]) {
       await expect
         .element(page.getByTestId(testId))
-        .toHaveTextContent(new Date(deadline).toLocaleString('de-DE', { timeZone }));
+        .toHaveTextContent(formatAdminDateTime(deadline, timeZone));
     }
     expect(page.getByTestId('deadline-summary').elements()).toHaveLength(1);
   });

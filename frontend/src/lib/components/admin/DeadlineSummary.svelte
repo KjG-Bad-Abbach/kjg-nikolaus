@@ -4,6 +4,7 @@
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getBookingCompletionCounts, getDeadlineState } from '$lib/utils/adminOverview';
+  import { formatAdminDateTime } from '$lib/utils/dateFormat';
 
   interface Props {
     config: AdminBusinessConfig | null;
@@ -33,7 +34,7 @@
         ? 'Datum wird geladen'
         : !timeZone
           ? 'Browser-Zeitzone nicht verfügbar. Bitte lade die Seite neu.'
-          : new Date(deadline_ms).toLocaleString('de-DE', { timeZone });
+          : formatAdminDateTime(deadline_ms, timeZone);
     if (clock.timestamp_ms === undefined) {
       return { state, date, countdown: 'Zeit wird geladen' };
     }

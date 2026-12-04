@@ -237,20 +237,17 @@ describe('DeadlineSummary', () => {
   it('DeadlineSummary_DeadlineProvided_Expect_GermanLocaleDate', async () => {
     // Arrange
     const deadline = '2024-12-07T14:30:00Z';
+    const utc = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC' }).resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(utc);
 
     // Act
     render(DeadlineSummary, propsForDeadline(deadline));
 
     // Assert
-    // Should contain formatted date in German locale
-    // The exact format depends on the system locale, so we just check it's displayed
+    // Both cards display the same German date and time in the browser's zone.
     for (const cardId of cardIds) {
       await expect
-        .element(
-          page
-            .getByTestId(cardId)
-            .getByText(new Date(deadline).toLocaleString('de-DE'), { exact: true }),
-        )
+        .element(page.getByTestId(cardId).getByText('07.12.2024 14:30 Uhr', { exact: true }))
         .toBeVisible();
     }
   });
@@ -267,16 +264,12 @@ describe('DeadlineSummary', () => {
     render(DeadlineSummary, props);
 
     // Assert
-    for (const [index, deadline] of [
-      config.route_planning_deadline!,
-      config.final_deadline!,
+    for (const [index, expectedDeadline] of [
+      '07.12.2024 03:30 Uhr',
+      '08.12.2024 03:30 Uhr',
     ].entries()) {
       await expect
-        .element(
-          page
-            .getByTestId(cardIds[index])
-            .getByText(new Date(deadline).toLocaleString('de-DE', { timeZone }), { exact: true }),
-        )
+        .element(page.getByTestId(cardIds[index]).getByText(expectedDeadline, { exact: true }))
         .toBeVisible();
     }
   });

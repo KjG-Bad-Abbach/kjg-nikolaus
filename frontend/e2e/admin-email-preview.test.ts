@@ -249,7 +249,7 @@ test.describe('Canonical protected email preview', () => {
       page.getByTitle('HTML-E-Mail-Vorschau').contentFrame().getByText(mailAppointment),
     ).toBeVisible();
     await expect(page.getByTestId('email-preview-slot-warning')).toContainText(
-      'Freitag 06.12.2024 um 19:30 Uhr',
+      '06.12.2024 19:30 Uhr',
     );
     await expect(page.getByTestId('email-preview-details')).not.toContainText(mailAppointment);
     await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
@@ -793,7 +793,7 @@ test.describe('Canonical protected email preview', () => {
     // Assert
     await expectCanonicalPreview(page, 'Grace');
     await expect(page.getByTestId('email-preview-slot-warning')).toContainText(
-      'Freitag 06.12.2024 um 19:30 Uhr',
+      '06.12.2024 19:30 Uhr',
     );
     await expect(page.getByTestId('email-preview-details')).not.toContainText(appointmentTimestamp);
     await expect(page.getByTestId('email-preview')).toContainText(

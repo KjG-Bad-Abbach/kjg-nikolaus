@@ -257,9 +257,9 @@ adminTest.describe('Persistent daily teams', () => {
       const originalDay = dayGroup(page, '2030-12-06');
       // Act
       await originalDay
-        .getByRole('button', { name: 'Team erstellen: 2030-12-06', exact: true })
+        .getByRole('button', { name: 'Team erstellen: 06.12.2030', exact: true })
         .click();
-      await originalDay.getByLabel('Neuer Teamname: 2030-12-06', { exact: true }).press('Enter');
+      await originalDay.getByLabel('Neuer Teamname: 06.12.2030', { exact: true }).press('Enter');
       // Assert
       await expect(originalDay.getByLabel('Teamname: Team 1', { exact: true })).toBeVisible();
       const [team] = (await adminBackend({ action: 'snapshot' })).teams;
@@ -288,7 +288,7 @@ adminTest.describe('Persistent daily teams', () => {
         );
         const teamOnlyDay = dayGroup(otherPage, '2030-12-06');
         await expect(teamOnlyDay.getByTestId('time-slot-cell')).toHaveCount(0);
-        await expect(teamOnlyDay.getByTestId('day-label')).toContainText('6. Dezember');
+        await expect(teamOnlyDay.getByTestId('day-label')).toHaveText('06.12.2030');
         await expect(teamOnlyDay.getByLabel('Teamname: Team 1', { exact: true })).toHaveValue(
           'Team 1',
         );
@@ -475,11 +475,7 @@ adminTest.describe('Persistent assignment', () => {
       await expect(chooser).toBeDisabled();
       await expect(chooser).toHaveValue('admin-slot-3');
       await expect(details.getByTestId('confirmation-status')).toHaveText('Als gesendet markiert');
-      await expectAppointmentCopies(
-        page,
-        'admin-booking-ada',
-        'Donnerstag 05.12.2030 um 20:00 Uhr',
-      );
+      await expectAppointmentCopies(page, 'admin-booking-ada', '05.12.2030 20:00 Uhr');
       expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))).toHaveLength(1);
       // Act
       await unsaved.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
@@ -541,7 +537,7 @@ adminTest.describe('Persistent assignment', () => {
         await select
           .locator('optgroup')
           .evaluateAll((groups) => groups.map((group) => group.getAttribute('label'))),
-      ).toEqual(['2030-12-05', '2030-12-07']);
+      ).toEqual(['05.12.2030', '07.12.2030']);
       await expect(select.locator('optgroup option')).toHaveText([
         'Today · Besuche: 2 · Frei in diesem Zeitslot · Zeitkonflikte: 2',
         'Anderer Tag: Later · Besuche: 0 · Frei in diesem Zeitslot',
@@ -625,7 +621,7 @@ adminTest.describe('Persistent assignment', () => {
       await expectAppointmentCopies(
         page,
         'admin-booking-grace',
-        'Donnerstag 05.12.2030 um 19:00 Uhr · Team: Today (2030-12-05)',
+        '05.12.2030 19:00 Uhr · Team: Today (05.12.2030)',
       );
       expect(await hasUnsavedWarning(page)).toBe(false);
       // Act
@@ -662,7 +658,7 @@ adminTest.describe('Persistent assignment', () => {
       await select.focus();
       await select.selectOption('team-tomorrow');
       // Assert
-      await expect(approval).toContainText('Teamtag 2030-12-07');
+      await expect(approval).toContainText('Teamtag 07.12.2030');
       await expect(approval).toContainText('Der vollständige bisherige Termin bleibt erhalten');
       await expect(approval).toContainText('Bestätigung als gesendet markiert');
       await expectSchedulingLocked(page, 'admin-booking-grace');
@@ -710,8 +706,8 @@ adminTest.describe('Persistent assignment', () => {
       await expect(graceTeam(page, 'admin-slot-1')).toHaveValue('');
       const details = await openBookingDetails(page, 'admin-booking-grace');
       const summary = details.getByTestId('effective-appointment');
-      await expect(summary).toContainText('05.12.2030 um 18:00');
-      await expect(summary).toContainText('Team: Tomorrow (2030-12-07)');
+      await expect(summary).toContainText('05.12.2030 18:00 Uhr');
+      await expect(summary).toContainText('Team: Tomorrow (07.12.2030)');
     },
   );
 
@@ -761,11 +757,7 @@ adminTest.describe('Persistent assignment', () => {
         row.getByLabel('Geplante Uhrzeit: Linus Charlie', { exact: true }),
       ).toBeFocused();
       await expectActiveBooking(page, 'admin-booking-linus');
-      await expectAppointmentCopies(
-        page,
-        'admin-booking-linus',
-        'Donnerstag 05.12.2030 um 19:15 Uhr',
-      );
+      await expectAppointmentCopies(page, 'admin-booking-linus', '05.12.2030 19:15 Uhr');
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-linus')).toBeChecked();
       const saved = await adminBackend({ action: 'snapshot' });
       expect(assignmentRequests(saved).map(({ body }) => body)).toEqual([
@@ -1091,9 +1083,9 @@ adminTest.describe('Persistent assignment', () => {
       await expect(page.getByTestId('deadline-gate-editable')).toBeVisible();
       await expect(page.getByTestId('day-label')).toHaveCount(1);
       await expect(page.getByTestId('time-slot-label')).toHaveText([
-        '18:00 - 18:30',
-        '19:00 - 19:30',
-        '20:00 - 20:30',
+        '05.12.2030 18:00 - 18:30 Uhr',
+        '05.12.2030 19:00 - 19:30 Uhr',
+        '05.12.2030 20:00 - 20:30 Uhr',
       ]);
       await expect(page.getByTestId('booking-checkbox-item')).toHaveCount(9);
       await expect(page.locator('[data-booking-id].bg-blue-50')).toHaveCount(0);
@@ -1252,7 +1244,7 @@ adminTest.describe('Persistent assignment', () => {
         team.getByRole('button', { name: 'Team löschen: Read-only team', exact: true }),
       ).toBeDisabled();
       await expect(
-        page.getByRole('button', { name: 'Team erstellen: 2030-12-05', exact: true }),
+        page.getByRole('button', { name: 'Team erstellen: 05.12.2030', exact: true }),
       ).toBeDisabled();
       await expect(page.getByTestId('booking-checkbox')).toHaveCount(9);
       for (const checkbox of await page.getByTestId('booking-checkbox').all())
@@ -1346,10 +1338,10 @@ adminTest.describe('Persistent assignment', () => {
         await openAssignment(page);
         // Assert
         await expect(page.getByTestId('day-label')).toHaveCount(2);
-        await expect(page.getByTestId('day-label').first()).toContainText('5. Dezember');
-        await expect(page.getByTestId('day-label').last()).toContainText('6. Dezember');
+        await expect(page.getByTestId('day-label').first()).toHaveText('05.12.2030');
+        await expect(page.getByTestId('day-label').last()).toHaveText('06.12.2030');
         await expect(slotCell(page, 'admin-slot-3').getByTestId('time-slot-label')).toHaveText(
-          '08:30 - 09:00',
+          '06.12.2030 08:30 - 09:00 Uhr',
         );
         await expect(bookingCheckbox(page, 'admin-slot-3', 'admin-booking-ada')).toBeChecked();
         await bookingCheckbox(page, 'admin-slot-3', 'admin-booking-grace').click();
@@ -1368,9 +1360,9 @@ adminTest.describe('assignment time in Asia/Tokyo', () => {
 
   const zone = {
     originalTime: '08:30',
-    originalAppointment: 'Freitag 06.12.2030 um 08:30 Uhr',
+    originalAppointment: '06.12.2030 08:30 Uhr',
     nearbyTime: '08:45',
-    nearbyAppointment: 'Freitag 06.12.2030 um 08:45 Uhr',
+    nearbyAppointment: '06.12.2030 08:45 Uhr',
   };
 
   adminTest(

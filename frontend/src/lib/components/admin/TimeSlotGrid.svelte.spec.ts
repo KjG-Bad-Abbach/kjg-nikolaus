@@ -167,10 +167,10 @@ describe('TimeSlotGrid', () => {
     ]);
     expect(north.element().querySelector('[data-booking-id],input,select')).toBeNull();
     await expect.element(visits[0]).toHaveTextContent('Alex Family');
-    await expect.element(visits[0]).toHaveTextContent('Sonntag 06.12.2026 um 18:00 Uhr');
+    await expect.element(visits[0]).toHaveTextContent('06.12.2026 18:00 Uhr');
     await expect.element(visits[0]).toHaveTextContent('Bachweg 12a, 12345 Aachen');
-    await expect.element(visits[1]).toHaveTextContent('Montag 07.12.2026 um 17:15 Uhr');
-    await expect.element(visits[1]).toHaveTextContent('Abweichung vom Teamtag 2026-12-06');
+    await expect.element(visits[1]).toHaveTextContent('07.12.2026 17:15 Uhr');
+    await expect.element(visits[1]).toHaveTextContent('Abweichung vom Teamtag 06.12.2026');
     await expect.element(visits[1]).toHaveTextContent('Amselweg 3, 54321 Bonn');
     expect(south.getByTestId('team-route-visit').all()).toHaveLength(1);
     await expect.element(south).toHaveTextContent('Unbenannt');
@@ -286,15 +286,15 @@ describe('TimeSlotGrid', () => {
       // Assert
       expect(selectedRoutes).toHaveLength(2);
       await expect
-        .element(selectedDay.getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' }))
+        .element(selectedDay.getByRole('button', { name: 'Alle Besuche aufklappen: 06.12.2026' }))
         .toBeEnabled();
       await expect
-        .element(teamOnlyDay.getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-07' }))
+        .element(teamOnlyDay.getByRole('button', { name: 'Alle Besuche aufklappen: 07.12.2026' }))
         .toBeEnabled();
 
       // Act
       await selectedDay
-        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' })
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 06.12.2026' })
         .click();
 
       // Assert
@@ -315,7 +315,7 @@ describe('TimeSlotGrid', () => {
 
       // Act
       await selectedDay
-        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-06' })
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 06.12.2026' })
         .click();
 
       // Assert
@@ -326,7 +326,7 @@ describe('TimeSlotGrid', () => {
 
       // Act
       await teamOnlyDay
-        .getByRole('button', { name: 'Alle Besuche aufklappen: 2026-12-07' })
+        .getByRole('button', { name: 'Alle Besuche aufklappen: 07.12.2026' })
         .click();
 
       // Assert
@@ -387,9 +387,9 @@ describe('TimeSlotGrid', () => {
     await expect.element(selects.nth(1)).toHaveValue('');
     const select = selects.nth(1).element() as HTMLSelectElement;
     expect([...select.querySelectorAll('optgroup')].map((group) => group.label)).toEqual([
-      '2026-12-05',
-      '2026-12-06',
-      '2026-12-07',
+      '05.12.2026',
+      '06.12.2026',
+      '07.12.2026',
     ]);
     const expectedTeamOrder = [
       'team-alpha',
@@ -541,6 +541,7 @@ describe('TimeSlotGrid', () => {
       // Arrange
       useBrowserTimeZone(zone);
       const teamDay = '2026-12-07';
+      const teamDayLabel = '07.12.2026';
       // Act
       render(TimeSlotGrid, {
         ...schedulingProps,
@@ -561,11 +562,9 @@ describe('TimeSlotGrid', () => {
           .all()
           .map((group) => group.element().getAttribute('data-date')),
       ).toEqual([slotDay, teamDay]);
+      await expect.element(page.getByTestId('day-label').nth(1)).toHaveTextContent(teamDayLabel);
       await expect
-        .element(page.getByTestId('day-label').nth(1))
-        .toHaveTextContent('Montag, 7. Dezember 2026');
-      await expect
-        .element(page.getByRole('button', { name: `Team erstellen: ${teamDay}`, exact: true }))
+        .element(page.getByRole('button', { name: `Team erstellen: ${teamDayLabel}`, exact: true }))
         .toBeEnabled();
       expect(page.getByTestId('day-group').nth(1).getByTestId('time-slot-cell').all()).toHaveLength(
         0,
@@ -1021,18 +1020,14 @@ describe('TimeSlotGrid', () => {
     expect(groups).toHaveLength(2);
     await expect.element(groups[0]).toHaveAttribute('data-date', '2024-12-05');
     await expect.element(groups[1]).toHaveAttribute('data-date', '2024-12-06');
-    await expect
-      .element(groups[0].getByTestId('day-label'))
-      .toHaveTextContent('Donnerstag, 5. Dezember 2024');
-    await expect
-      .element(groups[1].getByTestId('day-label'))
-      .toHaveTextContent('Freitag, 6. Dezember 2024');
+    await expect.element(groups[0].getByTestId('day-label')).toHaveTextContent(/^05\.12\.2024$/);
+    await expect.element(groups[1].getByTestId('day-label')).toHaveTextContent(/^06\.12\.2024$/);
     await expect
       .element(groups[0].getByTestId('time-slot-label'))
-      .toHaveTextContent('23:30 - 00:00');
+      .toHaveTextContent(/^05\.12\.2024 23:30 - 06\.12\.2024 00:00 Uhr$/);
     await expect
       .element(groups[1].getByTestId('time-slot-label'))
-      .toHaveTextContent('08:30 - 09:00');
+      .toHaveTextContent(/^06\.12\.2024 08:30 - 09:00 Uhr$/);
   });
 
   it('TimeSlotGrid_MixedRawIdentities_Expect_DocumentSelectionAndCallbacks', async () => {
@@ -1278,9 +1273,7 @@ describe('TimeSlotGrid', () => {
       onAssign: vi.fn(),
     });
 
-    await expect
-      .element(page.getByTestId('day-label'))
-      .toHaveTextContent(/Donnerstag.*5.*Dezember.*2024/);
+    await expect.element(page.getByTestId('day-label')).toHaveTextContent(/^05\.12\.2024$/);
   });
 
   it('sorts time slots within each day by start time', async () => {

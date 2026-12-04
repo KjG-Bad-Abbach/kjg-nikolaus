@@ -1,9 +1,8 @@
 import { page } from 'vitest/browser';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { PageData } from './$types';
 import AdminPage from './+page.svelte';
-import { formatDateTimeRange, formatTimeSlotGroup } from '$lib/utils/dateFormat';
 
 const timeSlots = [0, 1, 2].map((index) => ({
   documentId: `slot-${index}`,
@@ -37,8 +36,19 @@ const data: PageData = {
 };
 
 describe('AdminPage', () => {
-  it('AdminPage_Inventory_Expect_WizardDayGroupsLabelsAndNativeFullBadgesWithoutControls', async () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('AdminPage_Inventory_Expect_LocalDayGroupsLabelsAndNativeFullBadgesWithoutControls', async () => {
     // Arrange
+    const utc = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC' }).resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(utc);
+    const labels = [
+      '05.12.2026 17:00 - 17:30 Uhr',
+      '06.12.2026 18:00 - 18:30 Uhr',
+      '06.12.2026 19:00 - 19:30 Uhr',
+    ];
     // Act
     render(AdminPage, { data: { ...data, timeSlots } });
     // Assert
@@ -49,15 +59,13 @@ describe('AdminPage', () => {
         .getByRole('heading', { level: 3 })
         .elements()
         .map((element) => element.textContent),
-    ).toEqual(
-      [timeSlots[0], timeSlots[1]].map((slot) => formatTimeSlotGroup(new Date(slot.start))),
-    );
+    ).toEqual(['05.12.2026', '06.12.2026']);
     const slots = inventory.getByRole('listitem');
     expect(slots.elements()).toHaveLength(3);
     for (const [index, slot] of timeSlots.entries()) {
       await expect
-        .element(slots.nth(index))
-        .toHaveTextContent(formatDateTimeRange(new Date(slot.start), new Date(slot.end)));
+        .element(slots.nth(index).getByText(labels[index], { exact: true }))
+        .toBeVisible();
       if (slot.available_reservations <= 0)
         await expect.element(slots.nth(index)).toHaveTextContent('ausgebucht');
       else await expect.element(slots.nth(index)).not.toHaveTextContent('ausgebucht');

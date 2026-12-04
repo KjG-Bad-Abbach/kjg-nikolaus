@@ -17,13 +17,12 @@
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import {
-    formatAppointmentTimestamp,
-    isAppointmentTimestamp,
-  } from '@kjg/booking-completion/appointment';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
+  import { formatAdminDateTime } from '$lib/utils/dateFormat';
   import { isolateEmailHtml } from '$lib/utils/isolateEmailHtml';
 
   interface Props {
@@ -142,15 +141,7 @@
     if (!booking.confirmation?.assigned_time_slot) {
       return 'Kein Zeitslot zugewiesen';
     }
-    return new Date(booking.confirmation.assigned_time_slot.start).toLocaleString('de-DE', {
-      timeZone,
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return formatPlanningSlot(booking.confirmation.assigned_time_slot, timeZone);
   }
 </script>
 
@@ -265,7 +256,7 @@
             data-testid="email-preview-slot-warning"
           >
             <strong>Zeitslot überschrieben:</strong>
-            {formatAppointmentTimestamp(slotOverwrite, browserTimeZone)}
+            {formatAdminDateTime(slotOverwrite, browserTimeZone)}
           </div>
         {/if}
         {#if additionalHint}

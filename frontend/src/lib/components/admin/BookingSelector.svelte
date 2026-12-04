@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import {
-    formatAppointmentTimestamp,
-    isAppointmentTimestamp,
-  } from '@kjg/booking-completion/appointment';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import type { AdminBooking } from '$lib/types/admin';
   import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
+  import { formatAdminDateTime } from '$lib/utils/dateFormat';
   import StatusBadge from './StatusBadge.svelte';
 
   interface Props {
@@ -141,7 +140,7 @@
         tabindex="-1"
         aria-label={getBookingName(booking)}
         data-booking-id={booking.documentId}
-        class="flex items-center gap-3 rounded-lg border p-3 focus:ring-2 focus:ring-amber-500 {isSelected
+        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-lg border p-3 focus:ring-2 focus:ring-amber-500 sm:flex {isSelected
           ? 'border-blue-300 bg-blue-50'
           : 'border-gray-200 bg-white'} {!canSelect ? 'opacity-60' : ''}"
       >
@@ -154,8 +153,8 @@
         />
 
         <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span class="truncate font-medium text-gray-900">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="min-w-0 font-medium wrap-break-word text-gray-900">
               {getBookingName(booking)}
             </span>
             <StatusBadge {booking} {maxTimeSlots} />
@@ -165,23 +164,16 @@
         </div>
 
         {#if overwrite != null && !isAppointmentTimestamp(overwrite)}
-          <p role="alert" class="text-sm text-red-800">
+          <p role="alert" class="col-start-2 text-sm text-red-800">
             Ungültiger Besuchstermin. Bitte unter Anpassungen neu auswählen oder löschen.
           </p>
         {:else if booking.confirmation?.assigned_time_slot}
-          <div class="text-right text-sm text-gray-600">
+          <div class="col-start-2 text-sm text-gray-600 sm:text-right">
             <div class="font-medium">
               {#if overwrite != null && timeZone}
-                {formatAppointmentTimestamp(overwrite, timeZone)}
+                {formatAdminDateTime(overwrite, timeZone)}
               {:else if timeZone}
-                {new Date(booking.confirmation.assigned_time_slot.start).toLocaleString('de-DE', {
-                  timeZone,
-                  weekday: 'short',
-                  day: '2-digit',
-                  month: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                {formatPlanningSlot(booking.confirmation.assigned_time_slot, timeZone)}
               {/if}
             </div>
           </div>

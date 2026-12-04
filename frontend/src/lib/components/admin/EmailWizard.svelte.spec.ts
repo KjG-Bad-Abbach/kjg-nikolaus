@@ -3,7 +3,6 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import type { ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import type { BeforeNavigate } from '@sveltejs/kit';
-import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import { render } from 'vitest-browser-svelte';
 import EmailWizard from './EmailWizard.svelte';
 import type { AdminBooking, DailyTeam } from '$lib/types/admin';
@@ -460,7 +459,7 @@ describe('EmailWizard.svelte', () => {
           await expect.element(dialog).toHaveTextContent('Dauer des ursprünglichen Zeitslots');
           await expect.element(dialog).not.toHaveTextContent('Teamtag');
         } else {
-          await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+          await expect.element(dialog).toHaveTextContent('Teamtag 05.12.2030');
           await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
         }
         await expect.element(dialog).not.toHaveTextContent('als gesendet markiert');
@@ -562,7 +561,7 @@ describe('EmailWizard.svelte', () => {
       // Assert
       expect(page.getByRole('dialog').elements()).toHaveLength(1);
       if (dayMismatch) {
-        await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date} (${team.name})`);
+        await expect.element(dialog).toHaveTextContent(`Teamtag 06.12.2024 (${team.name})`);
         await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
       } else await expect.element(dialog).not.toHaveTextContent('Teamtag');
       if (overlap) {
@@ -633,7 +632,7 @@ describe('EmailWizard.svelte', () => {
     // Assert
     const dialog = page.getByRole('dialog', { name: 'Bestätigung erforderlich' });
     expect(page.getByRole('dialog').elements()).toHaveLength(1);
-    await expect.element(dialog).toHaveTextContent(`Teamtag ${teamDay.date} (${teamDay.name})`);
+    await expect.element(dialog).toHaveTextContent(`Teamtag 06.12.2024 (${teamDay.name})`);
     await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
     await expect.element(dialog).toHaveTextContent('Bestätigung als gesendet markiert');
     await expect.element(dialog).toHaveTextContent('wird der Versandstatus zurückgesetzt');
@@ -706,7 +705,7 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     expect(dialog.elements()).toHaveLength(1);
-    await expect.element(dialog).toHaveTextContent(`Teamtag ${teamDay.date}`);
+    await expect.element(dialog).toHaveTextContent('Teamtag 06.12.2024');
     await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
     await expect.element(dialog).toHaveTextContent('als gesendet markiert');
     await expect
@@ -752,7 +751,7 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     expect(dialog.elements()).toHaveLength(1);
-    await expect.element(dialog).toHaveTextContent(`Teamtag ${teamDay.date}`);
+    await expect.element(dialog).toHaveTextContent('Teamtag 06.12.2024');
     await expect.element(dialog).not.toHaveTextContent('als gesendet markiert');
 
     // Act
@@ -893,7 +892,7 @@ describe('EmailWizard.svelte', () => {
       const dialog = page.getByRole('dialog');
       expect(dialog.elements()).toHaveLength(1);
       if (dayMismatch) {
-        await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+        await expect.element(dialog).toHaveTextContent('Teamtag 06.12.2024');
         await expect.element(dialog).toHaveTextContent('Die Teamzugehörigkeit bleibt erhalten.');
       } else await expect.element(dialog).not.toHaveTextContent('Teamtag');
       if (overlap) {
@@ -1114,7 +1113,7 @@ describe('EmailWizard.svelte', () => {
       if (requiresApproval) {
         await expect
           .element(page.getByRole('dialog'))
-          .toHaveTextContent(overlap ? 'Zeitkonflikt im Team' : `Teamtag ${acknowledgedDate}`);
+          .toHaveTextContent(overlap ? 'Zeitkonflikt im Team' : 'Teamtag 06.12.2024');
         expect(onSaveCustomization).toHaveBeenCalledTimes(2);
         expect(JSON.parse(localStorage.getItem(key)!).fields.assigned_time_slot_overwrite).toEqual(
           failedField,
@@ -1609,7 +1608,7 @@ describe('EmailWizard.svelte', () => {
         await expect.element(input).toBeEnabled();
         await expect
           .element(page.getByTestId('booking-timeslot-booking-1'))
-          .toHaveTextContent('08.12.2024');
+          .toHaveTextContent('08.12.2024 17:45 - 18:15 Uhr');
       } else {
         await expect.element(input).toBeDisabled();
         await expect
@@ -1694,7 +1693,7 @@ describe('EmailWizard.svelte', () => {
     // Assert
     await expect.element(appointmentInput).toBeEnabled();
     await expect.element(appointmentInput).toHaveValue('2024-12-07T20:15');
-    await expect.element(slot).toHaveTextContent('08.12.2024');
+    await expect.element(slot).toHaveTextContent('08.12.2024 17:45 - 18:15 Uhr');
     await expect.element(hint).toBeEnabled();
     await expect.element(hint).toHaveValue(hintPatch.additional_hint_text);
     await expect.element(page.getByTestId('customization-pending')).toBeVisible();
@@ -3602,12 +3601,7 @@ describe('EmailWizard.svelte', () => {
       );
       await expect
         .element(page.getByTestId('email-preview-slot-warning'))
-        .toHaveTextContent(
-          formatAppointmentTimestamp(
-            newerAppointment,
-            Intl.DateTimeFormat().resolvedOptions().timeZone,
-          ),
-        );
+        .toHaveTextContent('07.12.2024 20:15 Uhr');
       await expect
         .element(page.getByTestId('email-preview-hint-warning'))
         .toHaveTextContent(latestValue);
@@ -4025,9 +4019,7 @@ describe('EmailWizard.svelte', () => {
     );
     await expect
       .element(page.getByTestId('email-preview-slot-warning'))
-      .toHaveTextContent(
-        formatAppointmentTimestamp(appointment, Intl.DateTimeFormat().resolvedOptions().timeZone),
-      );
+      .toHaveTextContent('06.12.2024 19:30 Uhr');
     await expect
       .element(page.getByTestId('email-preview-hint-warning'))
       .toHaveTextContent('Saved hint');
@@ -4343,14 +4335,7 @@ describe('EmailWizard.svelte', () => {
     // Assert
     await expect.element(page.getByRole('checkbox').first()).toBeDisabled();
     await expect.element(page.getByText('Bereits gesendet', { exact: true })).toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          formatAppointmentTimestamp(appointment, Intl.DateTimeFormat().resolvedOptions().timeZone),
-          { exact: true },
-        ),
-      )
-      .toBeVisible();
+    await expect.element(page.getByText('06.12.2024 19:30 Uhr', { exact: true })).toBeVisible();
   });
 
   it('Send_CancelDialog_Expect_NoDispatchAndConfirmationStep', async () => {

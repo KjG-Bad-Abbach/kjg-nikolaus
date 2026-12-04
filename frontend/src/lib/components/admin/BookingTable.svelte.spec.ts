@@ -827,11 +827,12 @@ describe('BookingTable', () => {
   it('BookingTable_MountedTokyoZone_Expect_GermanAssignedSlotOnBrowserDay', async () => {
     // Arrange
     const start = '2026-12-05T23:30:00Z';
+    const end = '2026-12-06T00:00:00Z';
     const booking = {
       ...mockBooking1,
       confirmation: {
         ...mockBooking1.confirmation!,
-        assigned_time_slot: { ...mockBooking1.confirmation!.assigned_time_slot!, start },
+        assigned_time_slot: { ...mockBooking1.confirmation!.assigned_time_slot!, start, end },
       },
     };
     const resolvedOptions = new Intl.DateTimeFormat().resolvedOptions();
@@ -839,8 +840,6 @@ describe('BookingTable', () => {
       ...resolvedOptions,
       timeZone: 'Asia/Tokyo',
     });
-    const format = vi.spyOn(Date.prototype, 'toLocaleString');
-
     try {
       // Act
       render(BookingTable, { ...deadlineProps, bookings: [booking] });
@@ -848,11 +847,9 @@ describe('BookingTable', () => {
       // Assert
       await expect
         .element(page.getByTestId('assigned-slot'))
-        .toHaveTextContent('6.12.2026, 08:30:00');
-      expect(format).toHaveBeenCalledWith('de-DE', { timeZone: 'Asia/Tokyo' });
+        .toHaveTextContent(/^06\.12\.2026 08:30 - 09:00 Uhr$/);
     } finally {
       zone.mockRestore();
-      format.mockRestore();
     }
   });
 

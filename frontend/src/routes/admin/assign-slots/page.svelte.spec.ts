@@ -2,7 +2,6 @@ import { page, userEvent, type Locator } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
-import { formatAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import { beforeNavigate } from '$app/navigation';
 import type { BeforeNavigate } from '@sveltejs/kit';
 import type { PageData } from './$types';
@@ -12,6 +11,11 @@ import type { ContactPerson, DailyTeam, TimeSlot } from '$lib/types/admin';
 import type { SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
 import TimeSlotGrid from '$lib/components/admin/TimeSlotGrid.svelte';
 import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
+import {
+  formatAdminCalendarDate,
+  formatAdminDate,
+  formatAdminDateTime,
+} from '$lib/utils/dateFormat';
 
 vi.mock('$lib/components/admin/TimeSlotGrid.svelte', async (importOriginal) => {
   const original =
@@ -407,8 +411,17 @@ function localClock(timestamp: string): string {
 }
 
 function appointmentLabel(timestamp: string): string {
-  return formatAppointmentTimestamp(timestamp, browserTimeZone);
+  return formatAdminDateTime(timestamp, browserTimeZone);
 }
+
+function optionalConflictLabel(start: string, end: string): string {
+  const startDate = formatAdminDate(start, browserTimeZone);
+  const endDate = formatAdminDate(end, browserTimeZone);
+  const endPrefix = endDate === startDate ? '' : `${endDate} `;
+  return `Optional Conflict: ${startDate} ${localClock(start)} - ${endPrefix}${localClock(end)} Uhr`;
+}
+
+const overlapLabel = optionalConflictLabel('2026-12-06T17:15:00.000Z', '2026-12-06T17:45:00.000Z');
 
 function changeTime(input: HTMLInputElement, value: string, event: 'input' | 'change'): void {
   input.value = value;
@@ -471,8 +484,7 @@ async function withBookingDetails(
 
 async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>): Promise<void> {
   const conflicts = details.getByTestId('booking-conflicts');
-  await expect.element(conflicts).toHaveTextContent('Optional Conflict');
-  await expect.element(conflicts).toHaveTextContent(appointmentLabel('2026-12-06T17:45:00.000Z'));
+  await expect.element(conflicts).toHaveTextContent(overlapLabel);
   await expect.element(conflicts).toHaveTextContent('ursprünglichen Zeitslots');
   await expect.element(conflicts).toHaveTextContent('nicht geprüft');
   expect(details.element().scrollWidth).toBeLessThanOrEqual(window.innerWidth);
@@ -628,8 +640,7 @@ describe('AssignmentPage', () => {
 
     // Assert
     await expect.element(approval).toHaveTextContent('Zeitkonflikt');
-    await expect.element(approval).toHaveTextContent('Optional Conflict');
-    await expect.element(approval).toHaveTextContent(appointmentLabel('2026-12-06T17:15:00.000Z'));
+    await expect.element(approval).toHaveTextContent(overlapLabel);
     await expect.element(approval).toHaveTextContent('ursprünglichen Zeitslots');
     await expect.element(approval).toHaveTextContent('Fahrtzeiten, Verfügbarkeit und Pausen');
     expect(fetch).not.toHaveBeenCalled();
@@ -851,7 +862,7 @@ describe('AssignmentPage', () => {
       [...(popup.element() as HTMLSelectElement).querySelectorAll('optgroup')].map(
         (group) => group.label,
       ),
-    ).toEqual(['2026-12-06', '2026-12-07']);
+    ).toEqual(['06.12.2026', '07.12.2026']);
     expect(
       [...(popup.element() as HTMLSelectElement).querySelectorAll('optgroup option')].map(
         (option) => option.getAttribute('value'),
@@ -1106,7 +1117,9 @@ describe('AssignmentPage', () => {
       await select.selectOptions(team.documentId);
 
       // Assert
-      await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+      await expect
+        .element(dialog)
+        .toHaveTextContent(`Teamtag ${formatAdminCalendarDate(team.date)}`);
       await expect.element(remainingWork).toHaveTextContent(`(${initialRemainingCount})`);
       await expect.element(teamlessWork).toHaveTextContent(`(${initialTeamlessCount})`);
       const message = dialog.element().textContent;
@@ -1142,7 +1155,9 @@ describe('AssignmentPage', () => {
           await pending.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
 
           // Assert
-          await expect.element(dialog).toHaveTextContent(`Teamtag ${team.date}`);
+          await expect
+            .element(dialog)
+            .toHaveTextContent(`Teamtag ${formatAdminCalendarDate(team.date)}`);
           expect(dialog.element().textContent).toBe(message);
           expect(fetch).toHaveBeenCalledOnce();
 
@@ -1673,7 +1688,7 @@ describe('AssignmentPage', () => {
     async (sent) => {
       // Arrange
       const override = '2026-12-07T20:45:00.000Z';
-      const savedSummary = `Termin: ${appointmentLabel(override)} · Team: North (2026-12-07)`;
+      const savedSummary = `Termin: ${appointmentLabel(override)} · Team: North (07.12.2026)`;
       const removedSummary = `Termin: ${appointmentLabel(sent ? override : slot.start)}`;
       const data = teamAssignedData(sent, override);
       setSlotCapacity(data, 2);
@@ -1848,7 +1863,7 @@ describe('AssignmentPage', () => {
     await withBookingDetails('Alex Family', async (details) => {
       await expect
         .element(
-          details.getByText(`Termin: ${appointmentLabel(override)} · Team: North (2026-12-07)`, {
+          details.getByText(`Termin: ${appointmentLabel(override)} · Team: North (07.12.2026)`, {
             exact: true,
           }),
         )
@@ -1864,7 +1879,7 @@ describe('AssignmentPage', () => {
       // Arrange
       const override = '2026-12-07T20:45:00.000Z';
       const freshOverride = '2026-12-08T21:15:00.000Z';
-      const freshSummary = `Termin: ${appointmentLabel(freshOverride)} · Team: North (2026-12-07)`;
+      const freshSummary = `Termin: ${appointmentLabel(freshOverride)} · Team: North (07.12.2026)`;
       const removedSummary = `Termin: ${appointmentLabel(slot.start)}`;
       const data = teamAssignedData(true, override);
       const team = data.teams![0];
@@ -3104,8 +3119,8 @@ describe('AssignmentPage', () => {
   });
 
   it.each([
-    ['2030-12-06T18:30:00.000Z', 'Freitag 06.12.2030 um 19:30 Uhr'],
-    [null, 'Donnerstag 05.12.2030 um 18:00 Uhr'],
+    ['2030-12-06T18:30:00.000Z', '06.12.2030 19:30 Uhr'],
+    [null, '05.12.2030 18:00 Uhr'],
   ] as const)(
     'AssignmentPage_LoadedEmailAppointment%s_Expect_ExistingSlotAndTeamWithExactDetails',
     async (override, appointment) => {
@@ -3158,7 +3173,7 @@ describe('AssignmentPage', () => {
       await expect.element(details).toBeVisible();
       const summary = details.getByTestId('effective-appointment').element();
       expect(summary.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        `Termin: ${appointment} · Team: Current team (2030-12-05)`,
+        `Termin: ${appointment} · Team: Current team (05.12.2030)`,
       );
       expect(fetch).not.toHaveBeenCalled();
     },
@@ -3318,7 +3333,7 @@ describe('AssignmentPage', () => {
         await expect
           .element(details.getByTestId('effective-appointment'))
           .toHaveTextContent(
-            `Termin: ${appointmentLabel(expectedStart)}${mode === 'team' ? ` · Team: ${team.name} (${team.date})` : ''}`,
+            `Termin: ${appointmentLabel(expectedStart)}${mode === 'team' ? ` · Team: ${team.name} (${formatAdminCalendarDate(team.date)})` : ''}`,
           );
         await expect
           .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
@@ -3602,7 +3617,9 @@ describe('AssignmentPage', () => {
         await withBookingDetails('Alex Family', async (details) => {
           const summary = details.getByTestId('effective-appointment');
           await expect.element(summary).toHaveTextContent(appointmentLabel(override ?? slot.start));
-          await expect.element(summary).toHaveTextContent(`Team: Second (${second.date})`);
+          await expect
+            .element(summary)
+            .toHaveTextContent(`Team: Second (${formatAdminCalendarDate(second.date)})`);
         });
         expect(fetch).toHaveBeenCalledOnce();
       }
@@ -3728,7 +3745,7 @@ describe('AssignmentPage', () => {
       await select.selectOptions(later.documentId);
 
       // Assert
-      await expect.element(approval).toHaveTextContent('Teamtag 2026-12-08');
+      await expect.element(approval).toHaveTextContent('Teamtag 08.12.2026');
       await expect.element(approval).toHaveTextContent('nicht zum Tag des gewählten Zeitslots');
       expectAssignmentForms(expectedForms.slice(0, requestCount));
 
@@ -3799,7 +3816,7 @@ describe('AssignmentPage', () => {
       await expect
         .element(details.getByTestId('effective-appointment'))
         .toHaveTextContent(
-          `Termin: ${appointmentLabel(moved.toISOString())} · Team: Later (2026-12-08)`,
+          `Termin: ${appointmentLabel(moved.toISOString())} · Team: Later (08.12.2026)`,
         );
     });
     expectAssignmentForms(expectedForms);
@@ -3886,7 +3903,9 @@ describe('AssignmentPage', () => {
       await expect.element(page.getByTestId('autosave-error')).toHaveTextContent(recoveryMessage);
       expectRowSchedulingLocked('Alex Family');
       await expectSavedSelection(initialConfirmation);
-      await expect.element(pending).toHaveTextContent(`Team danach: ${team.name}`);
+      await expect
+        .element(pending)
+        .toHaveTextContent(`Team danach: ${team.name} (${formatAdminCalendarDate(team.date)})`);
       if (!sent && recovery === 'retry') {
         await expect
           .element(pending)
@@ -4181,7 +4200,7 @@ describe('AssignmentPage', () => {
     const input = page.getByLabelText('Teamname: North');
     await expect.element(input).toBeDisabled();
     const element = input.element() as HTMLInputElement;
-    const create = page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true });
+    const create = page.getByRole('button', { name: 'Team erstellen: 06.12.2026', exact: true });
     const remove = page.getByRole('button', { name: 'Team löschen: North', exact: true });
     // Act
     element.value = 'Forbidden rename';
@@ -4198,7 +4217,7 @@ describe('AssignmentPage', () => {
     await expect.element(create).toBeDisabled();
     await expect.element(remove).toBeDisabled();
     await expect.element(input).toHaveAttribute('aria-label', 'Teamname: North');
-    expect(page.getByLabelText('Neuer Teamname: 2026-12-06').all()).toHaveLength(0);
+    expect(page.getByLabelText('Neuer Teamname: 06.12.2026').all()).toHaveLength(0);
     expect(data.teams[0].name).toBe('North');
   });
 
@@ -4212,8 +4231,8 @@ describe('AssignmentPage', () => {
       render(AssignmentPage, { data });
       // Act
       if (operation === 'create') {
-        await page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true }).click();
-        await page.getByLabelText('Neuer Teamname: 2026-12-06').fill('South');
+        await page.getByRole('button', { name: 'Team erstellen: 06.12.2026', exact: true }).click();
+        await page.getByLabelText('Neuer Teamname: 06.12.2026').fill('South');
         await userEvent.keyboard('{Enter}');
       } else {
         await page.getByRole('button', { name: 'Team löschen: North', exact: true }).click();
@@ -4367,10 +4386,11 @@ describe('AssignmentPage', () => {
       [date, 'Team 1', 'Abbrechen'],
       [nextDate, 'Team 2', 'Escape'],
     ] as const) {
-      const create = page.getByRole('button', { name: `Team erstellen: ${day}`, exact: true });
+      const dayLabel = formatAdminCalendarDate(day);
+      const create = page.getByRole('button', { name: `Team erstellen: ${dayLabel}`, exact: true });
       // Act
       await create.click();
-      const input = page.getByLabelText(`Neuer Teamname: ${day}`);
+      const input = page.getByLabelText(`Neuer Teamname: ${dayLabel}`);
       // Assert
       await expect.element(input).toHaveValue(suggestedName);
       await expect.element(input).toHaveFocus();
@@ -4386,10 +4406,11 @@ describe('AssignmentPage', () => {
       expect(fetch).not.toHaveBeenCalled();
       await expect.element(create).toHaveFocus();
     }
-    const create = page.getByRole('button', { name: `Team erstellen: ${date}`, exact: true });
+    const dateLabel = formatAdminCalendarDate(date);
+    const create = page.getByRole('button', { name: `Team erstellen: ${dateLabel}`, exact: true });
     const day = page.getByTestId('day-group').filter({ has: create });
     const cards = day.getByTestId('team-card');
-    const input = day.getByLabelText(`Neuer Teamname: ${date}`);
+    const input = day.getByLabelText(`Neuer Teamname: ${dateLabel}`);
     for (const [index, name] of ['Team 1', 'Team 2'].entries()) {
       // Act
       await create.click();
@@ -4676,10 +4697,10 @@ describe('AssignmentPage', () => {
       vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (acknowledge = resolve)));
       const first = render(AssignmentPage, { data });
       if (operation === 'create') {
-        await page.getByRole('button', { name: 'Team erstellen: 2026-12-06', exact: true }).click();
+        await page.getByRole('button', { name: 'Team erstellen: 06.12.2026', exact: true }).click();
       }
       const input = page.getByLabelText(
-        operation === 'create' ? 'Neuer Teamname: 2026-12-06' : 'Teamname: North',
+        operation === 'create' ? 'Neuer Teamname: 06.12.2026' : 'Teamname: North',
       );
       await input.fill('Completed name');
       const origin = input.element() as HTMLInputElement;
@@ -6196,7 +6217,9 @@ describe('AssignmentPage', () => {
     const team = data.teams![0];
     const visitSlot = { ...secondSlot, max_bookings: 3 };
     const touching = '2026-12-06T18:45:00.000Z';
-    blocker.confirmation!.assigned_time_slot_overwrite = '2026-12-06T18:15:00.000Z';
+    const conflictStart = '2026-12-06T18:15:00.000Z';
+    const conflictLabel = optionalConflictLabel(conflictStart, touching);
+    blocker.confirmation!.assigned_time_slot_overwrite = conflictStart;
     visitor.confirmation = undefined;
     visitor.location = { ...compactAddress, house_number: '20' };
     data.timeSlots = [slot, visitSlot, thirdSlot];
@@ -6306,9 +6329,7 @@ describe('AssignmentPage', () => {
     // Assert
     for (const text of [
       'Zeitkonflikt im Team North',
-      'Optional Conflict',
-      `${localClock('2026-12-06T18:15:00.000Z')} Uhr`,
-      `${localClock(touching)} Uhr`,
+      conflictLabel,
       'Dauer des ursprünglichen Zeitslots',
       'Fahrtzeiten, Verfügbarkeit und Pausen',
     ])
@@ -6337,9 +6358,7 @@ describe('AssignmentPage', () => {
     await expect
       .element(details.getByTestId('booking-conflicts'))
       .toHaveTextContent('Zeitkonflikte (1)');
-    await expect
-      .element(details.getByTestId('booking-conflicts'))
-      .toHaveTextContent('Optional Conflict');
+    await expect.element(details.getByTestId('booking-conflicts')).toHaveTextContent(conflictLabel);
     expect(
       details
         .getByTestId('booking-conflicts')
@@ -6385,9 +6404,7 @@ describe('AssignmentPage', () => {
     await expect
       .element(details.getByRole('link', { name: 'Bestätigung vorbereiten', exact: true }))
       .toHaveFocus();
-    await expect
-      .element(details.getByTestId('booking-conflicts'))
-      .toHaveTextContent('Optional Conflict');
+    await expect.element(details.getByTestId('booking-conflicts')).toHaveTextContent(conflictLabel);
 
     // Act
     await clock.fill(localClock(touching));
@@ -6839,15 +6856,11 @@ describe('AssignmentPage', () => {
             visits.map((visit) =>
               visit.getByTestId('route-appointment').element().textContent?.trim(),
             ),
-          ).toEqual([
-            'Sonntag 06.12.2026 um 00:30 Uhr',
-            'Sonntag 06.12.2026 um 00:30 Uhr',
-            'Montag 07.12.2026 um 00:15 Uhr',
-          ]);
+          ).toEqual(['06.12.2026 00:30 Uhr', '06.12.2026 00:30 Uhr', '07.12.2026 00:15 Uhr']);
           await expect
             .element(linus.getByTestId('route-address'))
             .toHaveTextContent('Long Village Street 12a, 93077 Bad Abbach');
-          await expect.element(linus).toHaveTextContent('Abweichung vom Teamtag 2026-12-06');
+          await expect.element(linus).toHaveTextContent('Abweichung vom Teamtag 06.12.2026');
           for (const visit of visits.slice(0, 2))
             await expect.element(visit).not.toHaveTextContent('Teamtag');
           expect(todayRoute.element().querySelector('input, select, textarea')).toBeNull();
@@ -7717,10 +7730,18 @@ describe('AssignmentPage', () => {
         'Learning to swim',
         'Please ring quietly',
         'Baby asleep',
-        new Date(slot.start).toLocaleString('de-DE'),
-        new Date(secondSlot.start).toLocaleString('de-DE'),
       ]) {
         await expect.element(details).toHaveTextContent(value);
+      }
+      const bookingFields = details.getByRole('region', { name: 'Buchungsangaben', exact: true });
+      for (const requestedSlot of [slot, secondSlot]) {
+        await expect
+          .element(
+            bookingFields.getByText(formatPlanningSlot(requestedSlot, browserTimeZone), {
+              exact: true,
+            }),
+          )
+          .toBeVisible();
       }
       expect(
         details

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatAdminDateTime } from '$lib/utils/dateFormat';
   /**
    * Deadline gate component
    * Shows the assignment deadline warning; callers disable mutation controls
@@ -27,18 +28,6 @@
   onMount(() => {
     timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   });
-
-  // Format deadline for display
-  function formatDeadline(dateString: string): string {
-    if (timeZone === null) return '';
-
-    const date = new Date(dateString);
-    return date.toLocaleString('de-DE', {
-      timeZone,
-      dateStyle: 'long',
-      timeStyle: 'short',
-    });
-  }
 </script>
 
 {#if !canEdit}
@@ -68,7 +57,9 @@
             Die Zeitslot-Zuweisung ist erst nach der Routenplanungsfrist möglich.
             {#if deadlineDate}
               <br />
-              <strong>Frist:</strong>{` ${formatDeadline(deadlineDate)}`}
+              <strong>Frist:</strong>{timeZone === null
+                ? ''
+                : ` ${formatAdminDateTime(deadlineDate, timeZone)}`}
             {/if}
           </p>
         </div>

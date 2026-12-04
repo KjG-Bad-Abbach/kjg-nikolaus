@@ -213,18 +213,23 @@ describe('EmailCustomizer', () => {
       await expect.element(page.getByText('jane@example.com')).toBeInTheDocument();
     });
 
-    it('EmailCustomizer_AssignedSlot_Expect_GermanWeekday', async () => {
+    it('EmailCustomizer_AssignedSlot_Expect_StandardizedDateAndTimeRange', async () => {
       // Arrange
+      const options = Intl.DateTimeFormat().resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        ...options,
+        timeZone: 'Europe/Berlin',
+      });
+
       // Act
       renderCustomizer({
         selectedBookings: [mockBookings[0]],
       });
 
       // Assert
-      await expect.element(page.getByText(/Standard-Zeitslot:/)).toBeInTheDocument();
       await expect
-        .element(page.getByText(/Donnerstag|Freitag|Samstag|Sonntag|Montag|Dienstag|Mittwoch/))
-        .toBeInTheDocument();
+        .element(page.getByTestId('booking-timeslot-booking-1'))
+        .toHaveTextContent('Standard-Zeitslot: 05.12.2024 19:30 - 20:00 Uhr');
     });
 
     it.each([
@@ -910,18 +915,6 @@ describe('EmailCustomizer', () => {
       vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
         return new dateTimeFormatter(locales, { timeZone, ...options });
       });
-      const expected = new Date(
-        bookingWithDetailedSlot.confirmation.assigned_time_slot.start,
-      ).toLocaleString('de-DE', {
-        timeZone,
-        weekday: 'long',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-
       // Act
       renderCustomizer({
         selectedBookings: [bookingWithDetailedSlot],
@@ -930,7 +923,7 @@ describe('EmailCustomizer', () => {
       // Assert
       await expect
         .element(page.getByTestId('booking-timeslot-booking-1'))
-        .toHaveTextContent('Standard-Zeitslot: ' + expected);
+        .toHaveTextContent('Standard-Zeitslot: 26.12.2024 02:30 - 03:00 Uhr');
     });
   });
 });

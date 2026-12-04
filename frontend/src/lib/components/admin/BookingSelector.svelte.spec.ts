@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import BookingSelector from './BookingSelector.svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { formatAdminDateTimeRange } from '$lib/utils/dateFormat';
 
 describe('BookingSelector', () => {
   afterEach(() => {
@@ -68,22 +69,44 @@ describe('BookingSelector', () => {
   ];
 
   describe('rendering', () => {
-    it('BookingSelector_VisibleBookings_Expect_ContactNames', async () => {
-      // Arrange
-      // Act
-      render(BookingSelector, {
-        focusBookingId: null,
-        maxTimeSlots: 3,
-        bookings: mockBookings,
-        visibleBookings: mockBookings,
-        totalBookings: mockBookings.length,
-      });
+    it.each([320, 1024])(
+      'BookingSelector_VisibleBookingsAt%ipx_Expect_ContactNamesVisible',
+      async (width_px) => {
+        // Arrange
+        const originalWidth_px = window.innerWidth;
+        const height_px = window.innerHeight;
+        const longSurname = 'Donaudampfschifffahrtsgesellschaftskapitän';
+        const bookings = [
+          {
+            ...mockBookings[0],
+            contact_person: { ...mockBookings[0].contact_person, last_name: longSurname },
+          },
+          ...mockBookings.slice(1),
+        ];
+        await page.viewport(width_px, height_px);
 
-      // Assert
-      await expect.element(page.getByText('John Doe')).toBeInTheDocument();
-      await expect.element(page.getByText('Jane Smith')).toBeInTheDocument();
-      await expect.element(page.getByText('Bob Johnson')).toBeInTheDocument();
-    });
+        try {
+          // Act
+          render(BookingSelector, {
+            focusBookingId: null,
+            maxTimeSlots: 3,
+            bookings,
+            visibleBookings: bookings,
+            totalBookings: bookings.length,
+          });
+
+          // Assert
+          for (const name of [`John ${longSurname}`, 'Jane Smith', 'Bob Johnson']) {
+            const label = page.getByText(name, { exact: true });
+            await expect.element(label).toBeVisible();
+            const { scrollWidth: scrollWidth_px, clientWidth: clientWidth_px } = label.element();
+            expect(scrollWidth_px).toBeLessThanOrEqual(clientWidth_px);
+          }
+        } finally {
+          await page.viewport(originalWidth_px, height_px);
+        }
+      },
+    );
 
     it('BookingSelector_VisibleBookings_Expect_EmailAddresses', async () => {
       // Arrange
@@ -409,17 +432,6 @@ describe('BookingSelector', () => {
       vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
         return new dateTimeFormatter(locales, { timeZone, ...options });
       });
-      const expected = new Date(
-        mockBookings[0].confirmation!.assigned_time_slot!.start,
-      ).toLocaleString('de-DE', {
-        timeZone,
-        weekday: 'short',
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-
       // Act
       render(BookingSelector, {
         focusBookingId: null,
@@ -431,7 +443,9 @@ describe('BookingSelector', () => {
 
       // Assert
       // Check for German formatted date
-      await expect.element(page.getByText(expected, { exact: true })).toBeInTheDocument();
+      await expect
+        .element(page.getByText('06.12.2024 03:30 - 04:00 Uhr', { exact: true }))
+        .toBeInTheDocument();
     });
 
     it('BookingSelector_AssignmentOverride_Expect_OverrideDisplayed', async () => {
@@ -462,7 +476,7 @@ describe('BookingSelector', () => {
 
       // Assert
       await expect
-        .element(page.getByText('Freitag 06.12.2024 um 19:30 Uhr', { exact: true }))
+        .element(page.getByText('06.12.2024 19:30 Uhr', { exact: true }))
         .toBeInTheDocument();
       await expect.element(page.getByText('2024-12-06T18:30:00.000Z')).not.toBeInTheDocument();
     });
@@ -478,15 +492,11 @@ describe('BookingSelector', () => {
             assigned_time_slot_overwrite: overwrite,
           },
         };
-        const slotLabel = new Date(booking.confirmation.assigned_time_slot!.start).toLocaleString(
-          'de-DE',
-          {
-            weekday: 'short',
-            day: '2-digit',
-            month: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-          },
+        const slot = booking.confirmation.assigned_time_slot!;
+        const slotLabel = formatAdminDateTimeRange(
+          slot.start,
+          slot.end,
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
         );
 
         // Act

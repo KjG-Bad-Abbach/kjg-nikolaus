@@ -7,6 +7,7 @@
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
   import {
     ASSIGNMENT_CHOICES,
     COMPLETION_CHOICES,
@@ -163,14 +164,6 @@
       previous ?? { column, direction: 'asc' },
       ...sortOrder.filter((rule) => rule.column !== column),
     ];
-  }
-
-  /**
-   * Format a time slot for display
-   */
-  function formatTimeSlot(slot: { start: string }): string {
-    if (timeZone === null) return '';
-    return new Date(slot.start).toLocaleString('de-DE', { timeZone });
   }
 
   function handleRowClick(
@@ -464,7 +457,9 @@
             <td class="px-6 py-4 text-sm whitespace-nowrap text-gray-700" data-phase="normal">
               {#if booking.confirmation?.assigned_time_slot?.start}
                 <span class="cursor-text" data-selectable-value data-testid="assigned-slot">
-                  {formatTimeSlot(booking.confirmation.assigned_time_slot)}
+                  {timeZone === null
+                    ? ''
+                    : formatPlanningSlot(booking.confirmation.assigned_time_slot, timeZone)}
                 </span>
               {:else}
                 <span class="text-gray-400" data-testid="no-assigned-slot">Nicht zugewiesen</span>
