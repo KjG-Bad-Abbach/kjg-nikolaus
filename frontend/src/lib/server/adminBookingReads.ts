@@ -13,6 +13,7 @@ import type {
 } from '$lib/types/admin';
 import { compareTimeSlotStarts, withDocumentIdentity } from '$lib/utils/bookingInventory';
 import { collectPages } from '$lib/utils/pagination';
+import { JsonReadLimit, readBoundedJson } from '$lib/utils/readBoundedJson';
 import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
 
 interface AdminReadContext {
@@ -163,18 +164,30 @@ async function readCollection<T extends { documentId: string }>(
   path: string,
   query: URLSearchParams,
   normalize: (value: unknown) => T,
+  historyBudget?: { remaining_bytes: number; signal: AbortSignal },
 ): Promise<T[]> {
   const readPage = async (page: number, pageSize: number): Promise<CollectionPage<T>> => {
     query.set('pagination[page]', String(page));
     query.set('pagination[pageSize]', String(pageSize));
     const response = await context.fetch(
       `${context.internalApiBaseUrl}/api/${path}?${query}`,
-      context.options,
+      historyBudget ? { ...context.options, signal: historyBudget.signal } : context.options,
     );
     if (!response.ok) throw new Error('Failed to load admin collection');
-    return collectionPage(await response.json(), page, normalize);
+    const body = historyBudget
+      ? await readBoundedJson(
+          response.body,
+          historyBudget.remaining_bytes,
+          historyBudget.signal,
+          (bytes) => {
+            historyBudget.remaining_bytes -= bytes;
+          },
+        )
+      : await response.json();
+    return collectionPage(body, page, normalize);
   };
   const first = await readPage(1, 100);
+  if (historyBudget && first.meta.pagination.total > 2_000) throw new JsonReadLimit();
   const entries = await collectPages(first, async (page, pageSize) => {
     const next = await readPage(page, pageSize);
     const pagination = next.meta.pagination;
@@ -214,6 +227,42 @@ function bookingConfig(config: Record<string, unknown>): AdminBusinessConfig {
     external_frontend_url: normalizePublicHttpUrl(config.external_frontend_url),
     usesDefaultTemplates: hasMissingConfirmationTemplates(config),
   };
+}
+
+export async function readBookingHistory(
+  context: AdminReadContext,
+  scope: { bookingId: string; signal: AbortSignal } | null,
+) {
+  const query = new URLSearchParams({
+    'fields[0]': 'state',
+    'fields[1]': 'timestamp',
+    'fields[2]': 'change',
+    'sort[0]': 'timestamp:asc',
+    'sort[1]': 'id:asc',
+  });
+  const normalize = (value: unknown) => {
+    const entry = documentRecord(value);
+    if (!validDate(entry.timestamp)) throw new Error('Invalid booking history timestamp');
+    const state = record(typeof entry.state === 'string' ? JSON.parse(entry.state) : entry.state);
+    if (typeof state.documentId !== 'string') throw new Error('Missing booking identity');
+    const change = typeof entry.change === 'string' ? JSON.parse(entry.change) : entry.change;
+    return {
+      documentId: entry.documentId,
+      at: new Date(entry.timestamp).toISOString(),
+      state: state as unknown as AdminBooking,
+      assignment: change?.after?.assigned_time_slot as string | null | undefined,
+    };
+  };
+  if (!scope) return readCollection(context, 'booking-histories', query, normalize);
+
+  query.set('filters[booking][documentId][$eq]', scope.bookingId);
+  const entries = await readCollection(context, 'booking-histories', query, normalize, {
+    remaining_bytes: 32 * 1024 * 1024,
+    signal: scope.signal,
+  });
+  if (entries.some(({ state }) => state.documentId !== scope.bookingId))
+    throw new Error('Invalid selected history');
+  return entries;
 }
 
 export async function createAdminReadContext(

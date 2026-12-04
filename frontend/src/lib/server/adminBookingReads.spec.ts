@@ -2,6 +2,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import * as serverConfig from '$lib/server/config';
 import * as adminAuth from '$lib/server/adminAuth';
+import { JsonReadLimit } from '$lib/utils/readBoundedJson';
 import {
   createAdminReadContext,
   readAdminConfig,
@@ -9,6 +10,7 @@ import {
   readAdminTimeSlots,
   readAdminTimeSlotInventory,
   readAdminTeams,
+  readBookingHistory,
 } from './adminBookingReads';
 
 const origin = 'https://admin-api.test';
@@ -440,6 +442,93 @@ describe('readAdminBookings', () => {
     // Assert
     await expect(result).rejects.toBeInstanceOf(SyntaxError);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readBookingHistory', () => {
+  const historyEntry = {
+    documentId: 'snapshot-a',
+    state: booking,
+    timestamp: '2026-12-06T18:00:00+01:00',
+    change: { after: { assigned_time_slot: null } },
+  };
+
+  it('ReadBookingHistory_NativeAndEncodedSnapshots_Expect_ChronologicalNormalizedVersions', async () => {
+    // Arrange
+    const later = {
+      ...historyEntry,
+      documentId: 'snapshot-b',
+      timestamp: '2026-12-06T17:01:00Z',
+      state: JSON.stringify(booking),
+      change: JSON.stringify({ after: { assigned_time_slot: slot.documentId } }),
+    };
+    const readContext = context([
+      Response.json(page([historyEntry], 1, 1, 2)),
+      Response.json(page([later], 2, 1, 2)),
+    ]);
+
+    // Act
+    const result = await readBookingHistory(readContext, null);
+
+    // Assert
+    expect(result).toEqual([
+      {
+        documentId: 'snapshot-a',
+        at: '2026-12-06T17:00:00.000Z',
+        state: booking,
+        assignment: null,
+      },
+      {
+        documentId: 'snapshot-b',
+        at: '2026-12-06T17:01:00.000Z',
+        state: booking,
+        assignment: slot.documentId,
+      },
+    ]);
+  });
+
+  it.each([
+    ['invalid timestamp', { timestamp: 'not a date' }],
+    ['malformed snapshot', { state: '[' }],
+    ['missing booking identity', { state: {} }],
+  ])('ReadBookingHistory_%s_Expect_Rejection', async (_name, patch) => {
+    // Arrange
+    const readContext = context([Response.json(page([{ ...historyEntry, ...patch }], 1, 1, 1))]);
+
+    // Act
+    const result = readBookingHistory(readContext, null);
+
+    // Assert
+    await expect(result).rejects.toThrow();
+    expect(readContext.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('ReadBookingHistory_CumulativeByteLimitAcrossPages_Expect_RejectionBeforeThirdRead', async () => {
+    // Arrange
+    const padding_bytes = 16 * 1024 * 1024;
+    const [first, second] = ['snapshot-a', 'snapshot-b'].map((documentId, index) => {
+      const metadata = JSON.stringify(page([{ ...historyEntry, documentId }], index + 1, 1, 3));
+      const encoder = new TextEncoder();
+      const chunks = [encoder.encode(metadata), encoder.encode(' '.repeat(padding_bytes))];
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            const chunk = chunks.shift();
+            if (chunk) controller.enqueue(chunk);
+            else controller.close();
+          },
+        }),
+      );
+    });
+    const scope = { bookingId: booking.documentId, signal: new AbortController().signal };
+    const readContext = context([first, second]);
+
+    // Act
+    const result = readBookingHistory(readContext, scope);
+
+    // Assert
+    await expect(result).rejects.toBeInstanceOf(JsonReadLimit);
+    expect(readContext.fetch).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -28,6 +28,22 @@ const manualInstructions = 'Markiere den Buchungslink und kopiere ihn manuell.';
 afterEach(() => vi.restoreAllMocks());
 
 describe('BookingDetailsContent', () => {
+  it('BookingDetailsContent_DocumentIdWithSpecialCharacters_Expect_EncodedKeyboardAccessibleHistoryLink', async () => {
+    // Arrange
+    const history = page.getByRole('link', { name: 'Buchungsverlauf anzeigen' });
+
+    // Act
+    render(BookingDetailsContent, bookingProps);
+    (copy.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard('{Tab}');
+
+    // Assert
+    await expect
+      .element(history)
+      .toHaveAttribute('href', '/admin/history?bookingId=Kind%20%2F%3F%25%26%C3%A4');
+    await expect.element(history).toHaveFocus();
+  });
+
   it('BookingDetailsContent_ExplicitKeyboardActivation_Expect_ExactLinkAndFeedbackOnlyOnSuccess', async () => {
     // Arrange
     const write = Promise.withResolvers<void>();

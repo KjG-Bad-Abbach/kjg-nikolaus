@@ -49,6 +49,7 @@ export type AdminStage =
   | 'sessions'
   | 'logout'
   | 'bookings'
+  | 'booking-histories'
   | 'config'
   | 'time-slots'
   | 'teams'
@@ -91,6 +92,13 @@ export interface AdminScenario {
       } | null;
     }
   >;
+  bookingHistories: Array<{
+    id: number;
+    documentId: string;
+    timestamp: string;
+    booking: string;
+    state: AdminScenario['bookings'][number];
+  }>;
   timeSlots: AdminTimeSlot[];
   teams: Array<{ id: number; documentId: string; name: string; date: string }>;
   config: Pick<ConfigData, 'id' | 'time_zone' | 'max_time_slots' | 'route_planning_deadline'> & {
@@ -169,6 +177,7 @@ export function createAdminScenario(): AdminScenario {
     role: 'admin',
     failures: [],
     bookings,
+    bookingHistories: [],
     timeSlots,
     teams: [],
     config: {
@@ -456,6 +465,7 @@ export async function startAdminHttpBackend(
         '/api/auth/sessions': ['GET', 'sessions'],
         '/api/users/me': ['GET', 'role'],
         '/api/bookings': ['GET', 'bookings'],
+        '/api/booking-histories': ['GET', 'booking-histories'],
         '/api/config': ['GET', 'config'],
         '/api/time-slots': ['GET', 'time-slots'],
         '/api/teams': [
@@ -486,6 +496,23 @@ export async function startAdminHttpBackend(
           { ...query },
           Object.fromEntries(fields.map((field, index) => [`fields[${index}]`, field])),
         );
+      } else if (stage === 'booking-histories') {
+        const {
+          'pagination[page]': page,
+          'pagination[pageSize]': pageSize,
+          'filters[booking][documentId][$eq]': bookingId,
+          ...fieldsAndSort
+        } = query;
+        assert.match(page, /^[1-9]\d*$/);
+        assert.match(pageSize, /^[1-9]\d*$/);
+        if (bookingId !== undefined) assert.ok(bookingId);
+        assert.deepEqual(fieldsAndSort, {
+          'fields[0]': 'state',
+          'fields[1]': 'timestamp',
+          'fields[2]': 'change',
+          'sort[0]': 'timestamp:asc',
+          'sort[1]': 'id:asc',
+        });
       } else if (stage === 'bookings' || stage === 'time-slots' || stage === 'teams') {
         const population = [
           'populate[contact_person]',
@@ -545,7 +572,10 @@ export async function startAdminHttpBackend(
           });
           return;
         }
-        if ((stage === 'teams' || stage === 'team-write') && current.role !== 'admin') {
+        if (
+          (stage === 'teams' || stage === 'team-write' || stage === 'booking-histories') &&
+          current.role !== 'admin'
+        ) {
           entry.status = 403;
           respond(response, 403, { error: { status: 403, message: 'Admin required' } });
           return;
@@ -993,6 +1023,7 @@ export async function startAdminHttpBackend(
       } else {
         const page = Number(query['pagination[page]'] ?? 1);
         const pageSize = Math.min(Number(query['pagination[pageSize]'] ?? 2), 2);
+        const historyBookingId = query['filters[booking][documentId][$eq]'];
         const records =
           stage === 'bookings'
             ? scenario.bookings.filter(
@@ -1000,11 +1031,27 @@ export async function startAdminHttpBackend(
                   query['filters[documentId][$eq]'] === undefined ||
                   documentId === query['filters[documentId][$eq]'],
               )
-            : stage === 'teams'
-              ? [...scenario.teams].sort((left, right) =>
-                  left.documentId.localeCompare(right.documentId),
-                )
-              : scenario.timeSlots;
+            : stage === 'booking-histories'
+              ? scenario.bookingHistories
+                  .filter(
+                    ({ booking }) => historyBookingId === undefined || booking === historyBookingId,
+                  )
+                  .sort(
+                    (left, right) =>
+                      left.timestamp.localeCompare(right.timestamp) || left.id - right.id,
+                  )
+                  .map(({ id, documentId, timestamp, state }) => ({
+                    id,
+                    documentId,
+                    timestamp,
+                    state: JSON.stringify(state),
+                    change: JSON.stringify(null),
+                  }))
+              : stage === 'teams'
+                ? [...scenario.teams].sort((left, right) =>
+                    left.documentId.localeCompare(right.documentId),
+                  )
+                : scenario.timeSlots;
         const data = structuredClone(records.slice((page - 1) * pageSize, page * pageSize));
         if (stage === 'bookings') {
           for (const booking of data as AdminScenario['bookings']) {

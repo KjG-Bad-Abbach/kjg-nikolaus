@@ -91,6 +91,17 @@ async function uncheckCompletion(group: string, ...choices: string[]): Promise<v
 }
 
 describe('AdminPage bookings', () => {
+  it('AdminPage_HistoryLink_Expect_AllBookingsHistoryDestination', async () => {
+    // Arrange
+    const link = page.getByRole('link', { name: 'Buchungsverlauf', exact: true });
+
+    // Act
+    render(AdminPage, { data: requestData });
+
+    // Assert
+    await expect.element(link).toHaveAttribute('href', '/admin/history');
+  });
+
   it('AdminPage_FilteredRowWithUnavailableInventory_Expect_ReadOnlySavedDetailsAndHiddenConflict', async () => {
     // Arrange
     const fetchRequests = vi.spyOn(window, 'fetch');

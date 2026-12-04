@@ -696,7 +696,11 @@ describe("Disposable Strapi persistence", () => {
         const role = await app.db
           .query("plugin::users-permissions.role")
           .findOne({ where: { type: "admin" }, populate: ["permissions"] });
-        expect(role.permissions).toHaveLength(16);
+        const historyFind = "api::booking-history.booking-history.find";
+        expect(role.permissions).toHaveLength(17);
+        expect(role.permissions).toContainEqual(
+          expect.objectContaining({ action: historyFind }),
+        );
         const restoredPublicGrants = await publicPermissions.findMany({
           where: { role: publicRole.id },
           orderBy: { id: "asc" },
@@ -706,6 +710,9 @@ describe("Disposable Strapi persistence", () => {
         );
         expect(restoredPublicGrants).toHaveLength(
           retainedPublicGrants.length + (skippedConfig ? 1 : 0),
+        );
+        expect(restoredPublicGrants).not.toContainEqual(
+          expect.objectContaining({ action: historyFind }),
         );
         expect(
           restoredPublicGrants.filter(

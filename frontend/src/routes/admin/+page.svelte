@@ -189,6 +189,12 @@
       >
         Zu den Buchungen
       </a>
+      <a
+        href={resolve('/admin/history')}
+        class="ml-2 inline-block py-2 text-sm text-blue-700 underline"
+      >
+        Buchungsverlauf
+      </a>
     </div>
 
     <div class="rounded-lg bg-white p-6 shadow-sm">

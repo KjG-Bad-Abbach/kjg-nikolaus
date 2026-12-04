@@ -228,4 +228,10 @@
       readonly
     ></textarea>
   {/if}
+  {#if booking}
+    <a
+      href={resolve(`/admin/history?bookingId=${encodeURIComponent(booking.documentId)}`)}
+      class="mt-3 inline-block text-sm text-blue-700 underline">Buchungsverlauf anzeigen</a
+    >
+  {/if}
 </section>

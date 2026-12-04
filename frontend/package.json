@@ -64,5 +64,8 @@
     "vite": "7.3.8",
     "vitest": "4.1.12",
     "vitest-browser-svelte": "2.2.1"
+  },
+  "dependencies": {
+    "diff": "9.0.0"
   }
 }

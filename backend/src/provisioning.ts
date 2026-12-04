@@ -19,6 +19,7 @@ const TOKEN_PERMISSIONS = [
 const PORTAL_PERMISSIONS = [
   CONFIG_FIND_ACTION,
   "api::booking.booking.find",
+  "api::booking-history.booking-history.find",
   "api::time-slot.time-slot.find",
   "api::booking-confirmation.booking-confirmation.find",
   "api::booking-confirmation.booking-confirmation.create",

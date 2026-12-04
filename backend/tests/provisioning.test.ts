@@ -24,9 +24,12 @@ const EXPECTED_PERMISSIONS = [
   "api::time-slot.time-slot.findOne",
 ];
 
+const HISTORY_FIND = "api::booking-history.booking-history.find";
+
 const EXPECTED_PORTAL_PERMISSIONS = [
   "api::config.config.find",
   "api::booking.booking.find",
+  HISTORY_FIND,
   "api::time-slot.time-slot.find",
   "api::booking-confirmation.booking-confirmation.find",
   "api::booking-confirmation.booking-confirmation.create",
@@ -505,7 +508,10 @@ describe("bootstrap", () => {
           .map(({ action }) => action)
           .sort()
       ).toEqual([...EXPECTED_PORTAL_PERMISSIONS].sort());
-      const missingAction = EXPECTED_PORTAL_PERMISSIONS[5];
+      expect(permissionRows).not.toContainEqual(
+        expect.objectContaining({ action: HISTORY_FIND, role: 1 })
+      );
+      const missingAction = "api::booking-confirmation.booking-confirmation.update";
       const missingIndex = permissionRows.findIndex(
         ({ action, role }) => action === missingAction && role === 3
       );

@@ -351,3 +351,17 @@ As an administrator I want separate attention for bookings whose previously emai
 - The current `confirmation_sent` flag resets on family-visible edits; eligibility also requires an assigned slot, so neither preserves the required last-sent state alone.
 - Evaluate storing both when the last confirmation was sent and which appointment timestamp it confirmed; a send timestamp alone does not identify the appointment communicated to parents.
 - [NEEDS CLARIFICATION] Define treatment of existing bookings without recorded last-sent details; do not infer a confirmed appointment from the current edited assignment.
+
+# Task Description
+
+- **FU-017 — Record missing booking history for sends and team renames**
+- A successful [confirmation send](../backend/src/api/booking-confirmation/services/booking-confirmation.ts) updates the sent flag without recording a booking snapshot.
+- A [team rename](../backend/src/api/team/services/team.ts) changes assigned bookings’ displayed team name without recording the change.
+
+## Acceptance criteria
+
+- When a successful send changes the flag, record the transition without introducing another email dispatch on history-write failure.
+- When a team is renamed, preserve the old and new names in the history of each affected booking, not unrelated bookings.
+- Audit other booking, confirmation, slot and team mutation paths, including admin edits and deletions.
+- Verify with synthetic data that each material change produces one entry per affected booking and no-op saves do not create duplicate changes.
+- Do not infer missing past events or timestamps from current state.
