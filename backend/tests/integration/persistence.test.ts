@@ -1,7 +1,9 @@
-import { access } from "node:fs/promises";
+import { access, copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { describe, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it, type TestContext, vi } from "vitest";
 import { provision } from "../../src/provisioning";
 import { createDisposableStrapi } from "./disposableStrapi";
 import { readRecords, seedRecords } from "./bookingPersistence";
@@ -21,6 +23,64 @@ const expectedTokenActions = [
 ];
 
 describe("Disposable Strapi persistence", () => {
+  let snapshotDirectory: string | undefined;
+  let databaseSnapshot: Promise<string> | undefined;
+
+  async function createDatabaseSnapshot(): Promise<string> {
+    // Only the startup-default tests need an empty database. The other cases
+    // copy this closed baseline before their own real load and reloads.
+    snapshotDirectory = await mkdtemp(path.join(tmpdir(), "booking-baseline-"));
+    const databaseName = "bookings.sqlite";
+    const snapshot = path.join(snapshotDirectory, databaseName);
+    const fixture = await createDisposableStrapi();
+    try {
+      await fixture.load();
+      await fixture.stop();
+      expect(
+        (await readdir(fixture.directory)).filter(
+          (name) => name.startsWith(databaseName) && name !== databaseName,
+        ),
+      ).toEqual([]);
+      await copyFile(path.join(fixture.directory, databaseName), snapshot);
+    } finally {
+      await fixture.destroy();
+    }
+    return snapshot;
+  }
+
+  function createPersistenceFixture({
+    signal,
+    onTestFinished,
+  }: Pick<TestContext, "signal" | "onTestFinished">): ReturnType<
+    typeof createDisposableStrapi
+  > {
+    const acquisition = (databaseSnapshot ??= createDatabaseSnapshot()).then(
+      async (snapshot) => {
+        signal.throwIfAborted();
+        const fixture = await createDisposableStrapi({
+          databaseSnapshot: snapshot,
+        });
+        if (signal.aborted) {
+          await fixture.destroy();
+          signal.throwIfAborted();
+        }
+        return fixture;
+      },
+    );
+    // The test watchdog does not cancel acquisition or release the harness guards.
+    onTestFinished(async () => {
+      await acquisition.catch(() => undefined);
+    }, integrationTimeout_ms);
+    return acquisition;
+  }
+
+  afterAll(async () => {
+    // A test timeout does not cancel snapshot creation.
+    await databaseSnapshot?.catch(() => undefined);
+    if (snapshotDirectory)
+      await rm(snapshotDirectory, { recursive: true, force: true });
+  }, integrationTimeout_ms);
+
   it(
     "Config_NativeEnumAndMissingDefault_Expect_PublicExposureAndUnchangedInstantsAcrossRestart",
     async () => {
@@ -227,7 +287,7 @@ describe("Disposable Strapi persistence", () => {
     integrationTimeout_ms,
   );
 
-  it.each([
+  it.for([
     { type: "custom", kind: "content-api", drift: true },
     { type: "full-access", kind: "content-api", drift: true },
     { type: "read-only", kind: "content-api", drift: true },
@@ -235,9 +295,13 @@ describe("Disposable Strapi persistence", () => {
     { type: "custom", kind: null, drift: false },
   ])(
     "Provision_ManagedGrantState%j_Expect_ExactGrantsWithUnmanagedStateAndCredentialsPreserved",
-    async ({ type, kind, drift }) => {
+    { timeout: integrationTimeout_ms },
+    async ({ type, kind, drift }, { signal, onTestFinished }) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         let app = await fixture.load();
         const tokens = app.service("admin::api-token-content-api");
@@ -424,10 +488,9 @@ describe("Disposable Strapi persistence", () => {
         await fixture.destroy();
       }
     },
-    integrationTimeout_ms,
   );
 
-  it.each([
+  it.for([
     {
       name: "create with empty Config",
       tokenMissing: true,
@@ -500,9 +563,16 @@ describe("Disposable Strapi persistence", () => {
     },
   ])(
     "Provision_$name_Expect_EmptyOnlyAssignmentWithoutRotation",
-    async ({ tokenMissing, configMissing, configKey, recoverable }) => {
+    { timeout: integrationTimeout_ms },
+    async (
+      { tokenMissing, configMissing, configKey, recoverable },
+      { signal, onTestFinished },
+    ) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         let app = await fixture.load();
         const tokens = app.service("admin::api-token-content-api");
@@ -676,14 +746,17 @@ describe("Disposable Strapi persistence", () => {
         await fixture.destroy();
       }
     },
-    integrationTimeout_ms,
   );
 
-  it.each([false, true])(
+  it.for([false, true])(
     "Provision_AdminKindCollisionConfigPresent%s_Expect_OnlyWarningWithoutForeignTokenOrUserChanges",
-    async (configPresent) => {
+    { timeout: integrationTimeout_ms },
+    async (configPresent, { signal, onTestFinished }) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         const app = await fixture.load();
         const tokens = app.service("admin::api-token-content-api");
@@ -787,14 +860,17 @@ describe("Disposable Strapi persistence", () => {
         await fixture.destroy();
       }
     },
-    integrationTimeout_ms,
   );
 
-  it.each(["existing", "fresh"])(
+  it.for(["existing", "fresh"])(
     "Provision_%sGrantFailure_Expect_AtomicRollbackAndSuccessfulRestartRepair",
-    async (scenario) => {
+    { timeout: integrationTimeout_ms },
+    async (scenario, { signal, onTestFinished }) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         let app = await fixture.load();
         const roles = app.db.query("plugin::users-permissions.role");
@@ -924,14 +1000,16 @@ describe("Disposable Strapi persistence", () => {
         await fixture.destroy();
       }
     },
-    integrationTimeout_ms,
   );
 
   it(
     "SendEmails_Matrix_Expect_IndependentOutcomesAndFlagsAcrossRestart",
-    async () => {
+    async ({ signal, onTestFinished }) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         let app = await fixture.load();
         const scenarios = ["success", "cleared", "transport", "persistence"];
@@ -1160,9 +1238,12 @@ describe("Disposable Strapi persistence", () => {
 
   it(
     "Booking_ReloadAndFailedTransaction_Expect_PersistedStateUnchanged",
-    async () => {
+    async ({ signal, onTestFinished }) => {
       // Arrange
-      const fixture = await createDisposableStrapi();
+      const fixture = await createPersistenceFixture({
+        signal,
+        onTestFinished,
+      });
       try {
         let app = await fixture.load();
         const config = await app.documents("api::config.config").findFirst();
