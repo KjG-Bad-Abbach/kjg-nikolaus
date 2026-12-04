@@ -28,7 +28,10 @@ WORKDIR /opt/app
 ARG PNPM_VERSION=12.23.0
 RUN npm install -g pnpm@"${PNPM_VERSION}"
 COPY --from=build /opt/app ./
+COPY LICENSE ./LICENSE
 COPY --from=build /opt/shared/booking-completion /opt/shared/booking-completion
+COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
+RUN node /tmp/image-inventory.cjs /opt /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
 ENV PATH=/opt/app/node_modules/.bin:$PATH
 
 RUN chown -R node:node /opt/app

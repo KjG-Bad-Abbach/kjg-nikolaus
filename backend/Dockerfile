@@ -16,6 +16,9 @@ ENV PATH=/opt/node_modules/.bin:$PATH
 
 WORKDIR /opt/app
 COPY backend/ .
+COPY LICENSE ./LICENSE
+COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
+RUN node /tmp/image-inventory.cjs /opt /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
 RUN chown -R node:node /opt/app
 USER node
 RUN ["pnpm", "run", "build"]

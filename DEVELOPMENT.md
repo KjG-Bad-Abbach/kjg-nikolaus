@@ -1,5 +1,27 @@
 # Development guidelines
 
+## License policy
+
+Original project code uses the [MIT License](LICENSE).
+Allowed dependency licenses (SPDX): `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, and `CC0-1.0`.
+`Apache-2.0` is allowed subject to the release checklist below.
+For an `OR` expression, record the license you choose; for `AND`, meet both licenses' conditions.
+For the bundled `jszip` and `dompurify`, use the `MIT` and `Apache-2.0` alternatives, respectively.
+Retain third-party licenses and notices when redistributing their code; the project license does not replace them.
+Keep the generated frontend `BUNDLED-LICENSES.md` and Strapi admin `THIRD-PARTY-NOTICES.txt` beside their respective browser bundles.
+Check `/usr/share/IMAGE-INVENTORY.txt` in each final image for installed OS and Node packages; preserve their original license files.
+These inventories are not redistribution approvals: before publishing, resolve missing notices, bundled assets not attributed to a module, and licenses outside the allowlist.
+In particular, Strapi distinguishes `ee/` software from its MIT-licensed code; confirm the applicable terms for the actual image before redistribution.
+
+### Apache-2.0 release checklist
+
+- Include the full [Apache-2.0 license](https://www.apache.org/licenses/LICENSE-2.0) with each distribution containing Apache-licensed code.
+- Preserve applicable upstream copyright, patent, trademark, and attribution notices in redistributed source.
+- Reproduce relevant attributions from any upstream `NOTICE` in a readable file accompanying the distribution.
+- Mark each upstream file you modify with a prominent statement that you changed it.
+- Use upstream names for attribution, not to imply endorsement.
+- Before release, check the actual source distribution, final images, and deployed browser bundles for their license text and notices; a package inventory or link alone does not suffice.
+
 ## Use SQLite for development verification
 
 Use the existing disposable SQLite infrastructure for development tests, including schema-transition and restart checks.

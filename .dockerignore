@@ -1,5 +1,8 @@
 # Limit the context to the two applications and their private shared package.
 **
+!LICENSE
+!scripts/
+!scripts/image-inventory.cjs
 !backend/
 !backend/**
 !frontend/

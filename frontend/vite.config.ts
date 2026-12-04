@@ -17,6 +17,7 @@ const changedFileThresholds = {
 };
 
 export default defineConfig({
+  build: { license: { fileName: 'BUNDLED-LICENSES.md' } },
   plugins: [tailwindcss(), sveltekit()],
   test: {
     expect: { requireAssertions: true },

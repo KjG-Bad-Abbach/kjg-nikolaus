@@ -36,6 +36,9 @@ WORKDIR /app
 
 # Copy built files from builder
 COPY --from=builder /app/build ./build
+COPY LICENSE ./build/client/LICENSE.txt
+COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
+RUN node /tmp/image-inventory.cjs /app /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
 COPY --from=builder /app/package.json ./
 # => currently we don't have production dependencies, so skipping these steps <=
 # COPY --from=builder /app/pnpm-lock.yaml ./

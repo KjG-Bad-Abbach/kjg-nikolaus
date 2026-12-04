@@ -21,6 +21,9 @@ WORKDIR /app
 
 # Copy built assets from builder stage
 COPY --from=builder /app/build ./build
+COPY LICENSE ./build/client/LICENSE.txt
+COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
+RUN node /tmp/image-inventory.cjs /app /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
 COPY --from=builder /app/package.json ./
 
 # Run the adapter-node output with the shared runtime entrypoint.
