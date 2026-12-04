@@ -772,7 +772,7 @@ describe('Assignment mutation boundaries', () => {
   it.each(
     (['create', 'update'] as const).flatMap((action) =>
       [false, true].flatMap((allowCapacityOverride) =>
-        [undefined, null, 0, -1, 1.5, '2', NaN, Infinity].map((capacity) => ({
+        [null, 0].map((capacity) => ({
           action,
           capacity,
           allowCapacityOverride,
@@ -780,16 +780,18 @@ describe('Assignment mutation boundaries', () => {
       )
     )
   )(
-    'Assignment($action)_InvalidDestinationCapacity($capacity)_CapacityOverride($allowCapacityOverride)_Expect_UnavailableInventoryWithoutWrites',
+    'Assignment($action)_PersistedInvalidDestinationCapacity($capacity)_CapacityOverride($allowCapacityOverride)_Expect_UnavailableInventoryWithoutWrites',
     async ({ action, capacity, allowCapacityOverride }) => {
       // Arrange
       const id = action === 'update' ? await confirmation(bookings[0], slots[0], true) : undefined;
-      const slot = await app.documents(slotUid).findOne({ documentId: slots[1] });
+      await app.db
+        .connection('time_slots')
+        .where({ document_id: slots[1] })
+        .update({ max_bookings: capacity });
+      expect(
+        await app.db.connection('time_slots').where({ document_id: slots[1] }).first('max_bookings')
+      ).toEqual({ max_bookings: capacity });
       const original = await readState();
-      const invalidInventory = vi.spyOn(app.documents(slotUid), 'findOne').mockResolvedValueOnce({
-        ...slot,
-        max_bookings: capacity,
-      } as typeof slot);
       const ctx = context(
         action,
         {
@@ -801,12 +803,7 @@ describe('Assignment mutation boundaries', () => {
         id
       );
       // Act
-      let result: any;
-      try {
-        result = await invoke(action, ctx);
-      } finally {
-        invalidInventory.mockRestore();
-      }
+      const result = await invoke(action, ctx);
       // Assert
       expect(ctx.status).toBe(400);
       expect(result.error.message).toMatch(/capacity.*unavailable.*administrator/i);

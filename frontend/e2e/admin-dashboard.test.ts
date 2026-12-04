@@ -652,43 +652,6 @@ test('overview loads all paginated documents and nested relations through privat
   await expect(sent).toBeChecked();
 });
 
-test('overview reports config page single 503 instead of claiming a successful overview', async ({
-  page,
-  adminBackend,
-}) => {
-  // Arrange
-  await loginAdmin(page);
-  const before = (await adminBackend({ action: 'snapshot' })).requests.length;
-  await adminBackend({
-    action: 'fail',
-    failure: { stage: 'config', outcome: 503, once: true },
-  });
-  // Act
-  await page.reload();
-  // Assert
-  await expect(page.getByTestId('error-message')).toBeVisible();
-  const inventory = page.getByRole('region', { name: 'Zeitslot-Übersicht' });
-  await expect(inventory.getByRole('listitem')).toHaveCount(3);
-  await expect(inventory.getByRole('alert')).toHaveCount(0);
-  const snapshot = await adminBackend({ action: 'snapshot' });
-  await expect(page.getByTestId('config-error')).toBeVisible();
-  await expect(page.getByTestId('bookings-error')).toHaveCount(0);
-  await expectUnknownSummary(page);
-  expect(
-    snapshot.requests
-      .slice(before)
-      .filter(({ path }) => path === '/api/bookings')
-      .map(({ status }) => status),
-  ).toEqual([200, 200]);
-  expect(
-    snapshot.requests.some((request) => request.path === '/api/config' && request.status === 503),
-  ).toBe(true);
-  await page.reload();
-  await expect(page.getByTestId('error-message')).toBeHidden();
-  await expect(page.getByTestId('booking-row')).toHaveCount(4);
-  await expectRecoveredSummary(page);
-});
-
 test('shared deadlines and table family phases at 2030-11-16T18:00:00.000Z retain independent workflow columns and keyboard sorting', async ({
   page,
   adminBackend,

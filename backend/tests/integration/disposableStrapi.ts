@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -21,6 +22,14 @@ import { vi } from "vitest";
 const backendRequire = createRequire(__filename);
 const backendDirectory = path.resolve(__dirname, "../..");
 
+interface CachedTranspilation {
+  sourceHash: string;
+  outputText: string;
+}
+
+// Keep compiled text in this module only; every fixture still gets fresh files.
+const sourceTranspilationCache = new Map<string, CachedTranspilation>();
+
 interface DisposableStrapi {
   directory: string;
   load(): Promise<Core.Strapi>;
@@ -33,10 +42,50 @@ interface DisposableStrapiOptions {
   databaseSnapshot?: string;
 }
 
+async function transpileSource(
+  sourcePath: string,
+  sourceBackendDirectory: string,
+  cache: Map<string, CachedTranspilation> | null,
+): Promise<string> {
+  const source = await readFile(sourcePath);
+  const sourceHash = cache
+    ? createHash("sha256").update(source).digest("hex")
+    : undefined;
+  const cached = cache?.get(sourcePath);
+  if (cached && cached.sourceHash === sourceHash) return cached.outputText;
+
+  const { outputText, diagnostics } = ts.transpileModule(
+    source.toString("utf8"),
+    {
+      fileName: sourcePath,
+      reportDiagnostics: true,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2019,
+        esModuleInterop: true,
+      },
+    },
+  );
+  if (diagnostics?.length) {
+    throw new Error(
+      ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+        getCanonicalFileName: (fileName) => fileName,
+        getCurrentDirectory: () => sourceBackendDirectory,
+        getNewLine: () => "\n",
+      }),
+    );
+  }
+  if (cache && sourceHash !== undefined) {
+    cache.set(sourcePath, { sourceHash, outputText });
+  }
+  return outputText;
+}
+
 async function compileSource(
   sourceDirectory: string,
   targetDirectory: string,
   sourceBackendDirectory: string,
+  cache: Map<string, CachedTranspilation> | null,
 ): Promise<void> {
   await mkdir(targetDirectory, { recursive: true });
   for (const entry of await readdir(sourceDirectory, { withFileTypes: true })) {
@@ -44,30 +93,19 @@ async function compileSource(
     const targetPath = path.join(targetDirectory, entry.name);
     if (entry.isDirectory()) {
       if (sourcePath !== path.join(sourceBackendDirectory, "src/admin")) {
-        await compileSource(sourcePath, targetPath, sourceBackendDirectory);
-      }
-    } else if (entry.name.endsWith(".ts")) {
-      const { outputText, diagnostics } = ts.transpileModule(
-        await readFile(sourcePath, "utf8"),
-        {
-          fileName: sourcePath,
-          reportDiagnostics: true,
-          compilerOptions: {
-            module: ts.ModuleKind.CommonJS,
-            target: ts.ScriptTarget.ES2019,
-            esModuleInterop: true,
-          },
-        },
-      );
-      if (diagnostics?.length) {
-        throw new Error(
-          ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-            getCanonicalFileName: (fileName) => fileName,
-            getCurrentDirectory: () => sourceBackendDirectory,
-            getNewLine: () => "\n",
-          }),
+        await compileSource(
+          sourcePath,
+          targetPath,
+          sourceBackendDirectory,
+          cache,
         );
       }
+    } else if (entry.name.endsWith(".ts")) {
+      const outputText = await transpileSource(
+        sourcePath,
+        sourceBackendDirectory,
+        cache,
+      );
       await writeFile(targetPath.replace(/\.ts$/, ".js"), outputText);
     } else {
       await copyFile(sourcePath, targetPath);
@@ -274,6 +312,7 @@ export async function createDisposableStrapi({
       path.join(sourceBackendDirectory, "src"),
       path.join(directory, "src"),
       sourceBackendDirectory,
+      sourceTranspilationCache,
     );
     const migrationsDirectory = path.join(
       sourceBackendDirectory,
@@ -290,6 +329,7 @@ export async function createDisposableStrapi({
         migrationsDirectory,
         path.join(directory, "database/migrations"),
         sourceBackendDirectory,
+        null,
       );
     }
     await writeConfiguration(directory, sourceBackendDirectory);

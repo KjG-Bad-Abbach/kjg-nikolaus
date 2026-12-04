@@ -71,6 +71,7 @@ async function postAction(
     | 'refreshAssignment'
     | 'saveCustomization'
     | 'previewEmail'
+    | 'sendEmails'
     | 'createTeam'
     | 'renameTeam'
     | 'deleteTeam',
@@ -80,8 +81,9 @@ async function postAction(
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
   // Playwright's multipart encoder skips empty strings, but the browser sends them to clear fields.
   const body = new Response(form);
-  const path =
-    action === 'saveCustomization' || action === 'previewEmail' ? emailPath : assignmentPath;
+  const path = ['saveCustomization', 'previewEmail', 'sendEmails'].includes(action)
+    ? emailPath
+    : assignmentPath;
   return request.post(`${path}?/${action}`, {
     headers: {
       Accept: 'application/json',
@@ -1717,11 +1719,95 @@ for (const outcome of [503, 'disconnect'] as const) {
   });
 }
 
+test('email delivery rereads sent flags after uncertainty, unrelated success and rejected resend', async ({
+  request,
+  baseURL,
+}) => {
+  // Arrange
+  const origin = new URL(baseURL!).origin;
+  const scenario = assignedScenario(0, editedTime);
+  const grace = scenario.bookings[1];
+  const zoe = scenario.bookings[3];
+  const [graceId, zoeId] = [grace.documentId, zoe.documentId];
+  const graceConfirmation = grace.confirmation!;
+  const zoeConfirmation = {
+    ...graceConfirmation,
+    id: 904,
+    documentId: 'admin-confirmation-zoe',
+    assigned_time_slot: scenario.timeSlots[2],
+    assigned_time_slot_overwrite: null,
+  };
+  zoe.confirmation = zoeConfirmation;
+  const timeZone = 'Asia/Tokyo';
+  scenario.config.time_zone = timeZone;
+  const uncertain = {
+    success: false,
+    deliveryUncertain: true as const,
+    error: 'SMTP accepted; sent flag persistence failed',
+  };
+  const rejected = {
+    success: false,
+    error: 'Assignment removed before transport. Assign a slot and preview again.',
+  };
+  const sent = { success: true };
+  scenario.sendResults[graceId] = uncertain;
+  await signIn(request, origin, scenario);
+  function send(target: string): Promise<APIResponse> {
+    return postAction(request, origin, 'sendEmails', {
+      bookingIds: JSON.stringify([target]),
+      customizations: '{}',
+      timeZone,
+    });
+  }
+  async function expectPersisted(
+    graceSent: boolean,
+    requests: string[],
+    deliveries: string[],
+  ): Promise<void> {
+    const read = await readAdminData(request, emailPath);
+    expectLoadedConfirmation(read, { ...graceConfirmation, confirmation_sent: graceSent }, graceId);
+    expectLoadedConfirmation(read, { ...zoeConfirmation, confirmation_sent: true }, zoeId);
+    expect(read.snapshot.deliveries.map(({ bookingId }) => bookingId)).toEqual(deliveries);
+    expect(
+      read.snapshot.requests.filter(({ path }) => path === sendPath).map(({ body }) => body),
+    ).toEqual(requests.map((target) => ({ bookingIds: [target], customizations: {}, timeZone })));
+  }
+
+  // Act
+  const initial = await send(graceId);
+  // Assert
+  await expectAction(initial, 'failure', 502, {
+    error:
+      'Die E-Mail-Zustellung konnte nicht bestätigt werden. Prüfe vor einem erneuten Versand den Versandstatus.',
+    results: { [graceId]: uncertain },
+  });
+  // Act
+  const ordinary = await send(zoeId);
+  // Assert
+  await expectAction(ordinary, 'success', 200, { success: true, results: { [zoeId]: sent } });
+  await expectPersisted(false, [graceId, zoeId], [graceId, zoeId]);
+
+  // Act
+  await controlAdminBackend({ action: 'send-result', bookingId: graceId, result: rejected });
+  const resend = await send(graceId);
+  // Assert
+  await expectAction(resend, 'success', 200, { success: true, results: { [graceId]: rejected } });
+  await expectPersisted(false, [graceId, zoeId, graceId], [graceId, zoeId]);
+
+  // Act
+  await controlAdminBackend({ action: 'send-result', bookingId: graceId, result: sent });
+  const retry = await send(graceId);
+  // Assert
+  await expectAction(retry, 'success', 200, { success: true, results: { [graceId]: sent } });
+  await expectPersisted(true, [graceId, zoeId, graceId, graceId], [graceId, zoeId, graceId]);
+});
+
 for (const { stage, page: failedPage, outcome } of [
   { stage: 'bookings', page: 1, outcome: 503 },
   { stage: 'bookings', page: 1, outcome: 'disconnect' },
   { stage: 'bookings', page: 2, outcome: 503 },
   { stage: 'bookings', page: 2, outcome: 'disconnect' },
+  { stage: 'config', page: undefined, outcome: 503 },
   { stage: 'config', page: undefined, outcome: 'disconnect' },
 ] as const) {
   test(`overview read ${stage} page ${failedPage ?? 'single'} ${outcome} preserves healthy data and recovers`, async ({

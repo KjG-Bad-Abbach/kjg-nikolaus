@@ -831,24 +831,32 @@ adminTest.describe('Persistent assignment', () => {
       await expect(pending).toContainText(': 1');
       await openBookingDetails(page, 'admin-booking-grace');
       await expect(status).toHaveText('Bestätigung ausstehend');
+      async function expectEmailFollowUp(): Promise<void> {
+        await expect(page).toHaveURL(/\/admin\/send-emails\?bookingId=admin-booking-grace$/);
+        const target = page
+          .locator('.booking-list')
+          .getByRole('group', { name: 'Grace Bravo', exact: true });
+        await expect(target).toBeFocused();
+        await expect(target.getByRole('checkbox')).not.toBeChecked();
+        await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+        expect(
+          (await adminBackend({ action: 'snapshot' })).requests.filter((request) =>
+            /\/(send-emails|preview-email)$/.test(request.path),
+          ),
+        ).toEqual([]);
+      }
+
       // Act
       await followInternalLink(
         page,
         page.getByTestId('booking-details').getByRole('link', { name: 'Bestätigung vorbereiten' }),
       );
       // Assert
-      await expect(page).toHaveURL(/\/admin\/send-emails\?bookingId=admin-booking-grace$/);
-      const target = page
-        .locator('.booking-list')
-        .getByRole('group', { name: 'Grace Bravo', exact: true });
-      await expect(target).toBeFocused();
-      await expect(target.getByRole('checkbox')).not.toBeChecked();
-      await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
-      expect(
-        (await adminBackend({ action: 'snapshot' })).requests.filter((request) =>
-          /\/(send-emails|preview-email)$/.test(request.path),
-        ),
-      ).toEqual([]);
+      await expectEmailFollowUp();
+      // Act
+      await page.reload();
+      // Assert
+      await expectEmailFollowUp();
     },
   );
 

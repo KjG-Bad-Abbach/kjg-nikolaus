@@ -256,7 +256,9 @@ describe('EmailCustomizer', () => {
         // Assert
         await expect.element(page.getByText(/Kein Zeitslot zugewiesen/)).toBeInTheDocument();
         await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
-        await expect.element(page.getByTestId('additional-hint-textarea-booking-1')).toBeEnabled();
+        const hint = page.getByTestId('additional-hint-textarea-booking-1');
+        await expect.element(hint).toBeEnabled();
+        expect((hint.element() as HTMLTextAreaElement).readOnly).toBe(false);
         expect(onCustomizationChange).not.toHaveBeenCalled();
       },
     );
