@@ -9,6 +9,8 @@ import { createDisposableStrapi } from "./disposableStrapi";
 import { readRecords, seedRecords } from "./bookingPersistence";
 import defaults from "../../src/locales/de.json";
 import configSchema from "../../src/api/config/content-types/config/schema.json";
+import { historyRows } from "../../../frontend/src/routes/admin/history/history";
+import { projectHistory } from "../../../frontend/src/routes/admin/history/history.server";
 
 const integrationTimeout_ms = 60000;
 const tokenLifespan_ms = 86400000;
@@ -1019,13 +1021,71 @@ describe("Disposable Strapi persistence", () => {
       });
       try {
         let app = await fixture.load();
-        const scenarios = ["success", "cleared", "transport", "persistence"];
+        const scenarios = [
+          {
+            name: "success",
+            requestBookingIndexes: [0, 1],
+            expectedDispatchIndexes: [0, 1],
+            uncertainBookingIndexes: [],
+            expectedUpdateIndexes: [0, 1],
+            fault: null,
+            cleared: false,
+          },
+          {
+            name: "cleared",
+            requestBookingIndexes: [0, 1],
+            expectedDispatchIndexes: [0, 1],
+            uncertainBookingIndexes: [],
+            expectedUpdateIndexes: [0, 1],
+            cleared: true,
+            fault: null,
+          },
+          {
+            name: "transport",
+            requestBookingIndexes: [0, 1],
+            expectedDispatchIndexes: [0, 1],
+            uncertainBookingIndexes: [0],
+            expectedUpdateIndexes: [1],
+            fault: "transport",
+            cleared: false,
+          },
+          {
+            name: "flag-write",
+            requestBookingIndexes: [0, 1],
+            expectedDispatchIndexes: [0, 1],
+            uncertainBookingIndexes: [0],
+            expectedUpdateIndexes: [0, 1],
+            fault: "flag-write",
+            cleared: false,
+          },
+          {
+            name: "history-write",
+            requestBookingIndexes: [0, 1],
+            expectedDispatchIndexes: [0, 1],
+            uncertainBookingIndexes: [0],
+            expectedUpdateIndexes: [0, 1],
+            fault: "history-write",
+            cleared: false,
+          },
+          {
+            name: "duplicate-history-write",
+            requestBookingIndexes: [0, 0],
+            expectedDispatchIndexes: [0],
+            uncertainBookingIndexes: [0],
+            expectedUpdateIndexes: [0],
+            fault: "history-write",
+            cleared: false,
+          },
+        ];
         for (const _scenario of scenarios) await seedRecords(app);
 
         const confirmationUid =
           "api::booking-confirmation.booking-confirmation";
         const configUid = "api::config.config";
         const confirmations = app.documents(confirmationUid);
+        const history = app.documents("api::booking-history.booking-history");
+        const updateConfirmation = confirmations.update.bind(confirmations);
+        const createHistory = history.create.bind(history);
         const config = await app.documents(configUid).findFirst();
         await app.documents(configUid).update({
           documentId: config.documentId,
@@ -1052,33 +1112,36 @@ describe("Disposable Strapi persistence", () => {
         expect(bookings).toHaveLength(scenarios.length * 2);
         const matrix = scenarios.map((scenario, index) => {
           const pair = bookings.slice(index * 2, index * 2 + 2);
+          const bookingIndexes = [...new Set(scenario.requestBookingIndexes)];
+          const testedBookings = bookingIndexes.map(
+            (bookingIndex) => pair[bookingIndex],
+          );
           return {
             scenario,
-            pair,
-            bookingIds: pair.map(({ documentId }) => documentId),
-            confirmationIds: pair.map(
+            pair: testedBookings,
+            bookingIds: scenario.requestBookingIndexes.map(
+              (bookingIndex) => pair[bookingIndex].documentId,
+            ),
+            confirmationIds: testedBookings.map(
               ({ confirmation }) => confirmation.documentId,
             ),
           };
         });
         for (const { scenario, confirmationIds } of matrix) {
-          const [leadId, siblingId] = confirmationIds;
-          await confirmations.update({
-            documentId: leadId,
-            data: {
-              confirmation_sent: false,
-              ...(scenario === "cleared"
-                ? {
-                    assigned_time_slot_overwrite: null,
-                    additional_hint_text: null,
-                  }
-                : {}),
-            },
-          });
-          await confirmations.update({
-            documentId: siblingId,
-            data: { confirmation_sent: false },
-          });
+          for (const [bookingIndex, confirmationId] of confirmationIds.entries()) {
+            await confirmations.update({
+              documentId: confirmationId,
+              data: {
+                confirmation_sent: false,
+                ...(scenario.cleared && bookingIndex === 0
+                  ? {
+                      assigned_time_slot_overwrite: null,
+                      additional_hint_text: null,
+                    }
+                  : {}),
+              },
+            });
+          }
         }
 
         const send = vi.mocked(app.plugin("email").provider.send);
@@ -1088,7 +1151,12 @@ describe("Disposable Strapi persistence", () => {
         let before = await readRecords(app);
         expect(before.history).toHaveLength(bookings.length * 2);
         expect(before.rawHistory).toHaveLength(before.history.length);
-        for (const { scenario, pair, bookingIds, confirmationIds } of matrix) {
+        for (const {
+          scenario,
+          pair,
+          bookingIds,
+          confirmationIds,
+        } of matrix) {
           // Arrange
           expect(
             confirmationIds.map(
@@ -1096,16 +1164,28 @@ describe("Disposable Strapi persistence", () => {
                 before.confirmations.find(({ documentId }) => documentId === id)
                   ?.confirmation_sent,
             ),
-            scenario,
-          ).toEqual([false, false]);
-          const cleared = scenario === "cleared";
-          const uncertain =
-            scenario === "transport" || scenario === "persistence";
+            scenario.name,
+          ).toEqual(confirmationIds.map(() => false));
           send.mockClear();
           const log = vi.spyOn(app.log, "error").mockImplementation(() => {});
           const update = vi.spyOn(confirmations, "update");
-          if (scenario === "transport") send.mockRejectedValueOnce(secret);
-          if (scenario === "persistence") update.mockRejectedValueOnce(secret);
+          const create = vi.spyOn(history, "create");
+          const logHistoryError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+          if (scenario.fault === "transport") send.mockRejectedValueOnce(secret);
+          if (scenario.fault === "flag-write") {
+            update.mockImplementationOnce(async (input) => {
+              await updateConfirmation(input);
+              throw secret;
+            });
+          }
+          if (scenario.fault === "history-write") {
+            create.mockImplementationOnce(async (input) => {
+              await createHistory(input);
+              throw secret;
+            });
+          }
           const request = new IncomingMessage(new Socket());
           const ctx = app.server.app.createContext(
             request,
@@ -1120,10 +1200,10 @@ describe("Disposable Strapi persistence", () => {
             timeZone: "Asia/Tokyo",
             customizations: {
               [bookingIds[0]]: {
-                assigned_time_slot_overwrite: cleared
+                assigned_time_slot_overwrite: scenario.cleared
                   ? null
                   : "2026-12-06T18:30:00.000Z",
-                additional_hint_text: cleared
+                additional_hint_text: scenario.cleared
                   ? ""
                   : "Ring twice\nUse the side entrance",
               },
@@ -1135,27 +1215,33 @@ describe("Disposable Strapi persistence", () => {
             await app.controller(confirmationUid).sendEmails(ctx);
 
             // Assert
-            expect(ctx.body, scenario).toEqual({
-              results: {
-                [bookingIds[0]]: uncertain
-                  ? {
-                      success: false,
-                      error:
-                        "Email delivery could not be confirmed. Check sent status before retrying.",
-                      deliveryUncertain: true,
-                    }
-                  : { success: true },
-                [bookingIds[1]]: { success: true },
-              },
+            expect(ctx.body, scenario.name).toEqual({
+              results: Object.fromEntries(
+                pair.map((booking, bookingIndex) => [
+                  booking.documentId,
+                  scenario.uncertainBookingIndexes.includes(bookingIndex)
+                    ? {
+                        success: false,
+                        error:
+                          "Email delivery could not be confirmed. Check sent status before retrying.",
+                        deliveryUncertain: true,
+                      }
+                    : { success: true },
+                ]),
+              ),
             });
-            expect(send, scenario).toHaveBeenCalledTimes(pair.length);
-            for (const [bookingIndex, booking] of pair.entries()) {
-              const email = send.mock.calls[bookingIndex][0];
+            expect(send, scenario.name).toHaveBeenCalledTimes(
+              scenario.expectedDispatchIndexes.length,
+            );
+            for (const [dispatchIndex, bookingIndex] of
+              scenario.expectedDispatchIndexes.entries()) {
+              const booking = pair[bookingIndex];
+              const email = send.mock.calls[dispatchIndex][0];
               expect(email).toMatchObject({
                 to: booking.contact_person.email,
                 subject: `Confirmation ${booking.contact_person.first_name}`,
               });
-              const clearedBooking = cleared && bookingIndex === 0;
+              const clearedBooking = scenario.cleared && bookingIndex === 0;
               const originalSlot = "Montag 7.12. um 02:00 Uhr";
               const overwrittenSlot = "Montag 07.12.2026 um 03:30 Uhr";
               const assignedSlot = clearedBooking
@@ -1181,34 +1267,91 @@ describe("Disposable Strapi persistence", () => {
                 expect(content).not.toContain("Preserved rich hint");
               }
             }
-            const writeOffset = scenario === "transport" ? 1 : 0;
+            const expectedUpdateIds = scenario.expectedUpdateIndexes.map(
+              (bookingIndex) => confirmationIds[bookingIndex],
+            );
             expect(
               update.mock.calls.map(([params]) => params.documentId),
-              scenario,
-            ).toEqual(confirmationIds.slice(writeOffset));
+              scenario.name,
+            ).toEqual(expectedUpdateIds);
             const writeOrders = update.mock.invocationCallOrder;
             for (const [writeIndex, order] of writeOrders.entries()) {
               expect(order).toBeGreaterThan(
-                send.mock.invocationCallOrder[writeIndex + writeOffset],
+                send.mock.invocationCallOrder[
+                  scenario.expectedUpdateIndexes[writeIndex]
+                ],
               );
             }
-            expect(log.mock.calls, scenario).toEqual(
-              uncertain ? [["Confirmation email processing failed."]] : [],
+            expect(log.mock.calls, scenario.name).toEqual(
+              scenario.uncertainBookingIndexes.length > 0
+                ? Array.from(
+                    { length: scenario.uncertainBookingIndexes.length },
+                    () => ["Confirmation email processing failed."],
+                  )
+                : [],
+            );
+            expect(logHistoryError.mock.calls, scenario.name).toEqual(
+              scenario.fault === "history-write"
+                ? [["History entry failed."]]
+                : [],
             );
           } finally {
             update.mockRestore();
+            create.mockRestore();
             log.mockRestore();
+            logHistoryError.mockRestore();
           }
 
           const after = await readRecords(app);
-          const sentIds = confirmationIds.slice(uncertain ? 1 : 0);
+          const sentIds = confirmationIds.filter(
+            (_, bookingIndex) =>
+              !scenario.uncertainBookingIndexes.includes(bookingIndex),
+          );
+          const changedBookingIds = pair
+            .filter(
+              (_, bookingIndex) =>
+                !scenario.uncertainBookingIndexes.includes(bookingIndex),
+            )
+            .map(({ documentId }) => documentId);
+          expect(after.history.slice(0, before.history.length)).toEqual(
+            before.history,
+          );
+          expect(after.rawHistory.slice(0, before.rawHistory.length)).toEqual(
+            before.rawHistory,
+          );
+          const addedHistory = after.history.slice(before.history.length);
+          expect(
+            addedHistory.map(({ booking, state, change }) => ({
+              booking: booking.documentId,
+              state,
+              change,
+            })),
+            scenario.name,
+          ).toEqual(
+            changedBookingIds.map((documentId) => ({
+              booking: documentId,
+              state: expect.objectContaining({
+                documentId,
+                confirmation: expect.objectContaining({ confirmation_sent: true }),
+              }),
+              change: expect.objectContaining({
+                before: { confirmation_sent: false },
+                after: { confirmation_sent: true },
+              }),
+            })),
+          );
+          expect(after.rawHistory).toHaveLength(
+            before.rawHistory.length + changedBookingIds.length,
+          );
           const sentFlag = {
             confirmation_sent: true,
             updatedAt: expect.any(String),
             publishedAt: expect.any(String),
           };
-          expect(after, scenario).toEqual({
+          expect(after, scenario.name).toEqual({
             ...before,
+            history: after.history,
+            rawHistory: after.rawHistory,
             bookings: before.bookings.map((booking) =>
               sentIds.includes(booking.confirmation.documentId)
                 ? {
@@ -1227,6 +1370,55 @@ describe("Disposable Strapi persistence", () => {
             savedConfig,
           );
           before = after;
+
+          if (scenario.name === "success") {
+            // Arrange
+            // The sibling has a recorded unsent baseline; the lead was reset directly.
+            const [, documentId] = bookingIds;
+            const versions = after.history
+              .filter(({ booking }) => booking.documentId === documentId)
+              .map((entry) => ({
+                documentId: entry.documentId,
+                at: entry.timestamp,
+                state: entry.state,
+                assignment: entry.change?.after?.assigned_time_slot,
+              }));
+            const [{ history: projected }] = projectHistory(versions);
+            send.mockClear();
+            ctx.request.body = {
+              bookingIds: [documentId],
+              timeZone: "Asia/Tokyo",
+            };
+
+            // Act
+            await app.controller(confirmationUid).sendEmails(ctx);
+
+            // Assert
+            expect(
+              historyRows(projected, "", true, ["Versandstatus"]),
+            ).toEqual([
+              {
+                id: versions[2].documentId,
+                beforeId: versions[1].documentId,
+                afterId: versions[2].documentId,
+                at: versions[2].at,
+                fields: ["Versandstatus"],
+              },
+            ]);
+            expect(ctx.body).toEqual({
+              results: { [documentId]: { success: true } },
+            });
+            expect(send).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ to: pair[1].contact_person.email }),
+            );
+            before = await readRecords(app);
+            expect(before.history).toEqual(after.history);
+            expect(before.rawHistory).toEqual(after.rawHistory);
+            expect(
+              before.bookings.find((item) => item.documentId === documentId)
+                ?.confirmation.confirmation_sent,
+            ).toBe(true);
+          }
         }
 
         // Act

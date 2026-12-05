@@ -34,7 +34,8 @@ flowchart TB
     Rich[Shared rich-text email renderer]
     Triple[Subject, HTML and text]
     Transport[Email transport]
-    Flag[Mark confirmation sent]
+    Current["Link and assignment still<br>match under planning lock?"]
+    Flag["Record the sent flag and any<br>new snapshot atomically"]
     Uncertain[Delivery uncertain]
     Results[Per-booking send results]
     Browser -->|Configured mail zone| Action
@@ -46,10 +47,12 @@ flowchart TB
     Rich --> Triple
     Triple -->|Preview: return only| Preview
     Triple -->|Send only| Transport
-    Transport --> Flag
+    Transport --> Current
     Transport -->|Thrown error| Uncertain
-    Flag -->|Unconfirmed write| Uncertain
-    Flag -->|Confirmed write| Results
+    Current -->|No| Uncertain
+    Current -->|Yes| Flag
+    Flag -->|Either write fails; roll back| Uncertain
+    Flag -->|Commit| Results
     Uncertain --> Results
 ```
 
@@ -70,7 +73,11 @@ Action results use SvelteKit `deserialize`; authentication/permission errors ret
 The browser preview uses the protected canonical-rendering action; iframe load captures the reviewed mail zone.
 A changed mail zone requires refreshed configuration and preview before dispatch; a differing browser zone does not block sending.
 Delivery renders saved fields; supplied customization values must agree with those fields or receive a pre-dispatch rejection requiring a save and fresh preview.
-Known pre-transport failures are ordinary per-booking failures; errors after transport invocation or unconfirmed sent-flag persistence carry `deliveryUncertain: true` and fixed safe guidance.
+After transport returns, the service takes the planning lock and checks whether the confirmation link or any assignment field that resets sent status has changed.
+If either changed, the send is uncertain and writes neither the flag nor a snapshot.
+Otherwise, the service commits the sent flag and booking snapshot together under that lock.
+Only a false-to-true flag transition adds a snapshot; sending again with an already-true flag adds no history.
+Known pre-transport failures are ordinary per-booking failures; transport errors and failures to commit the sent flag or snapshot carry `deliveryUncertain: true` and fixed safe guidance.
 Neither classification retries transport automatically or promises exactly-once delivery.
 The protected status-check action reuses native booking reads without reading template configuration or dispatching email.
 It returns only requested sent flags and available confirmation document identities; malformed or missing status is not delivery evidence.
@@ -650,14 +657,28 @@ flowchart TB
     Controls[Inline team controls]
     Operation[Per-team input and operation]
     Actions[Protected team actions]
-    Mutation["Native team mutation<br>Config-row lock and write"]
+    subgraph Transaction["Team write transaction"]
+        Lock["Lock Config row and<br>check planning deadline"]
+        Mutation[Write team change]
+        History["Snapshot each assigned booking<br>with actor and old/new names"]
+        Commit[Commit team and snapshots]
+        Rollback[Roll back all writes]
+        Lock -->|Planning open| Mutation
+        Lock -->|Planning closed| Rollback
+        Mutation -->|Material rename| History
+        Mutation -->|No material rename| Commit
+        History --> Commit
+        Mutation -->|Write fails| Rollback
+        History -->|Any snapshot fails| Rollback
+    end
     Saved[Saved daily teams]
     Reads[Paginated protected read]
     Guards[Existing navigation guards]
     Controls --> Operation
     Operation --> Actions
-    Actions --> Mutation
-    Mutation -->|Authoritative acknowledgment| Saved
+    Actions --> Lock
+    Commit -->|Authoritative acknowledgment| Saved
+    Rollback -->|Failure for retry| Controls
     Reads --> Saved
     Saved --> Controls
     Operation --> Guards

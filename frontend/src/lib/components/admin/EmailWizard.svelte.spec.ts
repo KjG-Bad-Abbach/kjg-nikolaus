@@ -9,6 +9,7 @@ import EmailWizard from './EmailWizard.svelte';
 import type { AdminBooking, DailyTeam } from '$lib/types/admin';
 import type { CustomizationFieldEdits } from '$lib/utils/customizationDrafts';
 import { createAutoSave } from '$lib/utils/autoSave.svelte';
+import { UNCERTAIN_DELIVERY_MESSAGE } from '$lib/utils/emailDelivery';
 import {
   useEmailSelectionStore,
   type BookingCustomization,
@@ -4387,7 +4388,7 @@ describe('EmailWizard.svelte', () => {
     await expect.element(page.getByText('E-Mail versendet', { exact: true })).toBeVisible();
   });
 
-  it.each(['flag-write', 'partial-response'])(
+  it.each(['post-dispatch-write', 'partial-response'])(
     'Recovery_%s_Expect_SeparateRiskApprovalAndReadOnlyStatusChecks',
     async (responseKind) => {
       // Arrange
@@ -4396,11 +4397,11 @@ describe('EmailWizard.svelte', () => {
         .mockResolvedValueOnce(
           new Map<string, EmailSendResult>([
             ['booking-1', { success: true }],
-            ...(responseKind === 'flag-write'
+            ...(responseKind === 'post-dispatch-write'
               ? [
                   [
                     'booking-2',
-                    { success: false, error: 'Flag write failed', deliveryUncertain: true },
+                    { success: false, error: UNCERTAIN_DELIVERY_MESSAGE, deliveryUncertain: true },
                   ] as [string, EmailSendResult],
                 ]
               : []),

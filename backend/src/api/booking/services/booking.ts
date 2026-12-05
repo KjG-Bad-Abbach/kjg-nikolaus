@@ -89,7 +89,7 @@ export default factories.createCoreService(
           data: historyEntry,
         });
       } catch (error) {
-        console.error("History entry failed:", error);
+        console.error("History entry failed.");
         throw error;
       }
     },

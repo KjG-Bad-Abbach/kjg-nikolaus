@@ -50,6 +50,7 @@ async function mutateTeam(
       documentId: operation === "create" ? null : ctx.params.id,
       data: data ? await controller.sanitizeInput(data, ctx) : null,
       query,
+      actor: { id: ctx.state.user.id },
       now: new Date(),
     });
     if (operation === "delete") {

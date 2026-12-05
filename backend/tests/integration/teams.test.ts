@@ -20,11 +20,17 @@ import { provision } from "../../src/provisioning";
 import createTeamController from "../../src/api/team/controllers/team";
 import * as teamService from "../../src/api/team/services/team";
 import * as planningConfig from "../../src/utils/planningConfig";
+import {
+  historyFields,
+  historyRows,
+} from "../../../frontend/src/routes/admin/history/history";
+import { projectHistory } from "../../../frontend/src/routes/admin/history/history.server";
 
 const backendRequire = createRequire(__filename);
 
 const uid = "api::team.team";
 const configUid = "api::config.config";
+const historyUid = "api::booking-history.booking-history";
 const deadline = "2026-11-16T12:00:00.000Z";
 const afterDeadline_ms = Date.parse(deadline) + 1;
 const integrationTimeout_ms = 60000;
@@ -43,6 +49,7 @@ describe("Protected daily teams", () => {
   let fixture: Awaited<ReturnType<typeof createDisposableStrapi>>;
   let app: Core.Strapi;
   let configId: string;
+  let adminId: number;
   let adminToken: string;
   let ordinaryToken: string;
   let apiToken: string;
@@ -105,6 +112,27 @@ describe("Protected daily teams", () => {
     return { booking: booking.documentId, slot: slot.documentId };
   }
 
+  async function seedTeamVisit(
+    teamId: string,
+    confirmationSent: boolean,
+  ): Promise<string> {
+    const { booking, slot } = await allocationBooking();
+    await app
+      .documents("api::booking-confirmation.booking-confirmation")
+      .create({
+        data: {
+          booking,
+          assigned_time_slot: slot,
+          assigned_team: teamId,
+          confirmation_sent: confirmationSent,
+        },
+      });
+    await app.service("api::booking.booking").addHistoryEntry(booking, {
+      after: { assigned_time_slot: slot },
+    });
+    return booking;
+  }
+
   beforeAll(async () => {
     fixture = await createDisposableStrapi();
     // Retain native registration while exposing the executed source to coverage.
@@ -147,8 +175,12 @@ describe("Protected daily teams", () => {
         .plugin("users-permissions")
         .service("jwt")
         .issue({ id: user.id });
-      if (type === "admin") adminToken = token;
-      else ordinaryToken = token;
+      if (type === "admin") {
+        adminId = user.id;
+        adminToken = token;
+      } else {
+        ordinaryToken = token;
+      }
     }
     apiToken = (
       await app.service("admin::api-token-content-api").create({
@@ -218,6 +250,226 @@ describe("Protected daily teams", () => {
     expect(read.body.data).toEqual([renamed.body.data]);
     expect(removed).toMatchObject({ status: 204 });
     expect(await app.documents(uid).count()).toBe(0);
+  });
+
+  it("Rename_AssignedBookings_Expect_OneSnapshotEachWithoutVisibleDiff", async () => {
+    // Arrange
+    const team = await createTeam();
+    const otherTeam = await createTeam();
+    const sent = await seedTeamVisit(team.documentId, true);
+    const unsent = await seedTeamVisit(team.documentId, false);
+    await seedTeamVisit(otherTeam.documentId, true);
+    const before = await readRecords(app);
+    const renameAt_ms = afterDeadline_ms + 1;
+    vi.setSystemTime(renameAt_ms);
+    const path = `/api/teams/${team.documentId}`;
+
+    // Act
+    const renamed = await request(
+      "PUT",
+      path,
+      { name: "  Evening team  " },
+      adminToken,
+    );
+    const after = await readRecords(app);
+    const sameName = await request(
+      "PUT",
+      path,
+      { name: "\tEvening team " },
+      adminToken,
+    );
+
+    // Assert
+    for (const result of [renamed, sameName]) {
+      expect(result).toMatchObject({
+        status: 200,
+        body: { data: { documentId: team.documentId, name: "Evening team" } },
+      });
+    }
+    expect(await readRecords(app)).toEqual(after);
+    expect(
+      after.confirmations.map(({ confirmation_sent }) => confirmation_sent),
+    ).toEqual(
+      before.confirmations.map(({ confirmation_sent }) => confirmation_sent),
+    );
+    expect(after.history.slice(0, before.history.length)).toEqual(
+      before.history,
+    );
+    const added = after.history.slice(before.history.length);
+    expect(added.map(({ booking }) => booking.documentId).sort()).toEqual(
+      [sent, unsent].sort(),
+    );
+    for (const entry of added) {
+      expect(entry.change).toEqual({
+        actor: { id: adminId },
+        before: { assigned_team_name: team.name },
+        after: { assigned_team_name: "Evening team" },
+      });
+      expect(entry.state.confirmation.confirmation_sent).toBe(
+        entry.booking.documentId === sent,
+      );
+      const versions = after.history
+        .filter(
+          ({ booking }) => booking.documentId === entry.booking.documentId,
+        )
+        .map(({ documentId, timestamp, state, change }) => ({
+          documentId,
+          at: timestamp,
+          state,
+          assignment: change?.after?.assigned_time_slot,
+        }));
+      const [{ history }] = projectHistory(versions);
+      const cutoff = new Date(renameAt_ms).toISOString();
+      expect(history.map(({ id, at }) => [id, at])).toEqual([
+        [versions[0].documentId, new Date(afterDeadline_ms).toISOString()],
+        [entry.documentId, cutoff],
+      ]);
+      for (const individual of [true, false]) {
+        expect(
+          historyRows(history, cutoff, individual, [...historyFields]),
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it("Rename_AfterUnrecordedSend_Expect_FullRawAuditSnapshot", async () => {
+    // Arrange
+    const team = await createTeam();
+    const bookingId = await seedTeamVisit(team.documentId, false);
+    const before = await readRecords(app);
+    const booking = before.bookings.find(
+      ({ documentId }) => documentId === bookingId,
+    );
+    await app
+      .documents("api::booking-confirmation.booking-confirmation")
+      .update({
+        documentId: booking.confirmation.documentId,
+        data: { confirmation_sent: true },
+      });
+
+    // Act
+    const result = await request(
+      "PUT",
+      `/api/teams/${team.documentId}`,
+      { name: "Evening team" },
+      adminToken,
+    );
+    const after = await readRecords(app);
+
+    // Assert
+    expect(result.status).toBe(200);
+    expect(
+      after.confirmations.find(
+        ({ documentId }) => documentId === booking.confirmation.documentId,
+      )?.confirmation_sent,
+    ).toBe(true);
+    expect(after.rawHistory.slice(0, -1)).toEqual(before.rawHistory);
+    expect(JSON.parse(before.rawHistory.at(-1).state)).toMatchObject({
+      documentId: bookingId,
+      confirmation: { confirmation_sent: false },
+    });
+    expect(after.history.at(-1)?.booking.documentId).toBe(bookingId);
+    const snapshot = after.rawHistory.at(-1);
+    expect(JSON.parse(snapshot.change)).toEqual({
+      actor: { id: adminId },
+      before: { assigned_team_name: team.name },
+      after: { assigned_team_name: "Evening team" },
+    });
+    expect(JSON.parse(snapshot.state)).toMatchObject({
+      documentId: bookingId,
+      confirmation: { confirmation_sent: true },
+    });
+  });
+
+  it("Rename_MembershipChangesBeforeLock_Expect_OnlyCurrentMembersAudited", async () => {
+    // Arrange
+    const team = await createTeam();
+    const otherTeam = await createTeam();
+    const leaving = await seedTeamVisit(team.documentId, true);
+    const joining = await seedTeamVisit(otherTeam.documentId, false);
+    const before = await readRecords(app);
+    const confirmations = app.documents(
+      "api::booking-confirmation.booking-confirmation",
+    );
+    const lock = planningConfig.lockPlanningConfig;
+    const boundary = vi
+      .spyOn(planningConfig, "lockPlanningConfig")
+      .mockImplementationOnce(async (strapi, trx) => {
+        // Simulate the membership visible when the lock is acquired without
+        // depending on SQLite to run two write transactions concurrently.
+        for (const [bookingId, teamId] of [
+          [leaving, otherTeam.documentId],
+          [joining, team.documentId],
+        ]) {
+          const booking = before.bookings.find(
+            ({ documentId }) => documentId === bookingId,
+          );
+          await confirmations.update({
+            documentId: booking.confirmation.documentId,
+            data: { assigned_team: teamId },
+          });
+        }
+        return lock(strapi, trx);
+      });
+
+    // Act
+    try {
+      const renamed = await request(
+        "PUT",
+        `/api/teams/${team.documentId}`,
+        { name: "Evening team" },
+        adminToken,
+      );
+
+      // Assert
+      expect(renamed.status).toBe(200);
+      const { history } = await readRecords(app);
+      expect(
+        history
+          .slice(before.history.length)
+          .map(({ booking }) => booking.documentId),
+      ).toEqual([joining]);
+    } finally {
+      boundary.mockRestore();
+    }
+  });
+
+  it("Rename_SecondHistoryWriteFails_Expect_TeamAndAllHistoryRolledBack", async () => {
+    // Arrange
+    const team = await createTeam();
+    await seedTeamVisit(team.documentId, true);
+    await seedTeamVisit(team.documentId, false);
+    const before = await readRecords(app);
+    const teams = app.documents(uid);
+    const original = await teams.findOne({ documentId: team.documentId });
+    const history = app.documents(historyUid);
+    const create = history.create.bind(history);
+    const failure = vi
+      .spyOn(history, "create")
+      .mockImplementationOnce(create)
+      .mockImplementationOnce(async (input) => {
+        await create(input);
+        throw new Error("Synthetic history write failure");
+      });
+
+    // Act
+    try {
+      const result = await request(
+        "PUT",
+        `/api/teams/${team.documentId}`,
+        { name: "Evening team" },
+        adminToken,
+      );
+      // Assert
+      expect(result.status).toBe(500);
+      expect(failure).toHaveBeenCalledTimes(2);
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await teams.findOne({ documentId: team.documentId })).toEqual(
+      original,
+    );
+    expect(await readRecords(app)).toEqual(before);
   });
 
   it.each([false, true])(

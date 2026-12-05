@@ -229,6 +229,12 @@ function bookingConfig(config: Record<string, unknown>): AdminBusinessConfig {
   };
 }
 
+function renameOnlyName(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { assigned_team_name: name } = value as Record<string, unknown>;
+  if (Object.keys(value).length === 1 && typeof name === 'string') return name;
+}
+
 export async function readBookingHistory(
   context: AdminReadContext,
   scope: { bookingId: string; signal: AbortSignal } | null,
@@ -246,23 +252,33 @@ export async function readBookingHistory(
     const state = record(typeof entry.state === 'string' ? JSON.parse(entry.state) : entry.state);
     if (typeof state.documentId !== 'string') throw new Error('Missing booking identity');
     const change = typeof entry.change === 'string' ? JSON.parse(entry.change) : entry.change;
+    const oldName = renameOnlyName(change?.before);
+    const newName = renameOnlyName(change?.after);
     return {
       documentId: entry.documentId,
       at: new Date(entry.timestamp).toISOString(),
       state: state as unknown as AdminBooking,
       assignment: change?.after?.assigned_time_slot as string | null | undefined,
+      renameOnly:
+        oldName !== undefined &&
+        newName !== undefined &&
+        oldName !== newName &&
+        Number.isInteger(change?.actor?.id) &&
+        Object.keys(change).length === 3,
     };
   };
-  if (!scope) return readCollection(context, 'booking-histories', query, normalize);
-
-  query.set('filters[booking][documentId][$eq]', scope.bookingId);
-  const entries = await readCollection(context, 'booking-histories', query, normalize, {
-    remaining_bytes: 32 * 1024 * 1024,
-    signal: scope.signal,
-  });
-  if (entries.some(({ state }) => state.documentId !== scope.bookingId))
+  if (scope) query.set('filters[booking][documentId][$eq]', scope.bookingId);
+  const entries = await readCollection(
+    context,
+    'booking-histories',
+    query,
+    normalize,
+    scope ? { remaining_bytes: 32 * 1024 * 1024, signal: scope.signal } : undefined,
+  );
+  if (scope && entries.some(({ state }) => state.documentId !== scope.bookingId))
     throw new Error('Invalid selected history');
-  return entries;
+  // An audit-only snapshot can contain older unrecorded changes; it is not a visible baseline.
+  return entries.flatMap(({ renameOnly, ...version }) => (renameOnly ? [] : [version]));
 }
 
 export async function createAdminReadContext(

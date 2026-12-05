@@ -35,6 +35,35 @@ interface ConfirmationPatch extends ConfirmationCustomization {
   assigned_team?: string | null;
 }
 
+type ConfirmationDeliveryAssignment = Pick<
+  Required<ConfirmationPatch>,
+  'assigned_time_slot' | 'assigned_time_slot_overwrite' | 'additional_hint_text'
+>;
+
+export function confirmationDeliveryAssignment(
+  current: Data.ContentType<typeof confirmationUid> | null
+): ConfirmationDeliveryAssignment {
+  return {
+    assigned_time_slot: current?.assigned_time_slot?.documentId ?? null,
+    assigned_time_slot_overwrite: normalizeAppointmentTimestamp(
+      current?.assigned_time_slot_overwrite ?? null
+    ),
+    additional_hint_text: current?.additional_hint_text ?? null,
+  };
+}
+
+export function hasConfirmationDeliveryChange(
+  before: ConfirmationDeliveryAssignment,
+  after: ConfirmationDeliveryAssignment
+): boolean {
+  // Slot identity and override representation also feed customized email placeholders.
+  return (
+    before.assigned_time_slot !== after.assigned_time_slot ||
+    before.assigned_time_slot_overwrite !== after.assigned_time_slot_overwrite ||
+    before.additional_hint_text !== after.additional_hint_text
+  );
+}
+
 function documentId(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new AssignmentError('badRequest', 'Provide a non-empty document ID.');
@@ -223,13 +252,9 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const booking = await assignmentBooking(strapi, bookingId, confirmationId);
       const current = booking.confirmation;
       const before = {
-        assigned_time_slot: current?.assigned_time_slot?.documentId ?? null,
+        ...confirmationDeliveryAssignment(current),
         assigned_team: current?.assigned_team?.documentId ?? null,
         confirmation_sent: current?.confirmation_sent ?? false,
-        assigned_time_slot_overwrite: normalizeAppointmentTimestamp(
-          current?.assigned_time_slot_overwrite ?? null
-        ),
-        additional_hint_text: current?.additional_hint_text ?? null,
       };
       let patch: ConfirmationPatch;
       try {
@@ -249,11 +274,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       patch = relationAppointmentPatch(current, patch, slot);
       const after = { ...before, ...patch };
       const changed = Object.entries(patch).some(([field, value]) => before[field] !== value);
-      // Slot identity and override representation also feed customized email placeholders.
-      const visibleChange = (
-        ['assigned_time_slot', 'assigned_time_slot_overwrite', 'additional_hint_text'] as const
-      ).some((field) => before[field] !== after[field]);
-      if (visibleChange) after.confirmation_sent = false;
+      if (hasConfirmationDeliveryChange(before, after)) after.confirmation_sent = false;
 
       const confirmations = strapi.documents(confirmationUid);
       const output = {

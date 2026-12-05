@@ -81,6 +81,8 @@ function setup(): any {
   const findOne = vi.fn(async ({ documentId }) => bookings.get(documentId) ?? null);
   const findFirst = vi.fn(async () => config);
   const update = vi.fn().mockResolvedValue({ confirmation_sent: true });
+  const addHistoryEntry = vi.fn();
+  const acquirePlanningLock = vi.fn().mockResolvedValue({ id: 1 });
   const send = vi.fn().mockResolvedValue({});
   const log = { error: vi.fn(), warn: vi.fn() };
   let service;
@@ -92,7 +94,21 @@ function setup(): any {
       if (uid === confirmationUid) return { update };
       throw new Error(`Unexpected document access: ${uid}`);
     }),
-    service: vi.fn((uid) => (uid === 'api::config.config' ? configService : service)),
+    db: {
+      transaction: async (run) =>
+        run({
+          trx: () => ({
+            select: () => ({
+              orderBy: () => ({ forUpdate: () => ({ first: acquirePlanningLock }) }),
+            }),
+          }),
+        }),
+      metadata: { get: () => ({ tableName: 'configs' }) },
+    },
+    service: vi.fn((uid) => {
+      if (uid === bookingUid) return { addHistoryEntry };
+      return uid === 'api::config.config' ? configService : service;
+    }),
     plugins: { email: { services: { email: { send } } } },
     log,
   };
@@ -121,6 +137,8 @@ function setup(): any {
     findOne,
     findFirst,
     update,
+    addHistoryEntry,
+    acquirePlanningLock,
     send,
     strapi,
     service,
@@ -700,7 +718,6 @@ describe('Canonical confirmation pipeline', () => {
         ...ctx.body,
       });
       expect(f.config).toEqual(original);
-      expect(f.findFirst).toHaveBeenCalledTimes(2);
       expect(ctx.body.html).toMatch(
         /<a\b[^>]*href="https:\/\/booking\.example\.invalid\/\?id=booking"[^>]*>Buchung ansehen<\/a>/
       );
@@ -1539,9 +1556,59 @@ describe('Canonical confirmation pipeline', () => {
     }
   );
 
+  it.each([
+    ['confirmation identity', { documentId: 'replacement' }],
+    ['slot identity', { assigned_time_slot: { documentId: 'new-slot' } }],
+    ['appointment override', { assigned_time_slot_overwrite: null }],
+    ['hint text', { additional_hint_text: 'New hint' }],
+  ])('SendEmails_%sChangedBeforePlanningLock_Expect_UncertainWithoutWrites', async (_, patch) => {
+    // Arrange
+    const f = setup();
+    let finishSend!: () => void;
+    let grantPlanningLock!: () => void;
+    f.send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSend = resolve;
+        })
+    );
+    f.acquirePlanningLock.mockImplementationOnce(
+      () =>
+        new Promise<{ id: number }>((resolve) => {
+          grantPlanningLock = () => resolve({ id: 1 });
+        })
+    );
+
+    // Act
+    const pending = f.service.sendConfirmationEmails({ bookingIds: ['booking'], timeZone });
+    await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+    finishSend();
+    await vi.waitFor(() => expect(f.acquirePlanningLock).toHaveBeenCalledOnce());
+    const current = { ...f.booking.confirmation, ...patch, confirmation_sent: false };
+    f.bookings.set('booking', { ...f.booking, confirmation: current });
+    grantPlanningLock();
+
+    // Assert
+    await expect(pending).resolves.toEqual({
+      results: {
+        booking: {
+          success: false,
+          error: 'Email delivery could not be confirmed. Check sent status before retrying.',
+          deliveryUncertain: true,
+        },
+      },
+    });
+    expect(current.confirmation_sent).toBe(false);
+    expect(f.send).toHaveBeenCalledOnce();
+    expect(f.update).not.toHaveBeenCalled();
+    expect(f.addHistoryEntry).not.toHaveBeenCalled();
+  });
+
   it('SendEmails_PersistencePending_Expect_NoSuccessUntilFlagWriteCompletes', async () => {
     // Arrange
     const f = setup();
+    f.booking.confirmation.confirmation_sent = false;
+    let finishSend!: () => void;
     let finishWrite!: () => void;
     f.update.mockImplementationOnce(
       () =>
@@ -1549,9 +1616,12 @@ describe('Canonical confirmation pipeline', () => {
           finishWrite = () => resolve({ confirmation_sent: true });
         })
     );
-    f.send.mockImplementationOnce(async () => {
-      expect(f.update).not.toHaveBeenCalled();
-    });
+    f.send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSend = resolve;
+        })
+    );
     let completed = false;
     // Act
     const pending = f.service
@@ -1560,14 +1630,27 @@ describe('Canonical confirmation pipeline', () => {
         completed = true;
         return result;
       });
+    await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+    // Assert
+    expect(f.update).not.toHaveBeenCalled();
+    expect(f.addHistoryEntry).not.toHaveBeenCalled();
+    expect(completed).toBe(false);
+    // Act
+    // Equivalent timestamp spelling or a team-only change does not reset sent status.
+    Object.assign(f.booking.confirmation, {
+      assigned_team: { documentId: 'another-team' },
+      assigned_time_slot_overwrite: '2026-12-06T19:30:00+01:00',
+    });
+    finishSend();
     await vi.waitFor(() => expect(f.update).toHaveBeenCalledOnce());
     // Assert
+    expect(f.addHistoryEntry).not.toHaveBeenCalled();
     expect(completed).toBe(false);
-    expect(f.send).toHaveBeenCalledOnce();
     // Act
     finishWrite();
     // Assert
     await expect(pending).resolves.toEqual({ results: { booking: { success: true } } });
     expect(f.send).toHaveBeenCalledOnce();
+    expect(f.addHistoryEntry).toHaveBeenCalledOnce();
   });
 });

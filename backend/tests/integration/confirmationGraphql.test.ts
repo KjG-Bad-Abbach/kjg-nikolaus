@@ -165,7 +165,9 @@ describe("Confirmation GraphQL ownership boundary", () => {
 
       // Act
       const booking = original.bookings[0];
-      for (const [method, url, body] of [
+      const actor = { id: user.id };
+      let after = original;
+      for (const [method, url, body, expectedChange] of [
         [
           "POST",
           "/api/booking-confirmations",
@@ -176,21 +178,50 @@ describe("Confirmation GraphQL ownership boundary", () => {
               assigned_team: team.documentId,
             },
           },
+          {
+            actor,
+            before: {
+              assigned_time_slot: original.slots[0].documentId,
+              assigned_team: null,
+              confirmation_sent: true,
+            },
+            after: {
+              assigned_time_slot: original.slots[1].documentId,
+              assigned_team: team.documentId,
+              confirmation_sent: false,
+            },
+          },
         ],
         [
           "PUT",
           `/api/booking-confirmations/${booking.confirmation.documentId}`,
           { data: { additional_hint_text: "Saved through PUT" } },
+          {
+            actor,
+            before: {
+              additional_hint_text: booking.confirmation.additional_hint_text,
+              confirmation_sent: false,
+            },
+            after: {
+              additional_hint_text: "Saved through PUT",
+              confirmation_sent: false,
+            },
+          },
         ],
         [
           "POST",
           "/api/booking-confirmations/preview-email",
           { bookingId: booking.documentId, timeZone: "Europe/Berlin" },
+          null,
         ],
         [
           "POST",
           "/api/booking-confirmations/send-emails",
           { bookingIds: [booking.documentId], timeZone: "Europe/Berlin" },
+          {
+            before: { confirmation_sent: false },
+            after: { confirmation_sent: true },
+          },
         ],
       ] as const) {
         const ctx = await authenticatedContext(app, tokens.jwt);
@@ -198,10 +229,37 @@ describe("Confirmation GraphQL ownership boundary", () => {
         ctx.url = url;
         ctx.request.body = body;
         await route(ctx, async () => {});
+
+        // Assert
         expect(ctx.status).toBe(
           url === "/api/booking-confirmations" ? 201 : 200,
         );
         responses.set(url, ctx.body);
+        const previousHistory = after.history;
+        after = await readRecords(app);
+        const [previousStoredHistory, storedHistoryPrefix] = [
+          previousHistory,
+          after.history.slice(0, previousHistory.length),
+        ].map((entries) =>
+          entries.map(({ documentId, timestamp, state, change, booking }) => ({
+            documentId,
+            timestamp,
+            state,
+            change,
+            bookingDocumentId: booking?.documentId,
+          })),
+        );
+        expect(storedHistoryPrefix, url).toEqual(previousStoredHistory);
+        expect(after.history.slice(previousHistory.length), url).toMatchObject(
+          expectedChange
+            ? [
+                {
+                  booking: { documentId: booking.documentId },
+                  change: expectedChange,
+                },
+              ]
+            : [],
+        );
       }
 
       // Assert
@@ -260,13 +318,8 @@ describe("Confirmation GraphQL ownership boundary", () => {
       expect(responses.get("/api/booking-confirmations/send-emails")).toEqual({
         results: { [booking.documentId]: { success: true } },
       });
-      const after = await readRecords(app);
       expect(after.bookings).toHaveLength(original.bookings.length);
       expect(after.confirmations).toHaveLength(original.confirmations.length);
-      expect(after.history).toHaveLength(original.history.length + 2);
-      expect(after.history.at(-1).change).toMatchObject({
-        actor: { id: user.id },
-      });
 
       // Arrange
       const writeActions = ["create", "update"].map(

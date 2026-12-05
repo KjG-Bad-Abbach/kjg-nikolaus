@@ -10,6 +10,7 @@ import {
 } from "../../../utils/planningConfig";
 
 const uid = "api::team.team";
+const bookingUid = "api::booking.booking";
 export type TeamOperation = "create" | "update" | "delete";
 
 export class TeamError extends Error {
@@ -56,6 +57,7 @@ export function teamInput(
 
 type TeamMutation = {
   query: Record<string, unknown>;
+  actor: { id: number };
   now: Date;
 } & (
   | {
@@ -73,6 +75,7 @@ export default factories.createCoreService(uid, ({ strapi }) => ({
     documentId,
     data,
     query,
+    actor,
     now,
   }: TeamMutation): Promise<Data.ContentType<typeof uid> | null> {
     return strapi.db.transaction(async ({ trx }) => {
@@ -84,15 +87,14 @@ export default factories.createCoreService(uid, ({ strapi }) => ({
       }
       const teams = strapi.documents(uid);
       if (operation === "create") return teams.create({ ...query, data });
-      if (!(await teams.findOne({ documentId }))) {
+      const current = await teams.findOne({ documentId });
+      if (!current) {
         throw new TeamError("notFound", "Team not found. Reload the teams.");
       }
+      const bookings = strapi.documents(bookingUid);
+      const filters = { confirmation: { assigned_team: { documentId } } };
       if (operation === "delete") {
-        const membership = await strapi
-          .documents("api::booking.booking")
-          .count({
-            filters: { confirmation: { assigned_team: { documentId } } },
-          });
+        const membership = await bookings.count({ filters });
         if (membership > 0) {
           throw new TeamError(
             "conflict",
@@ -102,7 +104,23 @@ export default factories.createCoreService(uid, ({ strapi }) => ({
         await teams.delete({ ...query, documentId });
         return null;
       }
-      return teams.update({ ...query, documentId, data });
+      const saved = await teams.update({ ...query, documentId, data });
+      if (current.name.trim() !== data.name) {
+        const assigned = await bookings.findMany({
+          fields: ["documentId"],
+          filters,
+        });
+        const change = {
+          actor,
+          before: { assigned_team_name: current.name },
+          after: { assigned_team_name: data.name },
+        };
+        const bookingService = strapi.service(bookingUid);
+        for (const booking of assigned) {
+          await bookingService.addHistoryEntry(booking.documentId, change);
+        }
+      }
+      return saved;
     });
   },
 }));

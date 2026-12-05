@@ -7,6 +7,8 @@ import path from 'node:path';
 import { factories, type Core } from '@strapi/strapi';
 import { trim } from '@kjg/booking-completion/string';
 import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import { lockPlanningConfig } from '../../../utils/planningConfig';
+import { confirmationDeliveryAssignment, hasConfirmationDeliveryChange } from './assignment';
 import {
   ConfirmationInputError,
   ConfirmationNotFoundError,
@@ -31,7 +33,7 @@ interface SendConfirmationEmailsResponse {
 }
 
 async function readConfig(strapi: Core.Strapi, timeZone: string): Promise<any> {
-  // Fetch config once for all emails.
+  // Use one rendering configuration for the whole batch.
   const config = await strapi.documents('api::config.config').findFirst();
   if (!config) throw new Error('Config not found');
   const configuredTimeZone = configuredConfirmationTimeZone(config.time_zone);
@@ -69,6 +71,41 @@ async function readBooking(strapi: Core.Strapi, bookingId: string): Promise<any>
       time_slots: true,
       confirmation: { populate: { assigned_time_slot: true } },
     },
+  });
+}
+
+async function recordSentConfirmation(
+  strapi: Core.Strapi,
+  bookingId: string,
+  confirmationId: string,
+  sentAssignment: ReturnType<typeof confirmationDeliveryAssignment>
+): Promise<void> {
+  await strapi.db.transaction(async ({ trx }) => {
+    // Read under the same lock as assignment changes and other sends.
+    await lockPlanningConfig(strapi, trx);
+    const booking = await strapi.documents('api::booking.booking').findOne({
+      documentId: bookingId,
+      populate: { confirmation: { populate: ['assigned_time_slot'] } },
+    });
+    const current = booking?.confirmation;
+    if (
+      current?.documentId !== confirmationId ||
+      hasConfirmationDeliveryChange(sentAssignment, confirmationDeliveryAssignment(current))
+    ) {
+      throw new Error('Booking confirmation changed.');
+    }
+
+    const saved = await strapi.documents('api::booking-confirmation.booking-confirmation').update({
+      documentId: confirmationId,
+      data: { confirmation_sent: true },
+    });
+    if (saved?.confirmation_sent !== true) throw new Error('Sent flag was not persisted.');
+    if (current.confirmation_sent !== true) {
+      await strapi.service('api::booking.booking').addHistoryEntry(bookingId, {
+        before: { confirmation_sent: false },
+        after: { confirmation_sent: true },
+      });
+    }
   });
 }
 
@@ -121,7 +158,7 @@ export default factories.createCoreService(
       const css = readMailCss(strapi);
 
       // Process each booking independently, preserving the per-booking result contract.
-      for (const bookingId of params.bookingIds) {
+      for (const bookingId of new Set(params.bookingIds)) {
         let transportInvoked = false;
         try {
           const booking = await readBooking(strapi, bookingId);
@@ -171,23 +208,19 @@ export default factories.createCoreService(
             css,
             strapi.service('api::config.config').getBookingUrl(booking.documentId)
           );
-          // Send email before updating the confirmation_sent flag.
+          // Dispatch cannot be rolled back, so keep it outside the database transaction.
           const email = {
             to: trim(booking.contact_person?.email),
             ...content,
           };
           const transport = strapi.plugins['email'].services.email;
           const send = transport.send.bind(transport);
+          const confirmationId = booking.confirmation.documentId;
+          const sentAssignment = confirmationDeliveryAssignment(booking.confirmation);
           // A thrown transport error cannot establish that no email was accepted.
           transportInvoked = true;
           await send(email);
-          const saved = await strapi
-            .documents('api::booking-confirmation.booking-confirmation')
-            .update({
-              documentId: booking.confirmation.documentId,
-              data: { confirmation_sent: true },
-            });
-          if (saved?.confirmation_sent !== true) throw new Error('Sent flag was not persisted.');
+          await recordSentConfirmation(strapi, bookingId, confirmationId, sentAssignment);
           results[bookingId] = { success: true };
         } catch (error) {
           results[bookingId] =

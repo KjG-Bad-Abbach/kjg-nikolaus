@@ -4,6 +4,7 @@ import { load } from './+page.server';
 import { POST } from './+server';
 import {
   historyFields,
+  historyRows,
   maxComparison_bytes,
   withinFieldLimit,
   type ComparisonField,
@@ -152,6 +153,154 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('admin history page data', () => {
+  it.each([true, false])(
+    'LoadAndCompare_RenameAfterUnrecordedSend_Expect_NoRenameRowOrBaseline (individual=%s)',
+    async (individual) => {
+      // Arrange
+      const unsentState = { ...baseState, confirmation: { confirmation_sent: false } };
+      const assigned = version('assigned', firstAt, unsentState);
+      const sentState = { ...unsentState, confirmation: { confirmation_sent: true } };
+      const renameChange = {
+        actor: { id: 1 },
+        before: { assigned_team_name: 'Old team' },
+        after: { assigned_team_name: 'New team' },
+      };
+      const renamed = version('renamed', middleAt, sentState, renameChange);
+      const moved = version(
+        'moved',
+        lastAt,
+        { ...sentState, confirmation: { confirmation_sent: false } },
+        {
+          ...renameChange,
+          before: { ...renameChange.before, assigned_time_slot: null },
+          after: { ...renameChange.after, assigned_time_slot: slot.documentId },
+        },
+      );
+      const laterEditPages = () => [
+        page([assigned], 1, 1, 3),
+        page([renamed], 2, 1, 3),
+        page([moved], 3, 1, 3),
+      ];
+      const list = (pages: Response[]) => load(event(new Request(route), [verified(), ...pages]));
+      const compare = (pages: Response[], afterId: string, fields: HistorySelection['fields']) =>
+        POST(
+          event(
+            comparisonRequest(
+              JSON.stringify({
+                bookingId,
+                beforeId: assigned.documentId,
+                afterId,
+                cutoff: afterId === renamed.documentId ? middleAt : lastAt,
+                individual,
+                fields,
+              }),
+            ),
+            [verified(), ...pages],
+          ),
+        );
+
+      // Act
+      const atRename = await list([page([assigned, renamed])]);
+      const rejectedRename = await compare([page([assigned, renamed])], renamed.documentId, [
+        'Versandstatus',
+      ]);
+      const afterMove = await list(laterEditPages());
+      const comparison = await compare(laterEditPages(), moved.documentId, [
+        'Zugewiesener Zeitslot',
+        'Versandstatus',
+      ]);
+
+      // Assert
+      expect(
+        historyRows(atRename.histories[0].history, middleAt, individual, [...historyFields]),
+      ).toEqual([]);
+      const wideWindow = historyRows(atRename.histories[0].history, firstAt, individual, [
+        ...historyFields,
+      ]);
+      expect(wideWindow).toMatchObject([
+        {
+          id: assigned.documentId,
+          beforeId: null,
+          afterId: assigned.documentId,
+          at: firstAt,
+        },
+      ]);
+      expect(wideWindow[0].fields).not.toContain('Versandstatus');
+      await expectPrivateFailure(rejectedRename, 404);
+      expect(
+        historyRows(afterMove.histories[0].history, lastAt, individual, [...historyFields]),
+      ).toEqual([
+        {
+          id: moved.documentId,
+          beforeId: assigned.documentId,
+          afterId: moved.documentId,
+          at: lastAt,
+          fields: ['Zugewiesener Zeitslot'],
+        },
+      ]);
+      expect(comparison.status).toBe(200);
+      await expect(comparison.json()).resolves.toEqual([
+        {
+          field: 'Zugewiesener Zeitslot',
+          before: '',
+          after: JSON.stringify([slot.start, slot.end, null]),
+        },
+      ]);
+    },
+  );
+
+  it('Load_SentFlagTransition_Expect_OneVersandstatusChange', async () => {
+    // Arrange
+    const assigned = version(
+      'assigned',
+      firstAt,
+      { ...baseState, confirmation: { confirmation_sent: false } },
+      { after: { assigned_time_slot: slot.documentId, confirmation_sent: false } },
+    );
+    const sent = version(
+      'sent',
+      middleAt,
+      { ...baseState, confirmation: { confirmation_sent: true } },
+      { before: { confirmation_sent: false }, after: { confirmation_sent: true } },
+    );
+    const entries = [assigned, sent];
+    const request = event(new Request(`${route}?bookingId=${bookingId}`), [
+      verified(),
+      page(entries),
+    ]);
+    const comparison = event(
+      comparisonRequest(
+        JSON.stringify({
+          ...selection,
+          beforeId: assigned.documentId,
+          afterId: sent.documentId,
+          individual: true,
+          fields: ['Versandstatus'],
+        }),
+      ),
+      [verified(), page(entries)],
+    );
+
+    // Act
+    const data = await load(request);
+    const response = await POST(comparison);
+
+    // Assert
+    expect(historyRows(data.histories[0].history, middleAt, true, [...historyFields])).toEqual([
+      {
+        id: 'sent',
+        beforeId: 'assigned',
+        afterId: 'sent',
+        at: middleAt,
+        fields: ['Versandstatus'],
+      },
+    ]);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      { field: 'Versandstatus', before: 'Nicht versendet', after: 'Versendet' },
+    ]);
+  });
+
   it.each([
     [null, [first, middle, other, last], [bookingId, otherId]],
     [bookingId, [first, middle, last], [bookingId]],
