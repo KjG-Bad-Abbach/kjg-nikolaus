@@ -3,6 +3,7 @@
  */
 
 import { factories, type Core } from "@strapi/strapi";
+import { withBookingHistoryChange } from "../../../utils/bookingHistory";
 
 async function requireConfiguredDeadlines(
   strapi: Core.Strapi,
@@ -49,10 +50,12 @@ export default factories.createCoreController(
       }
 
       ctx.request.body.data = data;
-      const response = await super.create(ctx);
-      await strapi
-        .service("api::booking.booking")
-        .addHistoryEntry(response.data.documentId, data);
+      const response = await withBookingHistoryChange(
+        strapi,
+        "api::booking.booking",
+        data,
+        (): Promise<{ meta: Record<string, unknown> }> => super.create(ctx)
+      );
 
       if (filterResult.neededToCleanUpFullyBookedTimeSlots) {
         response.meta.concurrencyTimeSlotsError = true;
@@ -80,10 +83,12 @@ export default factories.createCoreController(
       }
 
       ctx.request.body.data = data;
-      const response = await super.update(ctx);
-      await strapi
-        .service("api::booking.booking")
-        .addHistoryEntry(response.data.documentId, data);
+      const response = await withBookingHistoryChange(
+        strapi,
+        "api::booking.booking",
+        data,
+        (): Promise<{ meta: Record<string, unknown> }> => super.update(ctx)
+      );
 
       if (filterResult.neededToCleanUpFullyBookedTimeSlots) {
         response.meta.concurrencyTimeSlotsError = true;

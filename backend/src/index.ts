@@ -1,26 +1,8 @@
 import type { Core } from "@strapi/strapi";
 import { provision } from "./provisioning";
+import { registerBookingHistory } from "./utils/bookingHistory";
 
 export default {
-  /**
-   * An asynchronous register function that runs before
-   * your application is initialized.
-   *
-   * This gives you an opportunity to extend code.
-   */
-  register({ strapi }: { strapi: Core.Strapi }): void {
-    strapi
-      .plugin("graphql")
-      ?.service("extension")
-      .shadowCRUD("api::booking-confirmation.booking-confirmation")
-      .disableMutations();
-    strapi
-      .plugin("graphql")
-      ?.service("extension")
-      .shadowCRUD("api::team.team")
-      .disable();
-  },
-
   /**
    * An asynchronous bootstrap function that runs before
    * your application gets started.
@@ -30,5 +12,6 @@ export default {
    */
   async bootstrap({ strapi }: { strapi: Core.Strapi }): Promise<void> {
     await provision(strapi);
+    registerBookingHistory(strapi);
   },
 };

@@ -235,6 +235,10 @@ function renameOnlyName(value: unknown): string | undefined {
   if (Object.keys(value).length === 1 && typeof name === 'string') return name;
 }
 
+type HistoryBooking = Omit<AdminBooking, 'confirmation'> & {
+  confirmation?: AdminBooking['confirmation'] | null;
+};
+
 export async function readBookingHistory(
   context: AdminReadContext,
   scope: { bookingId: string; signal: AbortSignal } | null,
@@ -257,14 +261,16 @@ export async function readBookingHistory(
     return {
       documentId: entry.documentId,
       at: new Date(entry.timestamp).toISOString(),
-      state: state as unknown as AdminBooking,
+      state: state as unknown as HistoryBooking,
       assignment: change?.after?.assigned_time_slot as string | null | undefined,
+      ...(change?.operation === 'delete' ? { deleted: true as const } : {}),
       renameOnly:
-        oldName !== undefined &&
-        newName !== undefined &&
-        oldName !== newName &&
-        Number.isInteger(change?.actor?.id) &&
-        Object.keys(change).length === 3,
+        change?.kind === 'team-rename' ||
+        (oldName !== undefined &&
+          newName !== undefined &&
+          oldName !== newName &&
+          Number.isInteger(change.actor?.id) &&
+          Object.keys(change).length === 3),
     };
   };
   if (scope) query.set('filters[booking][documentId][$eq]', scope.bookingId);

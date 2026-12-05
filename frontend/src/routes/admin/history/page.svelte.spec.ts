@@ -89,6 +89,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('HistoryPage_DeletedBooking_Expect_VisibleDeletionWithoutAComparison', async () => {
+  // Arrange
+  const [group] = props.histories;
+  const [existing, deleted] = group.history;
+  const data = {
+    ...props,
+    histories: [
+      {
+        ...group,
+        history: [existing, { ...deleted, fields: existing.fields, deleted: true as const }],
+      },
+    ],
+  };
+
+  // Act
+  render(HistoryPage, { data });
+
+  // Assert
+  const row = page.getByRole('listitem').filter({ hasText: 'Buchung gelöscht' });
+  await expect.element(row).toBeVisible();
+  await expect.element(row.getByRole('button', { name: 'Vergleichen' })).not.toBeInTheDocument();
+});
+
 it.each([true, false])(
   'HistoryPage_StorageAvailable%s_Expect_DateAndColumnsSharedAcrossScopesButModeIndependent',
   async (storageAvailable) => {

@@ -530,9 +530,6 @@ flowchart TB
     Action[Protected SvelteKit action]
     Entry[Native admin create/upsert]
     Response[Sanitized confirmation]
-    Graphql["Generated confirmation<br>GraphQL mutations"]
-    Blocked[Absent from schema]
-    Graphql --> Blocked
     Queue --> Action
     Action --> Entry
     subgraph Transaction
@@ -553,8 +550,7 @@ flowchart TB
 ```
 
 Existing create/update controller actions call the focused assignment service.
-Application registration disables generated confirmation GraphQL writes so those resolvers cannot call Document Service around the transactional owner.
-Confirmation queries and unrelated GraphQL operations remain available under their existing grants; the [API reference](../backend/API-DOCUMENTATION.md#protected-operations-require-a-verified-admin-user) names the unavailable mutations and client migration requirement.
+The [application plugin configuration](../backend/config/plugins.ts) disables GraphQL entirely; clients use the [supported REST endpoints](../backend/API-DOCUMENTATION.md#protected-operations-require-a-verified-admin-user).
 The service reuses an existing booking confirmation, counts linked bookings rather than detached confirmations, and commits changed assignment/customization, applicable sent-flag reset, and actor/before/after history together.
 Any database-write failure rolls back the transaction.
 Unchanged confirmation fields retain their sent flag and identity without a change-history entry.
@@ -688,7 +684,7 @@ The `team` collection stores a required name and fixed `YYYY-MM-DD` calendar lab
 Its protected REST controller reuses confirmation authorization; reads permit admins before the planning cutoff, while create, rename and delete require an open planning gate.
 Both mutation owners use the shared Config-row lock inside their transactions.
 Team writes do not depend on assignment capacity.
-The portal Admin role alone receives team grants; public-token scope stays unchanged, and generated team GraphQL reads and mutations are disabled.
+The portal Admin role alone receives team grants; public-token scope stays unchanged.
 The [team API reference](../backend/API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) defines validation, pagination, response shapes and recovery.
 
 The assignment page owns acknowledged teams and separate per-team input, saving and failure state; it does not use the booking serializer for team CRUD.

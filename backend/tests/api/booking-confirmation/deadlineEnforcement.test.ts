@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import createController from '../../../src/api/booking-confirmation/controllers/booking-confirmation';
 import createAssignment from '../../../src/api/booking-confirmation/services/assignment';
 import { createDisposableStrapi } from '../../integration/disposableStrapi';
+import { withoutSetupHistory } from '../../integration/bookingPersistence';
 
 const confirmationUid = 'api::booking-confirmation.booking-confirmation';
 const bookingUid = 'api::booking.booking';
@@ -55,27 +56,36 @@ describe('Assignment mutation boundaries', () => {
     };
   }
 
+  async function setupUpdate(
+    uid: typeof confirmationUid | typeof slotUid,
+    params: { documentId: string; data: Record<string, unknown> }
+  ): Promise<void> {
+    await withoutSetupHistory(app, () => app.documents(uid).update(params));
+  }
+
   async function confirmation(
     booking: string,
     assigned_time_slot: string | null,
     confirmation_sent = false
   ): Promise<string> {
-    const saved = await app.documents(confirmationUid).create({
-      data: {
-        booking,
-        assigned_time_slot,
-        confirmation_sent,
-        assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
-        additional_hint_type: 'rich',
-        additional_hint_text: 'Saved plain hint',
-        additional_hint_rich: [
-          {
-            type: 'paragraph',
-            children: [{ type: 'text', text: 'Saved rich hint' }],
-          },
-        ],
-      },
-    });
+    const saved = await withoutSetupHistory(app, () =>
+      app.documents(confirmationUid).create({
+        data: {
+          booking,
+          assigned_time_slot,
+          confirmation_sent,
+          assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z',
+          additional_hint_type: 'rich',
+          additional_hint_text: 'Saved plain hint',
+          additional_hint_rich: [
+            {
+              type: 'paragraph',
+              children: [{ type: 'text', text: 'Saved rich hint' }],
+            },
+          ],
+        },
+      })
+    );
     return saved.documentId;
   }
 
@@ -87,9 +97,8 @@ describe('Assignment mutation boundaries', () => {
     send = vi.spyOn(app.plugin('email').provider, 'send').mockResolvedValue(undefined);
   }, integrationTimeout_ms);
 
-  beforeEach(async () => {
+  async function preparePlanningFixture(): Promise<void> {
     for (const uid of [
-      historyUid,
       confirmationUid,
       bookingUid,
       slotUid,
@@ -142,6 +151,13 @@ describe('Assignment mutation boundaries', () => {
       });
       bookings.push(booking.documentId);
     }
+  }
+
+  beforeEach(async () => {
+    await withoutSetupHistory(app, preparePlanningFixture);
+    for (const record of await app.documents(historyUid).findMany()) {
+      await app.documents(historyUid).delete({ documentId: record.documentId });
+    }
     send.mockClear();
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(afterDeadline_ms);
@@ -175,7 +191,7 @@ describe('Assignment mutation boundaries', () => {
       // Arrange
       const id = await confirmation(bookings[0], slots[0], sent);
       const appointment = override ? '2026-12-06T18:30:00.000Z' : null;
-      await app.documents(confirmationUid).update({
+      await setupUpdate(confirmationUid, {
         documentId: id,
         data: { assigned_team: teams[0], assigned_time_slot_overwrite: appointment },
       });
@@ -236,7 +252,7 @@ describe('Assignment mutation boundaries', () => {
     async (relation) => {
       // Arrange
       const id = await confirmation(bookings[0], slots[0], true);
-      await app.documents(confirmationUid).update({
+      await setupUpdate(confirmationUid, {
         documentId: id,
         data: { assigned_team: teams[0] },
       });
@@ -354,7 +370,7 @@ describe('Assignment mutation boundaries', () => {
     // Arrange
     const id = await confirmation(bookings[0], slots[0], false);
     const appointment = '2026-12-07T18:30:00.000Z';
-    await app.documents(confirmationUid).update({
+    await setupUpdate(confirmationUid, {
       documentId: id,
       data: { assigned_team: teams[0], assigned_time_slot_overwrite: appointment },
     });
@@ -684,7 +700,7 @@ describe('Assignment mutation boundaries', () => {
         data: { max_time_slots: preferenceCount },
       });
       for (const [index, capacity] of [3, 1].entries()) {
-        await app.documents(slotUid).update({
+        await setupUpdate(slotUid, {
           documentId: slots[index],
           data: { max_bookings: capacity },
         });
@@ -820,7 +836,7 @@ describe('Assignment mutation boundaries', () => {
     async ({ action, allowCapacityOverride }) => {
       // Arrange
       for (const slot of slots) {
-        await app.documents(slotUid).update({ documentId: slot, data: { max_bookings: 1 } });
+        await setupUpdate(slotUid, { documentId: slot, data: { max_bookings: 1 } });
       }
       await confirmation(bookings[0], slots[0]);
       await confirmation(bookings[1], slots[1]);
@@ -1009,9 +1025,7 @@ describe('Assignment mutation boundaries', () => {
       const slotId = assigned ? slots[0] : null;
       const id = await confirmation(bookings[0], slotId, sent);
       const team = assigned ? teams[0] : null;
-      await app
-        .documents(confirmationUid)
-        .update({ documentId: id, data: { assigned_team: team } });
+      await setupUpdate(confirmationUid, { documentId: id, data: { assigned_team: team } });
       const patch = {
         assigned_time_slot: null,
         ...(explicitOverrideClear
@@ -1022,9 +1036,7 @@ describe('Assignment mutation boundaries', () => {
       // Act
       const saved = await mutate(action, patch, id);
       const state = await readState();
-      await app
-        .documents(confirmationUid)
-        .update({ documentId: id, data: { confirmation_sent: true } });
+      await setupUpdate(confirmationUid, { documentId: id, data: { confirmation_sent: true } });
       const beforeNoOp = await readState();
       const repeated = await mutate(action, patch, id);
       // Assert
@@ -1098,9 +1110,9 @@ describe('Assignment mutation boundaries', () => {
     'IdenticalAssignment($action)_Sent($sent)_Expect_RetainedAllocationOverrideAndNoAudit',
     async ({ action, sent }) => {
       // Arrange
-      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
+      await setupUpdate(slotUid, { documentId: slots[0], data: { max_bookings: 1 } });
       const id = await confirmation(bookings[0], slots[0], sent);
-      await app.documents(confirmationUid).update({
+      await setupUpdate(confirmationUid, {
         documentId: id,
         data: { assigned_team: teams[0] },
       });
@@ -1141,7 +1153,7 @@ describe('Assignment mutation boundaries', () => {
           ? await confirmation(bookings[0], slots[0], true)
           : undefined;
       if (change === 'teamRemoval') {
-        await app.documents(confirmationUid).update({
+        await setupUpdate(confirmationUid, {
           documentId: id,
           data: { assigned_team: teams[0] },
         });
@@ -1322,10 +1334,10 @@ describe('Assignment mutation boundaries', () => {
     '$action_CustomizationPatch_Nullable_$nullable_Expect_OmittedValuesRetainedNullClearedAndAtomicAudit',
     async ({ action, nullable }) => {
       // Arrange
-      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
+      await setupUpdate(slotUid, { documentId: slots[0], data: { max_bookings: 1 } });
       const id = await confirmation(bookings[0], slots[0], true);
       if (nullable) {
-        await app.documents(confirmationUid).update({
+        await setupUpdate(confirmationUid, {
           documentId: id,
           data: { assigned_time_slot_overwrite: null, additional_hint_text: null },
         });
@@ -1339,9 +1351,7 @@ describe('Assignment mutation boundaries', () => {
       const afterUnchanged = await readState();
       const saved = await mutate(action, { ...identity, ...patch }, id);
       const afterHint = await readState();
-      await app
-        .documents(confirmationUid)
-        .update({ documentId: id, data: { confirmation_sent: true } });
+      await setupUpdate(confirmationUid, { documentId: id, data: { confirmation_sent: true } });
       const beforeNoOp = await readState();
       const repeated = await mutate(action, { ...identity, ...patch }, id);
       const afterNoOp = await readState();
@@ -1454,7 +1464,7 @@ describe('Assignment mutation boundaries', () => {
       // Arrange
       const id = await confirmation(bookings[0], slots[0], true);
       const appointment = '2026-12-06T17:00:00.000Z';
-      await app.documents(confirmationUid).update({
+      await setupUpdate(confirmationUid, {
         documentId: id,
         data: { assigned_team: teams[0], assigned_time_slot_overwrite: appointment },
       });
@@ -1550,7 +1560,7 @@ describe('Assignment mutation boundaries', () => {
     'Create_ConcurrentSameBooking_%s_Expect_SerializedIdentityAndCapacity',
     async (sameBooking) => {
       // Arrange
-      await app.documents(slotUid).update({ documentId: slots[0], data: { max_bookings: 1 } });
+      await setupUpdate(slotUid, { documentId: slots[0], data: { max_bookings: 1 } });
       // Act
       const results = await Promise.all([
         mutate('create', {

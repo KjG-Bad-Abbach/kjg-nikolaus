@@ -46,14 +46,16 @@ History itself is read-only for the managed portal role, not necessarily for oth
 
 ## Remaining gaps approved for implementation
 
-- [ ] Disable the GraphQL endpoint entirely; verify neither reads nor writes are served and the REST portal still works.
-- [ ] Record material booking creates and updates atomically across REST and native admin writes, once per booking; ignore same-value saves.
-- [ ] Cover linked confirmation, slot and team edits, reassignments and deletions through supported write paths, including native admin operations; record each affected booking without duplicating existing writes.
-- [ ] Record booking deletion and retain its snapshots for authorized admins in both global and booking-scoped history without relying on a surviving booking relation.
-- [ ] Verify with synthetic data that deletion preserves prior snapshot contents, does not recreate the booking, and does not widen access to historical family data.
+- [x] Disable the GraphQL endpoint entirely; verify neither reads nor writes are served and the REST portal still works.
+- [x] Record material booking creates and updates atomically across REST and native admin writes, once per booking; ignore same-value saves.
+- [x] Cover linked confirmation, slot and team edits, reassignments and deletions through supported write paths, including native admin operations; record each affected booking without duplicating existing writes.
+- [x] Record booking deletion and retain its snapshots for authorized admins in both global and booking-scoped history without relying on a surviving booking relation.
+- [x] Verify with synthetic data that deletion preserves prior snapshot contents, does not recreate the booking, and does not widen access to historical family data.
 
 ## Test changes
 
 Added synthetic persistence cases for send transitions, duplicate booking IDs, concurrent assignment changes, failed writes and team rename rollback.
 Added portal coverage for uncertain-send recovery and for visible history across sends and rename-only entries.
-No tests deleted or merged.
+GraphQL endpoint absence checks replace the former GraphQL schema, operation and login assertions; REST assertions remain.
+Two writer contract cases replace the REST-only reserved-field assertion.
+Added native bulk rollback, retained deletion, actor attribution and legacy history coverage.

@@ -9,10 +9,6 @@ import { createDisposableStrapi } from "./disposableStrapi";
 import { readRecords, seedRecords } from "./bookingPersistence";
 
 const backendRequire = createRequire(__filename);
-const graphqlRequire = createRequire(
-  backendRequire.resolve("@strapi/plugin-graphql/strapi-server"),
-);
-const { graphql } = graphqlRequire("graphql");
 const confirmationUid = "api::booking-confirmation.booking-confirmation";
 const integrationTimeout_ms = 60000;
 const password = "Synthetic-graphql-password-42!";
@@ -30,6 +26,32 @@ async function authenticatedContext(
   ctx.state.route = { info: { type: "content-api" } };
   await app.auth.authenticate(ctx, async () => {});
   return ctx;
+}
+
+async function graphqlResponseStatus(
+  app: Core.Strapi,
+  token: string,
+  method: "GET" | "POST",
+  url: string,
+  query: string,
+): Promise<number> {
+  const request = new IncomingMessage(new Socket());
+  request.method = method;
+  request.url = url;
+  request.headers.authorization = `Bearer ${token}`;
+  request.headers.accept = "application/json";
+  request.headers["content-type"] = "application/json";
+  if (method === "GET") {
+    request.url += `?${new URLSearchParams({ query })}`;
+  } else {
+    const body = Buffer.from(JSON.stringify({ query }));
+    request.headers["content-length"] = String(body.length);
+    request.push(body);
+  }
+  request.push(null);
+  const response = new ServerResponse(request);
+  await app.server.app.callback()(request, response);
+  return response.statusCode;
 }
 
 describe("Confirmation GraphQL ownership boundary", () => {
@@ -421,35 +443,9 @@ describe("Confirmation GraphQL ownership boundary", () => {
   );
 
   it(
-    "Graphql_AdminWriteGrants_Expect_ConfirmationWritesUnavailableAndRestOwnerRetained",
+    "Graphql_ProductionPluginSettings_Expect_ReadsAndWritesUnservedAndRestOwnerRetained",
     async () => {
       // Arrange
-      let schema: unknown;
-      // Configure only this disposable loader's cached config, retaining callbacks.
-      const plugins = backendRequire(
-        path.join(fixture.directory, "config/plugins.js"),
-      );
-      plugins.graphql = {
-        enabled: true,
-        resolve: path.dirname(
-          backendRequire.resolve("@strapi/plugin-graphql/package.json"),
-        ),
-        config: {
-          apolloServer: {
-            plugins: [
-              {
-                async serverWillStart({
-                  schema: loadedSchema,
-                }: {
-                  schema: unknown;
-                }): Promise<void> {
-                  schema = loadedSchema;
-                },
-              },
-            ],
-          },
-        },
-      };
       const app = await fixture.load();
       await seedRecords(app);
       const original = await readRecords(app);
@@ -458,30 +454,6 @@ describe("Confirmation GraphQL ownership boundary", () => {
         .findOne({
           where: { type: "admin" },
         });
-      const actions = [
-        `${confirmationUid}.find`,
-        `${confirmationUid}.findOne`,
-        `${confirmationUid}.create`,
-        `${confirmationUid}.update`,
-        // A stronger adversarial grant must not restore the removed delete field.
-        `${confirmationUid}.delete`,
-        "api::booking.booking.find",
-        "api::booking.booking.findOne",
-        "api::time-slot.time-slot.find",
-        ...["find", "create", "update", "delete"].map(
-          (action) => `api::team.team.${action}`,
-        ),
-      ];
-      for (const action of actions) {
-        const permissions = app.db.query(
-          "plugin::users-permissions.permission",
-        );
-        if (
-          !(await permissions.findOne({ where: { action, role: role.id } }))
-        ) {
-          await permissions.create({ data: { action, role: role.id } });
-        }
-      }
       const user = await app.plugin("users-permissions").service("user").add({
         username: "graphql-admin",
         email: "graphql-admin@example.invalid",
@@ -495,139 +467,39 @@ describe("Confirmation GraphQL ownership boundary", () => {
         .plugin("users-permissions")
         .service("jwt")
         .issue({ id: user.id });
-      const ctx = await authenticatedContext(app, token);
-      expect(ctx.state.user).toMatchObject({
-        id: user.id,
-        role: { type: "admin" },
-      });
-      for (const action of actions) {
-        await app.auth.verify(ctx.state.auth, { scope: [action] });
-      }
-      expect(schema).toBeDefined();
-      const contextValue = { state: ctx.state, koaContext: ctx };
       const send = vi.mocked(app.plugin("email").provider.send);
       send.mockClear();
       const booking = original.bookings[0];
-      const confirmation = original.confirmations[1];
-      const blockedOperations = [
-        {
-          field: "createBookingConfirmation",
-          type: "Mutation",
-          source: `mutation { createBookingConfirmation(data: { booking: "${booking.documentId}", confirmation_sent: true }) { documentId } }`,
-        },
-        {
-          field: "updateBookingConfirmation",
-          type: "Mutation",
-          source: `mutation { updateBookingConfirmation(documentId: "${confirmation.documentId}", data: { confirmation_sent: true, assigned_time_slot: "${original.slots[1].documentId}" }) { documentId } }`,
-        },
-        {
-          field: "deleteBookingConfirmation",
-          type: "Mutation",
-          source: `mutation { deleteBookingConfirmation(documentId: "${original.confirmations[0].documentId}") { documentId } }`,
-        },
-        ...[
-          ["team", "Query", '{ team(documentId: "missing") { documentId } }'],
-          ["teams", "Query", "{ teams { documentId } }"],
-          [
-            "teams_connection",
-            "Query",
-            "{ teams_connection { nodes { documentId } } }",
-          ],
-          [
-            "createTeam",
-            "Mutation",
-            'mutation { createTeam(data: { name: "Forbidden", date: "2026-12-06" }) { documentId } }',
-          ],
-          [
-            "updateTeam",
-            "Mutation",
-            'mutation { updateTeam(documentId: "missing", data: { name: "Forbidden" }) { documentId } }',
-          ],
-          [
-            "deleteTeam",
-            "Mutation",
-            'mutation { deleteTeam(documentId: "missing") { documentId } }',
-          ],
-        ].map(([field, type, source]) => ({ field, type, source })),
-      ];
+      const read = "{ bookings { documentId } }";
+      const write = `mutation { updateBooking(documentId: "${booking.documentId}", data: { additional_notes: "Synthetic note" }) { documentId } }`;
+      app.server.mount();
 
       // Act
-      const results = [];
-      for (const operation of blockedOperations) {
-        results.push(
-          await graphql({ schema, source: operation.source, contextValue }),
+      // Strapi's GET-only public file fallback can return 405 for an unknown POST.
+      const unmatchedPost = await graphqlResponseStatus(
+        app,
+        token,
+        "POST",
+        "/synthetic-unregistered-route",
+        read,
+      );
+
+      // Assert
+      expect([404, 405]).toContain(unmatchedPost);
+      for (const [label, method, query, expectedStatus] of [
+        ["GET query", "GET", read, 404],
+        ["POST query", "POST", read, unmatchedPost],
+        ["POST mutation", "POST", write, unmatchedPost],
+      ] as const) {
+        const status = await graphqlResponseStatus(
+          app,
+          token,
+          method,
+          "/graphql",
+          query,
         );
+        expect.soft(status, label).toBe(expectedStatus);
       }
-      const afterGraphql = await readRecords(app);
-
-      // Assert
-      for (const [index, result] of results.entries()) {
-        expect.soft(result.data).toBeUndefined();
-        expect.soft(result.errors).toEqual([
-          expect.objectContaining({
-            message: expect.stringContaining(
-              `Cannot query field "${blockedOperations[index].field}" on type "${blockedOperations[index].type}"`,
-            ),
-          }),
-        ]);
-      }
-      expect(afterGraphql).toEqual(original);
-      expect(send).not.toHaveBeenCalled();
-      const introspection = await graphql({
-        schema,
-        source: '{ __type(name: "Team") { name } }',
-        contextValue,
-      });
-      expect(introspection.errors).toBeUndefined();
-      expect(introspection.data.__type).toBeNull();
-      const confirmationFields = await graphql({
-        schema,
-        source: '{ __type(name: "BookingConfirmation") { fields { name } } }',
-        contextValue,
-      });
-      expect(confirmationFields.errors).toBeUndefined();
-      expect(
-        confirmationFields.data.__type.fields.map(({ name }) => name),
-      ).not.toContain("assigned_team");
-
-      // Act
-      const reads = await graphql({
-        schema,
-        contextValue,
-        source: `{ bookingConfirmation(documentId: "${confirmation.documentId}") { documentId confirmation_sent } bookingConfirmations(sort: ["id:asc"]) { documentId } bookings(sort: ["id:asc"]) { documentId } timeSlots(sort: ["id:asc"]) { documentId } }`,
-      });
-      const unrelatedWrite = await graphql({
-        schema,
-        contextValue,
-        source: `mutation { updateBooking(documentId: "${booking.documentId}", data: { confirmation: "${confirmation.documentId}" }) { documentId } }`,
-      });
-      const login = await graphql({
-        schema,
-        contextValue,
-        source: `mutation { login(input: { identifier: "graphql-admin", password: "${password}" }) { jwt user { id username } } }`,
-      });
-
-      // Assert
-      expect(reads.errors).toBeUndefined();
-      expect(reads.data).toEqual({
-        bookingConfirmation: {
-          documentId: confirmation.documentId,
-          confirmation_sent: false,
-        },
-        bookingConfirmations: original.confirmations.map(({ documentId }) => ({
-          documentId,
-        })),
-        bookings: original.bookings.map(({ documentId }) => ({ documentId })),
-        timeSlots: original.slots.map(({ documentId }) => ({ documentId })),
-      });
-      expect(unrelatedWrite.errors).toEqual([
-        expect.objectContaining({ message: "Forbidden access" }),
-      ]);
-      expect(login.errors).toBeUndefined();
-      expect(login.data.login).toEqual({
-        jwt: expect.any(String),
-        user: { id: String(user.id), username: "graphql-admin" },
-      });
       expect(await readRecords(app)).toEqual(original);
       expect(send).not.toHaveBeenCalled();
 

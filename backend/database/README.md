@@ -9,7 +9,7 @@ Booking and confirmation remain linked one-to-one.
 Use the [assignment service](../src/api/booking-confirmation/services/assignment.ts) for confirmation edits; see the [API contract](../API-DOCUMENTATION.md).
 Native one-to-one relation replacement can detach an existing confirmation, so the schema alone does not prevent duplicate creation.
 Preserve record/document identifiers, component data, preference ordering, assignments, sent flags and history links when changing schemas.
-Keep history serialization in the [booking service](../src/api/booking/services/booking.ts), preserving its stored JSON representation.
+Keep history serialization in the [booking history writer](../src/utils/bookingHistory.ts), preserving its stored JSON representation.
 
 ## Appointment overrides are nullable datetimes
 
@@ -60,19 +60,37 @@ The nullable unidirectional `assigned_team` relation targets this collection fro
 Schema synchronization adds the relation without a custom migration; existing confirmations start with no team.
 Preserve all prior domain data, identifiers and raw history.
 Dates are fixed calendar labels, not timestamp instants.
-The [team API contract](../API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) owns REST validation, authorization, pagination and GraphQL restrictions.
+The [team API contract](../API-DOCUMENTATION.md#daily-teams-use-protected-rest-collection-operations) owns REST validation, authorization and pagination.
 
 Restart Strapi after adding the schema so native schema synchronization registers the collection.
 Regenerate schema typings with the command below before checking consumers; do not edit generated types manually.
 Verify startup and a second restart preserve team document IDs, names and dates alongside existing domain data, Config, users and sessions.
 Review the four intentional portal Admin grant additions separately; public/ordinary-role grants and managed token permissions must not expand.
 
-Team writes share the [Config-row lock owner](../src/utils/planningConfig.ts) with confirmation assignment and commit inside a transaction.
+Team writes share the [transaction lock](../src/utils/planningConfig.ts) with confirmation assignment and commit inside a transaction.
 Deletion checks linked-booking membership under that same lock and permits only empty teams; detached confirmations are not active membership.
 Confirmation writes validate resulting slot/team existence and commit relation, appointment, sent status and history changes atomically.
 They fail closed unless the current time is strictly after a valid planning deadline; reads do not require an open planning gate.
-Disposable SQLite coverage cannot establish PostgreSQL row-lock serialization or deployed upgrade safety.
-PostgreSQL schema preservation and concurrent team/assignment locking remain unverified rollout checks.
+
+## PostgreSQL writers serialize even without Config
+
+The [shared lock helper](../src/utils/planningConfig.ts) takes the PostgreSQL transaction advisory lock `(1263159040, 1212765012)` before the Config row lock.
+Reserve that key for booking history and planning writes; portal and native writers must acquire it in the same order within their write transaction.
+The Config row lock still coordinates existing Config edits when the row is present.
+The advisory lock needs no additional database grant or schema change.
+
+Verify on an isolated PostgreSQL restore using the deployment role, `READ COMMITTED`, two Strapi instances, synthetic bookings, and email delivery disabled:
+
+1. In a separate database session, run `BEGIN; SELECT pg_advisory_xact_lock(1263159040, 1212765012);`.
+2. From the two Strapi instances, submit the same material native booking update concurrently.
+   While the lock is held, neither request should finish or change the booking or its history.
+   Commit the holding session; both requests should finish and exactly one new snapshot should record the changed value.
+3. Repeat with no Config row, using a fresh booking value and rolling back the holding session instead of committing.
+   Native writes must still succeed, with exactly one new snapshot; Config-dependent portal writes must retain their existing unavailable-Config behavior.
+4. Restore the synthetic Config and overlap a portal assignment or team rename with a native edit of the same linked record.
+   Confirm completion without a deadlock and compare the stored snapshot sequence to the committed mutations.
+
+SQLite tests and the mocked PostgreSQL lock-order test do not verify PostgreSQL concurrency or schema preservation.
 
 ## Verify changes with the disposable tests
 
@@ -99,7 +117,7 @@ Set `TMPDIR` to a writable scratch directory if your environment requires one.
 Follow the [testing standards](../../docs/TESTING_STANDARDS.md) when extending coverage.
 
 [Team integration coverage](../tests/integration/teams.test.ts) exercises routed CRUD and native authentication/permissions, fixed-date and trimmed-name validation, paginated reads before the deadline, strict write boundaries, empty-team deletion, concurrent assignment/deletion, transaction rollback, bounded failures and nullable-relation startup/restart preservation.
-[GraphQL coverage](../tests/integration/confirmationGraphql.test.ts) exercises the disabled team read/write surface and existing confirmation mutation restrictions despite native grants.
+[Endpoint and portal coverage](../tests/integration/confirmationGraphql.test.ts) exercises the absent `/graphql` route under the application's plugin settings and checks that portal REST operations still work.
 These describe test behavior, not completed verification or release approval.
 
 ## Rehearse upgrades with a compatible baseline

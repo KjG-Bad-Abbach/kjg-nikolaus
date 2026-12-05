@@ -8,6 +8,7 @@ import { factories, type Core } from '@strapi/strapi';
 import { trim } from '@kjg/booking-completion/string';
 import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
 import { lockPlanningConfig } from '../../../utils/planningConfig';
+import { withBookingHistoryChange } from '../../../utils/bookingHistory';
 import { confirmationDeliveryAssignment, hasConfirmationDeliveryChange } from './assignment';
 import {
   ConfirmationInputError,
@@ -95,17 +96,17 @@ async function recordSentConfirmation(
       throw new Error('Booking confirmation changed.');
     }
 
-    const saved = await strapi.documents('api::booking-confirmation.booking-confirmation').update({
-      documentId: confirmationId,
-      data: { confirmation_sent: true },
-    });
+    const uid = 'api::booking-confirmation.booking-confirmation';
+    const saved = await withBookingHistoryChange(
+      strapi,
+      uid,
+      { before: { confirmation_sent: false }, after: { confirmation_sent: true } },
+      () => strapi.documents(uid).update({
+        documentId: confirmationId,
+        data: { confirmation_sent: true },
+      })
+    );
     if (saved?.confirmation_sent !== true) throw new Error('Sent flag was not persisted.');
-    if (current.confirmation_sent !== true) {
-      await strapi.service('api::booking.booking').addHistoryEntry(bookingId, {
-        before: { confirmation_sent: false },
-        after: { confirmation_sent: true },
-      });
-    }
   });
 }
 

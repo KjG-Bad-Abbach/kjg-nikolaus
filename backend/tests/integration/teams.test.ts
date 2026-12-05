@@ -15,7 +15,12 @@ import {
   vi,
 } from "vitest";
 import { createDisposableStrapi } from "./disposableStrapi";
-import { readRecords, seedRecords } from "./bookingPersistence";
+import {
+  insertLegacyHistory,
+  readRecords,
+  seedRecords,
+  withoutSetupHistory,
+} from "./bookingPersistence";
 import { provision } from "../../src/provisioning";
 import createTeamController from "../../src/api/team/controllers/team";
 import * as teamService from "../../src/api/team/services/team";
@@ -116,10 +121,9 @@ describe("Protected daily teams", () => {
     teamId: string,
     confirmationSent: boolean,
   ): Promise<string> {
-    const { booking, slot } = await allocationBooking();
-    await app
-      .documents("api::booking-confirmation.booking-confirmation")
-      .create({
+    const { booking, slot } = await withoutSetupHistory(app, async () => {
+      const { booking, slot } = await allocationBooking();
+      await app.documents("api::booking-confirmation.booking-confirmation").create({
         data: {
           booking,
           assigned_time_slot: slot,
@@ -127,7 +131,9 @@ describe("Protected daily teams", () => {
           confirmation_sent: confirmationSent,
         },
       });
-    await app.service("api::booking.booking").addHistoryEntry(booking, {
+      return { booking, slot };
+    });
+    await insertLegacyHistory(app, booking, {
       after: { assigned_time_slot: slot },
     });
     return booking;
@@ -301,13 +307,19 @@ describe("Protected daily teams", () => {
     );
     for (const entry of added) {
       expect(entry.change).toEqual({
-        actor: { id: adminId },
+        kind: "team-rename",
+        actor: { id: adminId, authority: "users-permissions" },
         before: { assigned_team_name: team.name },
         after: { assigned_team_name: "Evening team" },
       });
       expect(entry.state.confirmation.confirmation_sent).toBe(
         entry.booking.documentId === sent,
       );
+      expect(entry.state.confirmation.assigned_team).toMatchObject({
+        documentId: team.documentId,
+        date: team.date,
+        name: entry.change.after.assigned_team_name,
+      });
       const versions = after.history
         .filter(
           ({ booking }) => booking.documentId === entry.booking.documentId,
@@ -340,12 +352,12 @@ describe("Protected daily teams", () => {
     const booking = before.bookings.find(
       ({ documentId }) => documentId === bookingId,
     );
-    await app
+    await withoutSetupHistory(app, () => app
       .documents("api::booking-confirmation.booking-confirmation")
       .update({
         documentId: booking.confirmation.documentId,
         data: { confirmation_sent: true },
-      });
+      }));
 
     // Act
     const result = await request(
@@ -371,7 +383,8 @@ describe("Protected daily teams", () => {
     expect(after.history.at(-1)?.booking.documentId).toBe(bookingId);
     const snapshot = after.rawHistory.at(-1);
     expect(JSON.parse(snapshot.change)).toEqual({
-      actor: { id: adminId },
+      kind: "team-rename",
+      actor: { id: adminId, authority: "users-permissions" },
       before: { assigned_team_name: team.name },
       after: { assigned_team_name: "Evening team" },
     });
@@ -427,8 +440,32 @@ describe("Protected daily teams", () => {
       expect(
         history
           .slice(before.history.length)
-          .map(({ booking }) => booking.documentId),
-      ).toEqual([joining]);
+          .map(({ booking, change }) => [booking.documentId, change]),
+      ).toEqual([
+        [
+          leaving,
+          {
+            source: "api::booking-confirmation.booking-confirmation",
+            linkedOperation: "update",
+          },
+        ],
+        [
+          joining,
+          {
+            source: "api::booking-confirmation.booking-confirmation",
+            linkedOperation: "update",
+          },
+        ],
+        [
+          joining,
+          {
+            kind: "team-rename",
+            actor: { id: adminId, authority: "users-permissions" },
+            before: { assigned_team_name: team.name },
+            after: { assigned_team_name: "Evening team" },
+          },
+        ],
+      ]);
     } finally {
       boundary.mockRestore();
     }

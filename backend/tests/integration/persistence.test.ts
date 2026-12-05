@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, type TestContext, vi } from "vitest";
 import { provision } from "../../src/provisioning";
 import { createDisposableStrapi } from "./disposableStrapi";
-import { readRecords, seedRecords } from "./bookingPersistence";
+import { readRecords, seedRecords, withoutSetupHistory } from "./bookingPersistence";
 import defaults from "../../src/locales/de.json";
 import configSchema from "../../src/api/config/content-types/config/schema.json";
 import { historyRows } from "../../../frontend/src/routes/admin/history/history";
@@ -1127,22 +1127,24 @@ describe("Disposable Strapi persistence", () => {
             ),
           };
         });
-        for (const { scenario, confirmationIds } of matrix) {
-          for (const [bookingIndex, confirmationId] of confirmationIds.entries()) {
-            await confirmations.update({
-              documentId: confirmationId,
-              data: {
-                confirmation_sent: false,
-                ...(scenario.cleared && bookingIndex === 0
-                  ? {
-                      assigned_time_slot_overwrite: null,
-                      additional_hint_text: null,
-                    }
-                  : {}),
-              },
-            });
+        await withoutSetupHistory(app, async () => {
+          for (const { scenario, confirmationIds } of matrix) {
+            for (const [bookingIndex, confirmationId] of confirmationIds.entries()) {
+              await confirmations.update({
+                documentId: confirmationId,
+                data: {
+                  confirmation_sent: false,
+                  ...(scenario.cleared && bookingIndex === 0
+                    ? {
+                        assigned_time_slot_overwrite: null,
+                        additional_hint_text: null,
+                      }
+                    : {}),
+                },
+              });
+            }
           }
-        }
+        });
 
         const send = vi.mocked(app.plugin("email").provider.send);
         const secret = new Error(
@@ -1520,11 +1522,6 @@ describe("Disposable Strapi persistence", () => {
                   confirmation_sent: true,
                 },
               });
-            await app
-              .service("api::booking.booking")
-              .addHistoryEntry(booking.documentId, {
-                reason: "rollback probe",
-              });
             expect(
               await app.documents("api::booking.booking").findOne(query),
             ).toMatchObject({
@@ -1535,7 +1532,7 @@ describe("Disposable Strapi persistence", () => {
               await app
                 .documents("api::booking-history.booking-history")
                 .count(),
-            ).toBe(1);
+            ).toBe(3);
             throw failure;
           }),
         ).rejects.toBe(failure);
@@ -1549,7 +1546,7 @@ describe("Disposable Strapi persistence", () => {
         ).toBe(0);
         expect(
           await app.documents("api::booking-history.booking-history").count(),
-        ).toBe(0);
+        ).toBe(1);
         app = await fixture.load();
 
         // Assert
@@ -1573,7 +1570,7 @@ describe("Disposable Strapi persistence", () => {
         ).toBe(0);
         expect(
           await app.documents("api::booking-history.booking-history").count(),
-        ).toBe(0);
+        ).toBe(1);
         expect(app.server.httpServer.listening).toBe(false);
       } finally {
         await fixture.destroy();

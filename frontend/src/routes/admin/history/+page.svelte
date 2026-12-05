@@ -305,24 +305,31 @@
                     timeStyle: 'short',
                   })}</time
                 >
-                <p>
-                  {row.beforeId === null ? 'Erster erfasster Stand: ' : ''}{row.fields.join(' · ')}
-                </p>
-                <button
-                  type="button"
-                  class="text-sm text-blue-700 underline"
-                  aria-controls="history-comparison"
-                  aria-pressed={isSelected}
-                  onclick={() =>
-                    (chosen = {
-                      bookingId: group.id,
-                      beforeId: row.beforeId,
-                      afterId: row.afterId,
-                      cutoff,
-                      individual,
-                      fields: [...selected],
-                    })}>{isSelected ? 'Ausgewählt' : 'Vergleichen'}</button
-                >
+                {#if row.deleted}
+                  <p>Buchung gelöscht</p>
+                {/if}
+                {#if row.fields.length}
+                  <p>
+                    {row.beforeId === null ? 'Erster erfasster Stand: ' : ''}{row.fields.join(
+                      ' · ',
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    class="text-sm text-blue-700 underline"
+                    aria-controls="history-comparison"
+                    aria-pressed={isSelected}
+                    onclick={() =>
+                      (chosen = {
+                        bookingId: group.id,
+                        beforeId: row.beforeId,
+                        afterId: row.afterId,
+                        cutoff,
+                        individual,
+                        fields: [...selected],
+                      })}>{isSelected ? 'Ausgewählt' : 'Vergleichen'}</button
+                  >
+                {/if}
               </li>
             {/each}
           </ul>

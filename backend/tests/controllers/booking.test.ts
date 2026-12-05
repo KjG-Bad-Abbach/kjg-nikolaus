@@ -12,7 +12,7 @@ function createHarness(config: Record<string, unknown> | null) {
     create: vi.fn(async () => ({ data: { documentId: "booking-document" } })),
     update: vi.fn(async () => ({ data: { documentId: "booking-document" } })),
   };
-  const service = { clean: vi.fn(), addHistoryEntry: vi.fn() };
+  const service = { clean: vi.fn() };
   const strapi = {
     documents: vi.fn(() => ({ findFirst: vi.fn(async () => config) })),
     service: vi.fn(() => service),
@@ -59,11 +59,10 @@ describe.each(["create", "update"] as const)("%s", (action) => {
       });
       expect(core[action]).not.toHaveBeenCalled();
       expect(service.clean).not.toHaveBeenCalled();
-      expect(service.addHistoryEntry).not.toHaveBeenCalled();
     }
   );
 
-  it("bookingWrite_ConfiguredDeadlines_Expect_ExistingWriteAndHistoryFlow", async () => {
+  it("bookingWrite_ConfiguredDeadlines_Expect_CleanedSaveThroughCoreController", async () => {
     // Arrange
     const { controller, core, ctx, service } = createHarness({
       route_planning_deadline: "2099-12-01",
@@ -75,9 +74,6 @@ describe.each(["create", "update"] as const)("%s", (action) => {
 
     // Assert
     expect(core[action]).toHaveBeenCalledExactlyOnceWith(ctx);
-    expect(service.addHistoryEntry).toHaveBeenCalledExactlyOnceWith(
-      "booking-document",
-      {}
-    );
+    expect(service.clean).toHaveBeenCalledExactlyOnceWith(ctx.request.body.data);
   });
 });

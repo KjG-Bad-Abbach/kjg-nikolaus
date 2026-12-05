@@ -333,7 +333,12 @@ describe('admin history page data', () => {
         expect(old.fields.Versandstatus).toBe(0);
         expect(current.fields.Versandstatus).toBeGreaterThan(0);
         for (const entry of history.flatMap((group) => group.history)) {
-          expect(Object.keys(entry).sort()).toEqual(['at', 'fields', 'id']);
+          expect(Object.keys(entry).sort()).toEqual(
+            entry.id === last.documentId
+              ? ['at', 'fields', 'id', 'slotTiming']
+              : ['at', 'fields', 'id'],
+          );
+          if (entry.id === last.documentId) expect(Number.isInteger(entry.slotTiming)).toBe(true);
           expect(Object.keys(entry.fields)).toEqual(historyFields);
           expect(Object.values(entry.fields).every(Number.isInteger)).toBe(true);
         }
@@ -352,6 +357,84 @@ describe('admin history page data', () => {
       if (filter !== null) expect(options?.signal).toBeInstanceOf(AbortSignal);
     },
   );
+
+  it('Load_RetainedDeletion_Expect_PublicMarkersWithoutFamilyData', async () => {
+    // Arrange
+    const tombstone = version('tombstone', lastAt, baseState, { operation: 'delete' });
+    const request = event(new Request(`${route}?bookingId=${bookingId}`), [
+      verified(),
+      page([first, tombstone]),
+    ]);
+
+    // Act
+    const data = await load(request);
+
+    // Assert
+    expect(data.histories[0].history.at(-1)).toMatchObject({ id: 'tombstone', deleted: true });
+    expect(JSON.stringify(data)).not.toContain(email);
+    expectPrivateReads(request, ['/api/booking-histories']);
+  });
+
+  it('Load_SparseLegacyAssignmentThenSendAndSlotEdit_Expect_OnlyRealChanges', async () => {
+    // Arrange
+    const state = { ...baseState, time_slots: [] };
+    const legacy = version('sparse', firstAt, state, {
+      after: { assigned_time_slot: slot.documentId },
+    });
+    const sent = version('sent', middleAt, {
+      ...state,
+      confirmation: { confirmation_sent: true, assigned_time_slot: slot },
+    });
+    const edited = version('slot-edited', lastAt, {
+      ...state,
+      confirmation: {
+        confirmation_sent: true,
+        assigned_time_slot: { ...slot, end: '2026-12-06T17:00:00Z' },
+      },
+    });
+    const request = event(new Request(`${route}?bookingId=${bookingId}`), [
+      verified(),
+      page([legacy, sent], 1, 2, 3),
+      page([edited], 2, 2, 3),
+    ]);
+
+    // Act
+    const data = await load(request);
+    const rows = historyRows(data.histories[0].history, middleAt, true, [
+      'Versandstatus',
+      'Zugewiesener Zeitslot',
+    ]);
+
+    // Assert
+    expect(rows.map(({ id, fields }) => [id, fields])).toEqual([
+      ['slot-edited', ['Zugewiesener Zeitslot']],
+      ['sent', ['Versandstatus']],
+    ]);
+    expectPrivateReads(request, ['/api/booking-histories', '/api/booking-histories']);
+    expect(JSON.stringify(data)).not.toContain(slot.documentId);
+    const comparison = await POST(
+      event(
+        comparisonRequest(
+          JSON.stringify({
+            ...selection,
+            beforeId: sent.documentId,
+            afterId: edited.documentId,
+            cutoff: middleAt,
+            individual: true,
+            fields: ['Zugewiesener Zeitslot'],
+          }),
+        ),
+        [verified(), page([legacy, sent, edited])],
+      ),
+    );
+    expect(await comparison.json()).toEqual([
+      {
+        field: 'Zugewiesener Zeitslot',
+        before: JSON.stringify([slot.start, slot.end, null]),
+        after: JSON.stringify([slot.start, '2026-12-06T17:00:00Z', null]),
+      },
+    ]);
+  });
 
   it('Load_EmptyBookingFilter_Expect_EmptyListWithoutAnUnscopedRead', async () => {
     // Arrange

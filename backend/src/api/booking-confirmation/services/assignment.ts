@@ -1,4 +1,5 @@
 import type { Core, Data } from '@strapi/strapi';
+import { withBookingHistoryChange } from '../../../utils/bookingHistory';
 import { isPlanningOpen, lockPlanningConfig } from '../../../utils/planningConfig';
 import {
   normalizeAppointmentTimestamp,
@@ -284,40 +285,36 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
           assigned_team: { fields: ['documentId', 'name', 'date'] },
         },
       } satisfies Pick<Parameters<typeof confirmations.findOne>[0], 'fields' | 'populate'>;
-      let saved: Data.ContentType<typeof confirmationUid>;
+      const change = { actor, before, after };
       if (!current) {
-        saved = await confirmations.create({
-          ...output,
-          data: {
-            booking: booking.documentId,
-            ...patch,
-            assigned_time_slot: after.assigned_time_slot,
-            assigned_team: after.assigned_team,
-            confirmation_sent: false,
-            additional_hint_type:
-              strapi.contentType(confirmationUid).attributes.additional_hint_type.default,
-          },
-        });
-      } else if (changed) {
-        saved = await confirmations.update({
-          ...output,
-          documentId: current.documentId,
-          data: { ...patch, confirmation_sent: after.confirmation_sent },
-        });
-      } else {
+        return withBookingHistoryChange(strapi, confirmationUid, change, () =>
+          confirmations.create({
+            ...output,
+            data: {
+              booking: booking.documentId,
+              ...patch,
+              assigned_time_slot: after.assigned_time_slot,
+              assigned_team: after.assigned_team,
+              confirmation_sent: false,
+              additional_hint_type:
+                strapi.contentType(confirmationUid).attributes.additional_hint_type.default,
+            },
+          })
+        );
+      }
+      if (!changed) {
         return confirmations.findOne({
           ...output,
           documentId: current.documentId,
         });
       }
-      if (changed) {
-        await strapi.service(bookingUid).addHistoryEntry(booking.documentId, {
-          actor,
-          before,
-          after,
-        });
-      }
-      return saved;
+      return withBookingHistoryChange(strapi, confirmationUid, change, () =>
+        confirmations.update({
+          ...output,
+          documentId: current.documentId,
+          data: { ...patch, confirmation_sent: after.confirmation_sent },
+        })
+      );
     });
   },
 });

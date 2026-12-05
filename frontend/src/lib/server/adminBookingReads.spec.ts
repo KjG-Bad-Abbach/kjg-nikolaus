@@ -487,6 +487,50 @@ describe('readBookingHistory', () => {
     ]);
   });
 
+  it.each([false, true])(
+    'ReadBookingHistory_TeamOperationsWithBookingScope%s_Expect_OnlyRenameVersionsOmitted',
+    async (scoped) => {
+      // Arrange
+      const rename = {
+        before: { assigned_team_name: 'Original team' },
+        after: { assigned_team_name: 'Renamed team' },
+      };
+      const entries = [
+        ['legacy-rest-rename', { ...rename, actor: { id: 8 } }],
+        [
+          'portal-rename',
+          { ...rename, kind: 'team-rename', actor: { id: 8, authority: 'users-permissions' } },
+        ],
+        [
+          'native-rename',
+          { ...rename, kind: 'team-rename', actor: { id: 8, authority: 'strapi-admin' } },
+        ],
+        ['direct-rename', { ...rename, kind: 'team-rename', actor: null, operationId: 'batch-1' }],
+        ['mixed-edit', { source: 'api::team.team', linkedOperation: 'update' }],
+        ['team-delete', { source: 'api::team.team', linkedOperation: 'delete' }],
+      ].map(([documentId, change]) => ({
+        ...historyEntry,
+        documentId,
+        change: JSON.stringify(change),
+      }));
+      const readContext = context([
+        Response.json(page(entries, 1, entries.length, entries.length)),
+      ]);
+      const scope = scoped
+        ? { bookingId: booking.documentId, signal: new AbortController().signal }
+        : null;
+
+      // Act
+      const result = await readBookingHistory(readContext, scope);
+
+      // Assert
+      expect(result.map(({ documentId, deleted }) => [documentId, deleted])).toEqual([
+        ['mixed-edit', undefined],
+        ['team-delete', undefined],
+      ]);
+    },
+  );
+
   it.each([
     ['invalid timestamp', { timestamp: 'not a date' }],
     ['malformed snapshot', { state: '[' }],

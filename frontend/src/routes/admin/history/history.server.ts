@@ -12,8 +12,10 @@ type HistoryEntries = Awaited<ReturnType<typeof readBookingHistory>>;
 type Version = {
   id: string;
   at: string;
+  deleted?: true;
   fields: Record<HistoryField, string>;
   slotTimes: string;
+  slotTiming?: string;
 } & Children;
 function text(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value : '';
@@ -28,11 +30,11 @@ export function projectHistory(
 ): { id: string; name: string; history: Version[] }[] {
   const groups = new Map<string, { id: string; name: string; history: Version[] }>();
   const assignments = new Map<string, string>();
-  for (const { documentId, at, state, assignment } of entries) {
+  for (const { documentId, at, state, assignment, deleted } of entries) {
     const id = state.documentId;
     const person = state.contact_person;
     const addr = state.location;
-    const slot = state.confirmation?.assigned_time_slot;
+    const slot = state.confirmation === null ? null : state.confirmation?.assigned_time_slot;
     const notes = text(state.additional_notes);
     const children = (state.children ?? [])
       .map((child): Child => ({
@@ -70,13 +72,22 @@ export function projectHistory(
         .join('\n'),
       Kinder:
         children.length || notes ? JSON.stringify([children.map(childSnapshot).sort(), notes]) : '',
-      'Zugewiesener Zeitslot': joined('\n', assignedId, slotTimes),
+      'Zugewiesener Zeitslot': joined('\n', assignedId, override),
       Versandstatus: state.confirmation?.confirmation_sent === true ? 'Versendet' : '',
     };
     const name = fields.Name || `Buchung ${id}`;
     const group = groups.get(id) ?? { id, name, history: [] };
     group.name = name;
-    group.history.push({ id: documentId, at, fields, children, notes, slotTimes });
+    group.history.push({
+      id: documentId,
+      at,
+      fields,
+      children,
+      notes,
+      slotTimes,
+      ...(recorded ? { slotTiming: JSON.stringify([recorded.start, recorded.end]) } : {}),
+      ...(deleted ? { deleted } : {}),
+    });
     groups.set(id, group);
   }
   return [...groups.values()];

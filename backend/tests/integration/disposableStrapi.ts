@@ -113,7 +113,9 @@ async function compileSource(
   }
 }
 
-async function validateRuntime(sourceBackendDirectory: string): Promise<void> {
+async function readValidatedDependencies(
+  sourceBackendDirectory: string,
+): Promise<Record<string, string>> {
   const selected = JSON.parse(
     await readFile(path.join(sourceBackendDirectory, "package.json"), "utf8"),
   );
@@ -130,12 +132,16 @@ async function validateRuntime(sourceBackendDirectory: string): Promise<void> {
       );
     }
   }
+  return selected.dependencies;
 }
 
 async function writeConfiguration(
   directory: string,
   sourceBackendDirectory: string,
+  dependencies: Record<string, string>,
 ): Promise<void> {
+  const usesCurrentSource = sourceBackendDirectory === backendDirectory;
+  const graphqlPackage = "@strapi/plugin-graphql";
   const configDirectory = path.join(directory, "config");
   await mkdir(configDirectory);
   await mkdir(path.join(directory, "public/uploads"), { recursive: true });
@@ -146,6 +152,10 @@ async function writeConfiguration(
       version: "0.0.0",
       private: true,
       strapi: { telemetryDisabled: true },
+      // Exercise GraphQL discovery without auto-enabling unrelated plugins.
+      dependencies: usesCurrentSource
+        ? { [graphqlPackage]: dependencies[graphqlPackage] }
+        : undefined,
     }),
   );
   const pluginSource = path.join(sourceBackendDirectory, "config/plugins.ts");
@@ -183,8 +193,9 @@ async function writeConfiguration(
     },
     plugins: {
       ...plugins,
+      // Historical rehearsals do not exercise GraphQL startup.
+      ...(!usesCurrentSource && { graphql: { enabled: false } }),
       cloud: { enabled: false },
-      graphql: { enabled: false },
       "users-permissions": {
         enabled: true,
         resolve: path.dirname(
@@ -302,7 +313,9 @@ export async function createDisposableStrapi({
       STRAPI_DISABLE_EE: "true",
     };
     process.chdir(directory);
-    await validateRuntime(sourceBackendDirectory);
+    const dependencies = await readValidatedDependencies(
+      sourceBackendDirectory,
+    );
     await symlink(
       path.join(backendDirectory, "node_modules"),
       path.join(directory, "node_modules"),
@@ -332,7 +345,7 @@ export async function createDisposableStrapi({
         null,
       );
     }
-    await writeConfiguration(directory, sourceBackendDirectory);
+    await writeConfiguration(directory, sourceBackendDirectory, dependencies);
     if (databaseSnapshot) {
       await copyFile(databaseSnapshot, path.join(directory, "bookings.sqlite"));
     }

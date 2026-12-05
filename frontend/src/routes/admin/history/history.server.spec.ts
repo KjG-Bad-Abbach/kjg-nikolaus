@@ -1,5 +1,4 @@
 import { expect, it } from 'vitest';
-import type { AdminBooking } from '$lib/types/admin';
 import { projectHistory } from './history.server';
 import { historyRows } from './history';
 
@@ -19,7 +18,7 @@ const late = {
 
 function entry(
   day: number,
-  state: Partial<AdminBooking> = {},
+  state: Partial<Parameters<typeof projectHistory>[0][number]['state']> = {},
   assignment?: string | null,
 ): Parameters<typeof projectHistory>[0][number] {
   return {
@@ -34,6 +33,42 @@ function entry(
     assignment,
   };
 }
+
+it('historyRows_DeletedBookingWithoutFieldChanges_Expect_TombstoneInBothModes', () => {
+  // Arrange
+  const first = entry(1, { additional_notes: 'Preserved notes' });
+  const deleted = { ...entry(2, first.state), deleted: true as const };
+
+  // Act
+  const [group] = projectHistory([first, deleted]);
+
+  // Assert
+  expect(group.history[1].notes).toBe('Preserved notes');
+  for (const individual of [true, false]) {
+    expect(historyRows(group.history, deleted.at, individual, ['Name'])).toEqual([
+      expect.objectContaining({ id: deleted.documentId, deleted: true, fields: [] }),
+    ]);
+  }
+});
+
+it('projectHistory_ExplicitConfirmationRemoval_Expect_AssignedSlotCleared', () => {
+  // Arrange
+  const preferences = { time_slots: [early] };
+  const assigned = entry(1, {
+    ...preferences,
+    confirmation: { id: 'confirmation', assigned_time_slot: early, confirmation_sent: false },
+  });
+  const detached = entry(2, { ...preferences, confirmation: null });
+
+  // Act
+  const [group] = projectHistory([assigned, detached]);
+
+  // Assert
+  expect(group.history[1].fields['Zugewiesener Zeitslot']).toBe('');
+  expect(historyRows(group.history, detached.at, true, ['Zugewiesener Zeitslot'])).toEqual([
+    expect.objectContaining({ id: detached.documentId, fields: ['Zugewiesener Zeitslot'] }),
+  ]);
+});
 
 it('projectHistory_CompleteThenReorderedSnapshot_Expect_DisplayValuesAndNoSpuriousChanges', () => {
   // Arrange
@@ -119,9 +154,16 @@ it('projectHistory_AssignmentChangesAndSparseSnapshots_Expect_OnlyRecordedTimesA
   // Assert
   expect(group.name).toBe('Buchung booking');
   expect(group.history.map(({ fields }) => fields['Zugewiesener Zeitslot'])).toEqual([
-    `early\n${JSON.stringify([early.start, early.end, null])}`,
-    `early\n${JSON.stringify([early.start, early.end, override])}`,
-    `missing\n${JSON.stringify([null, null, null])}`,
+    'early',
+    `early\n${override}`,
+    'missing',
+    '',
+    '',
+  ]);
+  expect(group.history.map(({ slotTimes }) => slotTimes)).toEqual([
+    JSON.stringify([early.start, early.end, null]),
+    JSON.stringify([early.start, early.end, override]),
+    JSON.stringify([null, null, null]),
     '',
     '',
   ]);

@@ -3,6 +3,7 @@
  */
 
 import { factories, type Data } from "@strapi/strapi";
+import { withBookingHistoryChange } from "../../../utils/bookingHistory";
 import { isCalendarDate } from "@kjg/booking-completion/appointment";
 import {
   isPlanningOpen,
@@ -104,23 +105,9 @@ export default factories.createCoreService(uid, ({ strapi }) => ({
         await teams.delete({ ...query, documentId });
         return null;
       }
-      const saved = await teams.update({ ...query, documentId, data });
-      if (current.name.trim() !== data.name) {
-        const assigned = await bookings.findMany({
-          fields: ["documentId"],
-          filters,
-        });
-        const change = {
-          actor,
-          before: { assigned_team_name: current.name },
-          after: { assigned_team_name: data.name },
-        };
-        const bookingService = strapi.service(bookingUid);
-        for (const booking of assigned) {
-          await bookingService.addHistoryEntry(booking.documentId, change);
-        }
-      }
-      return saved;
+      return withBookingHistoryChange(strapi, uid, actor.id, () =>
+        teams.update({ ...query, documentId, data }),
+      );
     });
   },
 }));

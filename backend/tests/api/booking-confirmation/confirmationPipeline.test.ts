@@ -81,7 +81,6 @@ function setup(): any {
   const findOne = vi.fn(async ({ documentId }) => bookings.get(documentId) ?? null);
   const findFirst = vi.fn(async () => config);
   const update = vi.fn().mockResolvedValue({ confirmation_sent: true });
-  const addHistoryEntry = vi.fn();
   const acquirePlanningLock = vi.fn().mockResolvedValue({ id: 1 });
   const send = vi.fn().mockResolvedValue({});
   const log = { error: vi.fn(), warn: vi.fn() };
@@ -106,7 +105,6 @@ function setup(): any {
       metadata: { get: () => ({ tableName: 'configs' }) },
     },
     service: vi.fn((uid) => {
-      if (uid === bookingUid) return { addHistoryEntry };
       return uid === 'api::config.config' ? configService : service;
     }),
     plugins: { email: { services: { email: { send } } } },
@@ -137,7 +135,6 @@ function setup(): any {
     findOne,
     findFirst,
     update,
-    addHistoryEntry,
     acquirePlanningLock,
     send,
     strapi,
@@ -1601,7 +1598,6 @@ describe('Canonical confirmation pipeline', () => {
     expect(current.confirmation_sent).toBe(false);
     expect(f.send).toHaveBeenCalledOnce();
     expect(f.update).not.toHaveBeenCalled();
-    expect(f.addHistoryEntry).not.toHaveBeenCalled();
   });
 
   it('SendEmails_PersistencePending_Expect_NoSuccessUntilFlagWriteCompletes', async () => {
@@ -1633,7 +1629,6 @@ describe('Canonical confirmation pipeline', () => {
     await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
     // Assert
     expect(f.update).not.toHaveBeenCalled();
-    expect(f.addHistoryEntry).not.toHaveBeenCalled();
     expect(completed).toBe(false);
     // Act
     // Equivalent timestamp spelling or a team-only change does not reset sent status.
@@ -1644,13 +1639,11 @@ describe('Canonical confirmation pipeline', () => {
     finishSend();
     await vi.waitFor(() => expect(f.update).toHaveBeenCalledOnce());
     // Assert
-    expect(f.addHistoryEntry).not.toHaveBeenCalled();
     expect(completed).toBe(false);
     // Act
     finishWrite();
     // Assert
     await expect(pending).resolves.toEqual({ results: { booking: { success: true } } });
     expect(f.send).toHaveBeenCalledOnce();
-    expect(f.addHistoryEntry).toHaveBeenCalledOnce();
   });
 });

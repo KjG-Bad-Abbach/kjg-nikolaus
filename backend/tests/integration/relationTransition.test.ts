@@ -133,11 +133,10 @@ describe("Relation schema transition", () => {
         expect(await readRecords(app)).toEqual(original);
         expect(normalizeSchema(app.db.schema.schema)).toEqual(physicalSchema);
         const booking = original.bookings[0];
-        await app
-          .service("api::booking.booking")
-          .addHistoryEntry(booking.documentId, {
-            reason: "after transition",
-          });
+        await app.documents("api::booking.booking").update({
+          documentId: booking.documentId,
+          data: { additional_notes: "Updated after transition" },
+        });
         const afterWrite = await readRecords(app);
         expect(afterWrite.history).toHaveLength(5);
         expect(
@@ -145,7 +144,10 @@ describe("Relation schema transition", () => {
             (entry) => entry.booking?.documentId === booking.documentId,
           ),
         ).toHaveLength(3);
-        expect(afterWrite.history.slice(0, 4)).toEqual(original.history);
+        expect(afterWrite.rawHistory.slice(0, 4)).toEqual(original.rawHistory);
+        expect(afterWrite.history.at(-1)?.state).toMatchObject({
+          additional_notes: "Updated after transition",
+        });
         app = await fixture.load();
         expect(await readRecords(app)).toEqual(afterWrite);
 

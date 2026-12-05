@@ -20,6 +20,10 @@
       "relation": "manyToOne",
       "target": "api::booking.booking"
     },
+    "booking_document_id": {
+      "type": "string",
+      "private": true
+    },
     "state": {
       "type": "json",
       "required": true

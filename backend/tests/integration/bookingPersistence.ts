@@ -1,6 +1,44 @@
 import type { Core, Data } from "@strapi/strapi";
 import { vi } from "vitest";
 
+const historyUid = "api::booking-history.booking-history";
+
+// Some regression fixtures model pre-audit state. Only suppress synthetic setup
+// writes, never the operation or failure being tested.
+export async function withoutSetupHistory<T>(
+  app: Core.Strapi,
+  setup: () => Promise<T>,
+): Promise<T> {
+  const writer = vi
+    .spyOn(app.documents(historyUid), "create")
+    .mockResolvedValue(null);
+  try {
+    return await setup();
+  } finally {
+    writer.mockRestore();
+  }
+}
+
+export async function insertLegacyHistory(
+  app: Core.Strapi,
+  booking: string,
+  change: Record<string, unknown>,
+): Promise<void> {
+  const state = await app.documents("api::booking.booking").findOne({
+    documentId: booking,
+    populate: "*",
+  });
+  if (!state) throw new Error("Missing synthetic booking");
+  await app.documents(historyUid).create({
+    data: {
+      timestamp: new Date(),
+      booking,
+      state: JSON.stringify(state),
+      change: JSON.stringify(change),
+    },
+  });
+}
+
 interface Records {
   bookings: Data.ContentType<"api::booking.booking">[];
   confirmations: Data.ContentType<"api::booking-confirmation.booking-confirmation">[];
@@ -58,59 +96,64 @@ export async function seedRecords(app: Core.Strapi): Promise<void> {
     );
   }
   for (const [index, firstName] of ["Alex", "Sam"].entries()) {
-    const booking = await app.documents("api::booking.booking").create({
-      data: {
-        contact_person: {
-          first_name: firstName,
-          last_name: "Example",
-          email: `${firstName.toLowerCase()}@example.invalid`,
-          phone_number: "+49 123 456789",
-        },
-        location: {
-          street: "Example Street",
-          house_number: "12a",
-          zip_code: "12345",
-          place: "Example Town",
-        },
-        children: [
-          { name: "Robin", identification_trait: "Blue hat", speech: "Hello" },
-          {
-            name: "Taylor",
-            identification_trait: "Red hat",
-            speech: "Welcome",
-          },
-        ],
-        present_location: "Behind the door",
-        additional_notes: `${firstName}'s preserved notes`,
-        time_slots: slots.map((slot) => slot.documentId),
-      },
-    });
-    await app
-      .documents("api::booking-confirmation.booking-confirmation")
-      .create({
+    const booking = await withoutSetupHistory(app, async () => {
+      const saved = await app.documents("api::booking.booking").create({
         data: {
-          booking: booking.documentId,
-          assigned_time_slot: slots[0].documentId,
-          assigned_time_slot_overwrite: "2026-12-06T18:30:00.000Z",
-          additional_hint_type: index === 0 ? "text" : "rich",
-          additional_hint_text: "Ring twice\nUse the side entrance",
-          additional_hint_rich: [
+          contact_person: {
+            first_name: firstName,
+            last_name: "Example",
+            email: `${firstName.toLowerCase()}@example.invalid`,
+            phone_number: "+49 123 456789",
+          },
+          location: {
+            street: "Example Street",
+            house_number: "12a",
+            zip_code: "12345",
+            place: "Example Town",
+          },
+          children: [
             {
-              type: "paragraph",
-              children: [{ type: "text", text: "Preserved rich hint" }],
+              name: "Robin",
+              identification_trait: "Blue hat",
+              speech: "Hello",
+            },
+            {
+              name: "Taylor",
+              identification_trait: "Red hat",
+              speech: "Welcome",
             },
           ],
-          confirmation_sent: index === 0,
+          present_location: "Behind the door",
+          additional_notes: `${firstName}'s preserved notes`,
+          time_slots: slots.map((slot) => slot.documentId),
         },
       });
-    for (const reason of ["created", "reviewed"]) {
       await app
-        .service("api::booking.booking")
-        .addHistoryEntry(booking.documentId, {
-          reason,
-          previousAssignment: null,
-          assignedSlot: slots[0].documentId,
+        .documents("api::booking-confirmation.booking-confirmation")
+        .create({
+          data: {
+            booking: saved.documentId,
+            assigned_time_slot: slots[0].documentId,
+            assigned_time_slot_overwrite: "2026-12-06T18:30:00.000Z",
+            additional_hint_type: index === 0 ? "text" : "rich",
+            additional_hint_text: "Ring twice\nUse the side entrance",
+            additional_hint_rich: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "Preserved rich hint" }],
+              },
+            ],
+            confirmation_sent: index === 0,
+          },
         });
+      return saved;
+    });
+    for (const reason of ["created", "reviewed"]) {
+      await insertLegacyHistory(app, booking.documentId, {
+        reason,
+        previousAssignment: null,
+        assignedSlot: slots[0].documentId,
+      });
     }
   }
 }

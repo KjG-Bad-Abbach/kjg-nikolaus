@@ -43,13 +43,20 @@ export type HistorySelection = {
   fields: HistoryField[];
 };
 
-type Version = { id: string; at: string; fields: Record<HistoryField, string | number> };
+type Version = {
+  id: string;
+  at: string;
+  fields: Record<HistoryField, string | number>;
+  slotTiming?: string | number;
+  deleted?: true;
+};
 type HistoryRow = {
   id: string;
   beforeId: string | null;
   afterId: string;
   at: string;
   fields: HistoryField[];
+  deleted?: true;
 };
 
 function changedFields(
@@ -58,9 +65,16 @@ function changedFields(
   selected: HistoryField[],
 ): HistoryField[] {
   // Empty fields use an empty string on the server and marker zero in the list.
-  return selected.filter((field) =>
-    before ? entry.fields[field] !== before.fields[field] : Boolean(entry.fields[field]),
-  );
+  return selected.filter((field) => {
+    if (!before) return Boolean(entry.fields[field]);
+    if (entry.fields[field] !== before.fields[field]) return true;
+    return (
+      field === 'Zugewiesener Zeitslot' &&
+      entry.slotTiming !== undefined &&
+      before.slotTiming !== undefined &&
+      entry.slotTiming !== before.slotTiming
+    );
+  });
 }
 
 export function historyRows(
@@ -74,8 +88,17 @@ export function historyRows(
       if (entry.at < cutoff) return [];
       const before = history[index - 1];
       const fields = changedFields(entry, before, selected);
-      return fields.length
-        ? [{ id: entry.id, beforeId: before?.id ?? null, afterId: entry.id, at: entry.at, fields }]
+      return fields.length || entry.deleted
+        ? [
+            {
+              id: entry.id,
+              beforeId: before?.id ?? null,
+              afterId: entry.id,
+              at: entry.at,
+              fields,
+              ...(entry.deleted ? { deleted: entry.deleted } : {}),
+            },
+          ]
         : [];
     })
     .reverse();
@@ -83,7 +106,7 @@ export function historyRows(
   const baseline = history.filter((entry) => entry.at < cutoff).at(-1);
   const latest = history[history.length - 1];
   const fields = changedFields(latest, baseline, selected);
-  return fields.length
+  return fields.length || latest.deleted
     ? [{ ...changes[0], beforeId: baseline?.id ?? null, afterId: latest.id, fields }]
     : [];
 }

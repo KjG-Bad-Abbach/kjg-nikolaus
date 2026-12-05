@@ -17,9 +17,8 @@ The routed actions are `api::booking-confirmation.booking-confirmation.create`, 
 `sendConfirmationEmails` is a service method, not the send route's permission action.
 See the [upgrade and grant checks](database/README.md#existing-users-remain-but-human-sessions-change) before deployment.
 
-Generated GraphQL `createBookingConfirmation`, `updateBookingConfirmation`, and `deleteBookingConfirmation` mutations are disabled, even when the native user has the corresponding write grants.
-Use the protected REST operations below for confirmation edits; external clients using those GraphQL mutations must migrate before rollout.
-Confirmation queries and unrelated GraphQL operations retain their existing permission behavior.
+Strapi does not serve `/graphql`: the GraphQL plugin is disabled for all clients, regardless of grants.
+Migrate any GraphQL reads and writes to supported REST endpoints before rollout.
 
 ## Daily teams use protected REST collection operations
 
@@ -72,8 +71,6 @@ Once the gate permits writes, missing update/delete targets return 404.
 Invalid fields return 400; unexpected failures return a bounded 500 response with reload/retry guidance, without raw database errors or request secrets.
 Authentication failures follow the status rules above and use Strapi's error envelope.
 
-The entire generated team GraphQL `shadowCRUD` is disabled, including single, collection and connection reads and all mutations.
-Use REST for team access; this does not expand the confirmation restriction beyond its existing three disabled mutations.
 See the [database prerequisites and verification limits](database/README.md#daily-teams-use-nullable-confirmation-membership) before rollout.
 
 ## Create and update share one mutation boundary
@@ -353,7 +350,7 @@ Render preview HTML only inside the documented isolated sandbox, not directly in
 - [Actual controller/service/rendering pipeline tests](tests/api/booking-confirmation/confirmationPipeline.test.ts), using controlled data and email transport doubles.
 - [Actual controller/mutation tests with disposable SQLite](tests/api/booking-confirmation/deadlineEnforcement.test.ts), including rollback and history behavior.
 - [Daily-team integration coverage](tests/integration/teams.test.ts): routed CRUD/authentication, native pagination, validation, strict deadline boundaries, rollback, bounded errors and restart preservation.
-- [GraphQL boundary coverage](tests/integration/confirmationGraphql.test.ts): disabled team reads/mutations and existing confirmation mutation restrictions with native grants.
+- [Endpoint and portal integration coverage](tests/integration/confirmationGraphql.test.ts): no GraphQL reads or writes are served; portal REST sessions, reads and confirmation operations still work.
 - [Database upgrade, backup, grant, and recovery guide](database/README.md).
 - [Admin architecture and verification limits](../docs/admin-booking-management.md) and [current acceptance plan](../tasks/0005-admin-booking-management.md).
 

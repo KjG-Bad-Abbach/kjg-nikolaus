@@ -499,6 +499,7 @@ export interface ApiBookingHistoryBookingHistory
   };
   attributes: {
     booking: Schema.Attribute.Relation<'manyToOne', 'api::booking.booking'>;
+    booking_document_id: Schema.Attribute.String & Schema.Attribute.Private;
     change: Schema.Attribute.JSON;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &

@@ -1,6 +1,8 @@
 import type { Core, Data } from "@strapi/strapi";
 
 const configUid = "api::config.config";
+// Reserved PostgreSQL two-integer key: KJG namespace, HIST writer.
+const bookingHistoryLockKey = [0x4b4a4700, 0x48495354];
 
 export function isPlanningOpen(
   config: Data.ContentType<typeof configUid> | null,
@@ -16,9 +18,11 @@ export async function lockPlanningConfig(
   strapi: Core.Strapi,
   trx: Core.Strapi["db"]["connection"],
 ): Promise<Data.ContentType<typeof configUid> | null> {
-  // The singleton config row serializes assignment reads/writes across processes,
-  // including creation when there is no confirmation row to lock yet.
-  // Team mutations share this lock before their own reads/writes.
+  // All booking writers take the advisory lock first, including when Config is missing.
+  // Keep the row lock as well so existing Config edits cannot race planning checks.
+  if (strapi.db.dialect?.client === "postgres") {
+    await trx.raw("select pg_advisory_xact_lock(?, ?)", bookingHistoryLockKey);
+  }
   await trx(strapi.db.metadata.get(configUid).tableName)
     .select("id")
     .orderBy("id")

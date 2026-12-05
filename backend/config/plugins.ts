@@ -4,6 +4,7 @@ const idleRefreshTokenLifespan_s = 86400;
 const maxRefreshTokenLifespan_s = 604800;
 
 export default ({ env }) => ({
+  graphql: { enabled: false },
   "users-permissions": {
     config: {
       jwtManagement: "refresh",
