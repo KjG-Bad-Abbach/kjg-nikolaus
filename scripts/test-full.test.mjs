@@ -53,6 +53,7 @@ async function createFixture(t) {
   const strapiCheck = 'scripts/check-strapi-versions.mjs';
   const strapiTests = 'scripts/strapi-versions.test.mjs';
   const buildStarted = join(root, 'frontend/build-attempted');
+  const heldStrapi = join(root, 'strapi-held');
   const setupMarkers = new Map(
     [strapiCheck, strapiTests, fixtureCheck].map((path, index) => [
       path,
@@ -88,6 +89,10 @@ ${waitForFiles}
 assert.equal(process.cwd(), ${JSON.stringify(root)});
 appendFileSync(${JSON.stringify(join(root, 'checks'))}, ${JSON.stringify(`${strapiCheck}\n`)});
 ${waitForBuild(strapiCheck)}
+if (process.env.FAIL_BUILD) {
+  setInterval(() => {}, 1_000);
+  writeFileSync(${JSON.stringify(heldStrapi)}, '');
+}
 `,
   );
   for (const path of [strapiTests, 'scripts/booking-review-demo/demo.test.mjs', fixtureCheck]) {
@@ -101,6 +106,8 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 ${waitForFiles}
 test(${JSON.stringify(path)}, () => {
   assert.equal(process.cwd(), ${JSON.stringify(cwd)});
+  if (${JSON.stringify(path.includes('booking-review-demo'))} && process.env.HOLD_INSTALL)
+    assert.ok(existsSync('backend/install-complete') && existsSync('frontend/install-complete'));
   appendFileSync(${JSON.stringify(join(root, 'checks'))}, ${JSON.stringify(`${path}\n`)});
   assert.ok(!(${JSON.stringify(path.startsWith('frontend/'))} && process.env.FAIL_FIXTURE));
   assert.ok(!(${JSON.stringify(path.includes('booking-review-demo'))} && process.env.FAIL_DEMO));
@@ -117,8 +124,20 @@ const { existsSync } = fs;
 ${waitForFiles}
 const { PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: upper, pnpm_config_verify_deps_before_run: lower } = process.env;
 const args = process.argv.slice(2);
+const install = args[0] === '--dir';
+const assert = require('node:assert/strict');
+if (install) {
+  const { join } = require('node:path');
+  const directory = args[1];
+  assert.ok(['backend', 'frontend'].some((name) =>
+    directory === join(${JSON.stringify(root)}, name)));
+  assert.deepEqual(args.slice(2), [
+    'install', '--frozen-lockfile', '--offline', '--ignore-scripts', '--ignore-pnpmfile',
+  ]);
+  process.chdir(directory);
+}
 const cwd = process.cwd();
-const command = cwd.split('/').pop() + '/' + args.join(' ').replace(/^run /, '');
+const command = cwd.split('/').pop() + '/' + (install ? 'install' : args.join(' ').replace(/^run /, ''));
 const { spawnSync } = require('node:child_process');
 const script = command.split('/').pop();
 function invoke(command, args) {
@@ -134,7 +153,7 @@ if (['frontend/test', 'frontend/test:e2e', 'frontend/ci', 'backend/ci'].includes
   invoke('sh', ['-c', JSON.parse(fs.readFileSync('package.json')).scripts[script]]);
 }
 fs.appendFileSync(${JSON.stringify(join(root, 'checks'))}, command + '\\n');
-if (upper !== 'error' || lower !== 'error') process.exit(3);
+if (!install && (upper !== 'error' || lower !== 'error')) process.exit(3);
 console.log(process.env.FORCE_COLOR === '1' && !process.env.NO_COLOR
   ? '\\x1b[35m' + command + '\\x1b[0m'
   : command);
@@ -142,6 +161,14 @@ if (process.env.FAIL_STAGE === command) {
   console.error('mock tool failure details');
   process.exit(7);
 }
+if (install) {
+  if (process.env.HOLD_INSTALL === command) {
+    fs.writeFileSync('../install-held', '');
+    waitForFiles(['../release-install'], () => fs.writeFileSync('install-complete', ''));
+  } else fs.writeFileSync('install-complete', '');
+  return;
+}
+if (process.env.HOLD_INSTALL) assert.ok(existsSync('install-complete'));
 if (command === 'backend/build') fs.writeFileSync('build-attempted', '');
 if (command === 'backend/test' && !fs.existsSync('build-attempted')) process.exit(4);
 if (command === 'backend/test' && process.env.FAIL_LOG) {
@@ -152,7 +179,13 @@ if (command === 'backend/test' && process.env.CHECK_SCHEDULE)
   waitForFiles(['../firefox-started'], () => {});
 if (command === 'frontend/build') {
   fs.writeFileSync('build-attempted', '');
-  if (process.env.FAIL_BUILD) process.exit(7);
+  if (process.env.FAIL_BUILD) {
+    waitForFiles([${JSON.stringify(heldStrapi)}], () => {
+      console.error('mock build failure details');
+      process.exit(7);
+    });
+    return;
+  }
   const finishBuild = () => fs.writeFileSync('built', '');
   if (process.env.CHECK_SCHEDULE)
     waitForFiles(${JSON.stringify([...setupMarkers.values()])}, finishBuild);
@@ -167,7 +200,9 @@ ${launchDetachedProcess}
 if (command === 'frontend/test:unit' && process.env.LEAK_UNIT_BROWSER) {
   const pidFile = 'unit-browser-pid';
   leaveDetachedProcess(pidFile);
-  waitForFiles([pidFile], () => {});
+  waitForFiles([pidFile], () => {
+    if (process.env.FAIL_PROJECT) setInterval(() => {}, 1_000);
+  });
 }
 `,
     0o755,
@@ -264,7 +299,7 @@ fs.writeFileSync(path.join(directory, 'project.json'), JSON.stringify({
 }));
 ${launchDetachedProcess}
 const detachedPidFile = path.join(directory, 'detached-pid');
-if (process.env.WAIT_FOR_INTERRUPT) {
+if (process.env.WAIT_FOR_INTERRUPT || (process.env.LOSE_FIXTURE && project === 'chromium')) {
   process.on('SIGINT', () => {
     setTimeout(() => {
       require('node:assert').ok(fs.existsSync(path.join(directory, 'fixture-alive')));
@@ -273,30 +308,35 @@ if (process.env.WAIT_FOR_INTERRUPT) {
       process.exit(130);
     }, 100);
   });
+  if (process.env.LOSE_FIXTURE) {
+    const descendant = require('node:child_process').spawn(process.execPath, [
+      '-e', 'setTimeout(() => process.exit(0), ${mockFailsafe_ms})',
+    ], { stdio: 'inherit' });
+    descendant.unref();
+    fs.writeFileSync(path.join(directory, 'inherited-stdio-pid'), String(descendant.pid));
+    leaveDetachedProcess(detachedPidFile);
+    waitForFiles([detachedPidFile], () => fs.writeFileSync(path.join(directory, 'ready'), ''));
+  }
   console.log('playwright ready');
   setInterval(() => {}, 1_000);
 } else if (process.env.LOSE_FIXTURE && project === 'firefox') {
   leaveDetachedProcess(detachedPidFile);
   process.on('SIGINT', () => console.log('ignoring SIGINT'));
   setInterval(() => {
-    if (fs.existsSync(detachedPidFile))
+    if (fs.existsSync(detachedPidFile) && fs.existsSync(path.join(directory, '../chromium/ready')))
       fs.writeFileSync(path.join(directory, 'lose-fixture'), '');
   }, 20);
 } else {
   if (project === 'firefox') {
     leaveDetachedProcess(detachedPidFile);
     waitForFiles([detachedPidFile], () => {
-      if (process.env.FAIL_PROJECT) process.exitCode = 7;
+      if (process.env.FAIL_PROJECT)
+        waitForFiles(['unit-browser-pid'], () => { process.exitCode = 7; });
       if (process.env.CHECK_SCHEDULE || process.env.CHECK_FRONTEND_SCHEDULE) {
         fs.writeFileSync('../firefox-started', '');
         waitForFiles([path.join(directory, '../chromium/project.json')], () => {});
       }
     });
-  } else if (process.env.LOSE_FIXTURE && project === 'chromium-mobile') {
-    const descendant = require('node:child_process').spawn(process.execPath, [
-      '-e', 'setTimeout(() => process.exit(0), ${mockFailsafe_ms})',
-    ], { stdio: 'inherit' });
-    descendant.unref();
   }
 }
 `,
@@ -352,12 +392,14 @@ require('node:module').syncBuiltinESMExports();
     );
     env.NODE_OPTIONS = `--require ${JSON.stringify(hook)}`;
   }
-  const result = await exec(join(root, 'pre-commit.sh'), [], {
+  const completed = exec(join(root, 'pre-commit.sh'), [], {
     cwd: join(root, 'frontend'),
     env: { ...env, ...settings },
     timeout: 25_000,
     killSignal: 'SIGTERM',
   }).catch((error) => error);
+  if (settings.HOLD_INSTALL) await releaseInstall(root, ['backend/install', 'frontend/install']);
+  const result = await completed;
   return { ...result, root, run: await projectResults(root) };
 }
 
@@ -370,7 +412,7 @@ function startUnrelatedProcess(t) {
   return child;
 }
 
-async function assertDetachedProcessStopped(pidFile) {
+async function assertProcessStopped(pidFile) {
   const pid = Number(await readFile(pidFile, 'utf8'));
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch((error) => {
     if (error.code !== 'ENOENT') throw error;
@@ -381,12 +423,14 @@ async function assertDetachedProcessStopped(pidFile) {
 
 test('PreCommit_HealthySchedule_Expect_EachCheckOnceWithBoundedOverlap', async (t) => {
   // Arrange
-  const settings = { CHECK_SCHEDULE: '1' };
+  const settings = { CHECK_SCHEDULE: '1', HOLD_INSTALL: 'frontend/install' };
   // Act
   const result = await runFixture(t, settings);
   // Assert
   assert.equal(result.code, undefined, result.stdout + result.stderr);
-  const checks = (await readFile(join(result.root, 'checks'), 'utf8')).trim().split('\n');
+  const [backendInstall, frontendInstall, ...checks] = await checksRun(result.root);
+  assert.equal(backendInstall, 'backend/install');
+  assert.equal(frontendInstall, 'frontend/install');
   assert.deepEqual(
     checks.toSorted(),
     [
@@ -467,6 +511,26 @@ async function checksRun(root) {
   return (await readFile(join(root, 'checks'), 'utf8')).trim().split('\n');
 }
 
+async function releaseInstall(root, expected) {
+  const deadline_ms = Date.now() + 5_000;
+  while (
+    !(await readFile(join(root, 'install-held'), 'utf8').then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    assert.ok(Date.now() < deadline_ms, 'Install never reached the gate');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  try {
+    assert.deepEqual(await checksRun(root), expected);
+    assert.ok(!(await readdir(join(root, 'frontend')).catch(() => [])).includes('.full-suite'));
+    assert.ok(!(await readdir(root)).some((name) => name.startsWith('backend-checks-')));
+  } finally {
+    await writeFile(join(root, 'release-install'), '');
+  }
+}
+
 async function mockMacOS(root, env) {
   const platform = join(root, 'platform.cjs');
   await writeFile(
@@ -497,7 +561,7 @@ for (const [name, checks, entry, nonLinux] of [
   ['frontend', frontendChecks, 'hook'],
   ['frontend', frontendChecks, 'ci'],
 ]) {
-  test(`PreCommit_${name}${entry}_Expect_ExactScopedChecksAndNoInstall`, async (t) => {
+  test(`PreCommit_${name}${entry}_Expect_ExactScopedChecks${entry === 'hook' ? 'AfterInstall' : 'WithoutInstall'}`, async (t) => {
     // Arrange
     const { root, env } = await createFixture(t);
     await rm(join(root, name === 'frontend' ? 'backend' : 'frontend'), {
@@ -507,17 +571,47 @@ for (const [name, checks, entry, nonLinux] of [
     const cwd = join(root, name);
     const invocation = entry === 'ci' ? ['pnpm', ['run', 'ci']] : [join(cwd, 'pre-commit.sh'), []];
     // Act
-    const result = await exec(...invocation, {
+    const completed = exec(...invocation, {
       cwd: entry === 'ci' ? cwd : root,
-      env: { ...env, CHECK_FRONTEND_SCHEDULE: name === 'frontend' ? '1' : '' },
+      env: {
+        ...env,
+        CHECK_FRONTEND_SCHEDULE: name === 'frontend' ? '1' : '',
+        HOLD_INSTALL: entry === 'hook' ? `${name}/install` : '',
+      },
       timeout: 10_000,
     }).catch((error) => error);
+    if (entry === 'hook') await releaseInstall(root, [`${name}/install`]);
+    const result = await completed;
     // Assert
     assert.equal(result.code, undefined, result.stdout + result.stderr);
-    assert.deepEqual((await checksRun(root)).toSorted(), checks.toSorted());
+    const observed = await checksRun(root);
+    if (entry === 'hook') assert.equal(observed.shift(), `${name}/install`);
+    assert.deepEqual(observed.toSorted(), checks.toSorted());
     assert.deepEqual(finalStatuses(result), [
       `\x1b[32mGREEN: ${name} pre-commit checks passed\x1b[0m`,
     ]);
+  });
+}
+
+for (const [hook, failedInstall, expected] of [
+  ['pre-commit.sh', 'backend/install', ['backend/install']],
+  ['pre-commit.sh', 'frontend/install', ['backend/install', 'frontend/install']],
+  ['backend/pre-commit.sh', 'backend/install', ['backend/install']],
+  ['frontend/pre-commit.sh', 'frontend/install', ['frontend/install']],
+]) {
+  test(`PreCommit_${hook}Fails${failedInstall}_Expect_NoFurtherWork`, async (t) => {
+    // Arrange
+    const { root, env } = await createFixture(t);
+    // Act
+    const result = await exec(join(root, hook), [], {
+      cwd: root,
+      env: { ...env, FAIL_STAGE: failedInstall },
+      timeout: 10_000,
+    }).catch((error) => error);
+    // Assert
+    assert.equal(result.code, 7, result.stdout + result.stderr);
+    assert.deepEqual(await checksRun(root), expected);
+    assert.doesNotMatch(result.stdout, /Full-suite results:/);
   });
 }
 
@@ -568,6 +662,7 @@ for (const [entry, fail] of [
     assert.deepEqual(
       await checksRun(root),
       [
+        ...(entry === 'hook' ? ['install'] : []),
         ...(entry === 'workflow' ? ['check', 'lint'] : ['format', 'lint', 'check']),
         'test:unit',
         'playwright-test',
@@ -596,10 +691,11 @@ for (const script of ['build', 'test'])
     // Assert
     assert.equal(result.code, 1, result.stdout + result.stderr);
     const stages = result.stdout.split('\n');
-    assert.deepEqual(
-      await checksRun(root),
-      script === 'build' ? ['backend/build'] : ['backend/build', 'backend/test'],
-    );
+    assert.deepEqual(await checksRun(root), [
+      'backend/install',
+      'backend/build',
+      ...(script === 'test' ? ['backend/test'] : []),
+    ]);
     const stage = script === 'build' ? 'backend-build' : 'backend';
     for (const prefix of [
       `\x1b[31mFAIL ${stage} `,
@@ -618,7 +714,7 @@ for (const script of ['build', 'test'])
     assert.match(stdout, /^EXIT: 7$/m);
   });
 
-test('PreCommit_DemoFailure_Expect_NonzeroExitAndOtherResults', async (t) => {
+test('PreCommit_DemoFailure_Expect_NonzeroExitAndNoFurtherChecks', async (t) => {
   // Arrange
   const settings = { FAIL_DEMO: '1' };
   // Act
@@ -628,12 +724,15 @@ test('PreCommit_DemoFailure_Expect_NonzeroExitAndOtherResults', async (t) => {
   assert.match(stripVTControlCharacters(result.stdout), /^FAIL tooling-demo /m);
   const log = await readFile(join(result.run, 'tooling-demo.log'), 'utf8');
   assert.match(log, /^EXIT: 1$/m);
-  for (const name of ['tooling-strapi', 'backend', 'frontend-unit', ...projectNames])
-    assert.match(stripVTControlCharacters(result.stdout), new RegExp(`^PASS ${name} `, 'm'));
+  assert.deepEqual(await checksRun(result.root), [
+    'backend/install',
+    'frontend/install',
+    'scripts/booking-review-demo/demo.test.mjs',
+  ]);
 });
 
 for (const fail of [false, true])
-  test(`FullSuite_ProjectFailure=${fail}_Expect_IsolatedResults`, async (t) => {
+  test(`FullSuite_ProjectFailure=${fail}_Expect_${fail ? 'CoverageCancelledAndQueueStopped' : 'IsolatedResults'}`, async (t) => {
     // Arrange
     const unrelated = startUnrelatedProcess(t);
     const settings = {
@@ -654,7 +753,13 @@ for (const fail of [false, true])
     // Assert
     assert.equal(result.code, fail ? 1 : undefined);
     assert.match(result.stdout, fail ? /FAIL firefox/ : /PASS firefox/);
-    assert.match(result.stdout, /PASS assignment-http/);
+    if (fail) {
+      assert.match(result.stdout, /BLOCKED frontend-unit/);
+      assert.deepEqual(
+        (await checksRun(result.root)).filter((check) => check.startsWith('playwright/')),
+        ['playwright/firefox'],
+      );
+    }
     if (fail)
       assert.ok(
         result.stderr.includes(
@@ -675,10 +780,11 @@ for (const fail of [false, true])
       const expectedLine =
         suite.startsWith('tooling-') || suite === 'fixture-check' ? `ok 1 - ${marker}` : marker;
       assert.ok(stripVTControlCharacters(log).split('\n').includes(expectedLine), log);
-      assert.match(log, /EXIT: 0/);
+      assert.match(log, fail && suite === 'frontend-unit' ? /EXIT: SIGTERM/ : /EXIT: 0/);
     }
     const projects = await Promise.all(
-      projectNames.map(async (project, index) => {
+      (fail ? ['firefox'] : projectNames).map(async (project) => {
+        const index = projectNames.indexOf(project);
         const directory = join(run, project);
         assert.match(await readFile(join(directory, 'server.log'), 'utf8'), /fixture stopped/);
         const result = JSON.parse(await readFile(join(directory, 'project.json'), 'utf8'));
@@ -695,33 +801,53 @@ for (const fail of [false, true])
         return result;
       }),
     );
-    assert.equal(new Set(projects.map(({ scratch }) => scratch)).size, projectNames.length);
+    assert.equal(
+      new Set(projects.map(({ scratch }) => scratch)).size,
+      fail ? 1 : projectNames.length,
+    );
     assert.match(
       await readFile(join(run, 'firefox/suite.log'), 'utf8'),
       fail ? /EXIT: 7/ : /EXIT: 0/,
     );
-    await assertDetachedProcessStopped(join(run, 'firefox/detached-pid'));
-    await assertDetachedProcessStopped(join(result.root, 'frontend/unit-browser-pid'));
+    await assertProcessStopped(join(run, 'firefox/detached-pid'));
+    await assertProcessStopped(join(result.root, 'frontend/unit-browser-pid'));
     assert.ok(unrelated.kill(0), 'unrelated process still running');
   });
 
 for (const prerequisite of ['BUILD', 'FIXTURE'])
-  test(`FullSuite_${prerequisite}Failure_Expect_BlockedBrowsers`, async (t) => {
+  test(`FullSuite_${prerequisite}Failure_Expect_NoCoverageOrBrowsers`, async (t) => {
     // Arrange
     const settings = { [`FAIL_${prerequisite}`]: '1' };
     // Act
     const result = await runFixture(t, settings);
     // Assert
     assert.equal(result.code, 1);
-    assert.match(result.stdout, /PASS backend/);
     assert.match(result.stdout, /PASS tooling-demo/);
-    assert.match(result.stdout, /PASS tooling-strapi/);
-    assert.match(result.stdout, /PASS frontend-unit/);
-    assert.match(result.stdout, /BLOCKED assignment-http/);
+    assert.match(
+      result.stdout,
+      prerequisite === 'BUILD' ? /FAIL frontend-build/ : /FAIL fixture-check/,
+    );
+    const checks = await checksRun(result.root);
+    assert.ok(!checks.some((check) => ['backend/test', 'frontend/test:unit'].includes(check)));
     assert.ok((await readdir(result.run)).every((name) => name.endsWith('.log')));
+    if (prerequisite === 'BUILD') {
+      assert.match(result.stdout, /BLOCKED strapi-versions/);
+      assert.match(
+        await readFile(join(result.run, 'strapi-versions.log'), 'utf8'),
+        /EXIT: SIGTERM/,
+      );
+      const buildLog = join(result.run, 'frontend-build.log');
+      assert.ok(result.stderr.includes(`frontend-build log: cat '${buildLog}'`));
+      const log = await readFile(buildLog, 'utf8');
+      assert.match(log, /mock build failure details/);
+      assert.match(log, /^EXIT: 7$/m);
+      assert.deepEqual(finalStatuses(result), [
+        '\x1b[31mRED: repository pre-commit checks failed (exit 1)\x1b[0m',
+      ]);
+    }
   });
 
-test('FullSuite_LostFixture_Expect_StuckPlaywrightKilledAndSiblingResultsRetained', async (t) => {
+test('FullSuite_LostFixture_Expect_StuckPlaywrightKilledAndSiblingCancelled', async (t) => {
   // Arrange
   const settings = { LOSE_FIXTURE: '1' };
   const unrelated = startUnrelatedProcess(t);
@@ -730,11 +856,22 @@ test('FullSuite_LostFixture_Expect_StuckPlaywrightKilledAndSiblingResultsRetaine
   // Assert
   assert.equal(result.code, 1);
   assert.match(result.stderr, /Fixture server exited during Playwright/);
-  assert.match(result.stdout, /PASS chromium-mobile/);
+  assert.match(result.stdout, /FAIL firefox/);
+  assert.match(result.stdout, /BLOCKED chromium/);
+  assert.deepEqual(
+    (await checksRun(result.root)).filter((check) => check.startsWith('playwright/')),
+    ['playwright/firefox', 'playwright/chromium'],
+  );
+  const chromiumLog = await readFile(join(result.run, 'chromium/suite.log'), 'utf8');
+  assert.match(chromiumLog, /playwright interrupted while fixture alive/);
+  assert.match(chromiumLog, /^EXIT: 130$/m);
+  assert.match(await readFile(join(result.run, 'chromium/server.log'), 'utf8'), /fixture stopped/);
   const log = await readFile(join(result.run, 'firefox/suite.log'), 'utf8');
   assert.match(log, /ignoring SIGINT/);
   assert.match(log, /EXIT: SIGKILL/);
-  await assertDetachedProcessStopped(join(result.run, 'firefox/detached-pid'));
+  await assertProcessStopped(join(result.run, 'firefox/detached-pid'));
+  await assertProcessStopped(join(result.run, 'chromium/inherited-stdio-pid'));
+  await assertProcessStopped(join(result.run, 'chromium/detached-pid'));
   assert.ok(unrelated.kill(0), 'unrelated process still running');
 });
 
@@ -747,8 +884,8 @@ test('FullSuite_FailedLog_Expect_ReportedFailureWithoutBlockedWriter', async (t)
   assert.equal(result.code, 1);
   assert.match(result.stderr, /backend\.log: ENOSPC/);
   assert.match(result.stdout, /FAIL backend/);
-  assert.match(result.stdout, /PASS frontend-unit/);
-  assert.match(result.stdout, /PASS assignment-http/);
+  assert.ok(!(await checksRun(result.root)).includes('frontend/test:unit'));
+  assert.doesNotMatch(result.stdout, /START (?!firefox)/);
 });
 
 for (const [signal, status] of [
@@ -821,6 +958,6 @@ test(
     // Assert
     assert.deepEqual(await completed, [130, null]);
     assert.equal(await readFile(join(cwd, 'standalone-stopped'), 'utf8'), '');
-    await assertDetachedProcessStopped(pidFile);
+    await assertProcessStopped(pidFile);
   },
 );

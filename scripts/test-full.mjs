@@ -32,7 +32,8 @@ const reapInterval_ms = 25;
 const interruptExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const active = new Set();
 let interrupted;
-let interruptTimer;
+let stopping = false;
+let stopTimer;
 
 function signalProcess(pid, signal) {
   try {
@@ -81,23 +82,34 @@ function forceStop(job) {
     });
 }
 
-function interrupt(signal) {
-  if (interrupted) return;
-  interrupted = signal;
+function cancelChecks() {
+  if (stopping) return;
+  stopping = true;
   for (const job of active) {
     const { child, role } = job;
-    job.cancelled = true;
-    // Let Playwright stop its workers, run fixture teardown and finish its reports.
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    job.cancelled = !job.failed;
+    // Keep the fixture alive while Playwright stops workers, runs teardown and finishes reports.
     if (role === 'playwright') child.kill('SIGINT');
-    else if (role !== 'server') signalGroup(child, 'SIGTERM');
+    else if (!job.playwright) signalGroup(child, 'SIGTERM');
   }
-  interruptTimer = setTimeout(() => {
+  stopTimer = setTimeout(() => {
     for (const job of active) forceStop(job);
   }, stopTimeout_ms);
 }
 
+function interrupt(signal) {
+  interrupted ??= signal;
+  cancelChecks();
+}
+
+function failJob(job) {
+  if (job.cancelled) return;
+  job.failed = true;
+  cancelChecks();
+}
+
 function start(logPath, command, args, { cwd, jobEnv = env, role = 'suite' }) {
-  if (interrupted) throw new Error(`Not started: received ${interrupted}`);
   const marker = randomUUID();
   const child = spawn(command, args, {
     cwd,
@@ -115,8 +127,7 @@ function start(logPath, command, args, { cwd, jobEnv = env, role = 'suite' }) {
       console.error(`${logPath}: ${error.message}`);
       child.stdout.resume();
       child.stderr.resume();
-      job.cancelled = true;
-      void stop(job, role === 'playwright' ? 'SIGINT' : 'SIGTERM');
+      failJob(job);
     });
     log.on('finish', resolve);
   });
@@ -124,10 +135,20 @@ function start(logPath, command, args, { cwd, jobEnv = env, role = 'suite' }) {
   child.stdout.pipe(log, { end: false });
   child.stderr.pipe(log, { end: false });
   const exited = new Promise((resolve) => {
-    child.once('error', (error) => log.write(`${error.message}\n`));
-    child.once('exit', (_code, signal) => {
+    child.once('error', (error) => {
+      log.write(`${error.message}\n`);
+      failJob(job);
+    });
+    child.once('exit', (code, signal) => {
+      if (code !== 0 || signal || (role === 'server' && !job.stopping)) failJob(job);
       // A crashed worker can leave a detached browser even if the CLI retries and passes.
-      if (role === 'playwright' || role === 'frontend-unit' || job.cancelled || signal)
+      if (
+        role === 'playwright' ||
+        role === 'frontend-unit' ||
+        job.cancelled ||
+        job.failed ||
+        signal
+      )
         forceStop(job);
       else signalGroup(child, 'SIGKILL');
     });
@@ -144,8 +165,14 @@ function start(logPath, command, args, { cwd, jobEnv = env, role = 'suite' }) {
   return job;
 }
 
-async function stop(job, signal) {
-  if (job.child.exitCode === null && job.child.signalCode === null) job.child.kill(signal);
+async function checkResult(job) {
+  const passed = await job.done;
+  return job.cancelled ? null : passed;
+}
+
+async function stopServer(job) {
+  job.stopping = true;
+  if (job.child.exitCode === null && job.child.signalCode === null) job.child.kill('SIGTERM');
   const timer = setTimeout(() => forceStop(job), stopTimeout_ms);
   try {
     return await job.done;
@@ -191,6 +218,7 @@ async function runProject(directory, scratch, name, index) {
   await mkdir(directory);
   const projectScratch = join(scratch, name);
   await mkdir(projectScratch);
+  if (stopping) return null;
   const origin = `http://127.0.0.1:${4180 + index}`;
   const jobEnv = {
     ...env,
@@ -223,17 +251,23 @@ async function runProject(directory, scratch, name, index) {
   let stopped;
   try {
     await waitForServer(server, origin);
-    const playwright = startPlaywright(join(directory, 'suite.log'), [`--project=${name}`], jobEnv);
-    const first = await Promise.race([playwright.done, server.done.then(() => 'server exited')]);
-    if (first === 'server exited') {
-      playwright.cancelled = true;
-      await stop(playwright, 'SIGINT');
-      throw new Error('Fixture server exited during Playwright');
-    }
-    passed = first;
+    if (stopping && !server.failed) return null;
+    if (server.failed) throw new Error('Fixture server exited before readiness');
+    server.playwright = startPlaywright(
+      join(directory, 'suite.log'),
+      ['--max-failures=1', `--project=${name}`],
+      jobEnv,
+    );
+    passed = await checkResult(server.playwright);
+    if (server.failed) throw new Error('Fixture server exited during Playwright');
+  } catch (error) {
+    if (server.cancelled) return null;
+    failJob(server);
+    throw error;
   } finally {
-    stopped = await stop(server, 'SIGTERM');
+    stopped = await stopServer(server);
   }
+  if (passed && server.cancelled) return null;
   if (!stopped && passed) throw new Error('Fixture server shutdown failed');
   return passed;
 }
@@ -249,8 +283,8 @@ function catCommand(paths) {
 async function runChecks(scope, reportDir, started_ms) {
   const repository = scope === 'repository';
   const parallelFrontend = scope !== 'backend' && linux && !env.PLAYWRIGHT_HEADED;
-  let allPassed = true;
   async function record(name, logPaths, run) {
+    if (stopping) return null;
     const start_ms = performance.now();
     let passed = false;
     try {
@@ -259,7 +293,6 @@ async function runChecks(scope, reportDir, started_ms) {
       console.error(`${name}: ${error.message}`);
     }
     const status = passed === null ? 'BLOCKED' : passed ? 'PASS' : 'FAIL';
-    allPassed &&= status === 'PASS';
     const end_ms = performance.now();
     console.log(
       color(
@@ -269,6 +302,7 @@ async function runChecks(scope, reportDir, started_ms) {
       ),
     );
     if (status === 'FAIL') {
+      cancelChecks();
       const available = logPaths.filter((path) => existsSync(path));
       console.error(`${name} log: ${catCommand(available.length ? available : logPaths)}`);
     }
@@ -276,14 +310,14 @@ async function runChecks(scope, reportDir, started_ms) {
   }
   function suite(name, command, args, options) {
     const logPath = join(reportDir, `${name}.log`);
-    return record(name, [logPath], () => start(logPath, command, args, options).done);
+    return record(name, [logPath], () => checkResult(start(logPath, command, args, options)));
   }
   async function prepareFrontend() {
     for (const script of ['lint', 'check']) {
       const passed = await suite(`frontend-${script}`, 'pnpm', ['run', script], {
         cwd: frontend,
       });
-      if (!parallelFrontend && !passed) return false;
+      if (!passed) return false;
     }
     if (parallelFrontend)
       return suite('frontend-build', 'pnpm', ['run', 'build'], {
@@ -302,39 +336,47 @@ async function runChecks(scope, reportDir, started_ms) {
       role: 'frontend-unit',
     });
   }
-  if (repository)
-    await suite('tooling-demo', node, ['--test', 'scripts/booking-review-demo/demo.test.mjs'], {
+  if (
+    repository &&
+    !(await suite('tooling-demo', node, ['--test', 'scripts/booking-review-demo/demo.test.mjs'], {
       cwd: root,
-    });
+    }))
+  )
+    return false;
   const backendBuild =
     scope !== 'frontend' && suite('backend-build', 'pnpm', ['run', 'build'], { cwd: backend });
   if (scope === 'backend') {
     if (await backendBuild) await backendCoverage();
-    return allPassed;
+    return !stopping;
   }
 
   // The formatter can rewrite the manifest and fixture sources read by the next phases.
-  const formatted = await suite('frontend-format', 'pnpm', ['run', 'format'], { cwd: frontend });
+  if (!(await suite('frontend-format', 'pnpm', ['run', 'format'], { cwd: frontend }))) {
+    await backendBuild;
+    return false;
+  }
   if (!parallelFrontend) {
     // Standalone Playwright's fixture checks itself and builds the frontend.
-    if (formatted && (await prepareFrontend()) && (await frontendCoverage())) {
+    if ((await prepareFrontend()) && (await frontendCoverage())) {
       const logPath = join(reportDir, 'frontend-e2e.log');
       const jobEnv = { ...env };
       delete jobEnv.PLAYWRIGHT_RUN_DIR;
-      await record('frontend-e2e', [logPath], () => startPlaywright(logPath, [], jobEnv).done);
+      await record('frontend-e2e', [logPath], () =>
+        checkResult(startPlaywright(logPath, ['--max-failures=1'], jobEnv)),
+      );
     }
-    return allPassed;
+    return !stopping;
   }
 
-  const setup = [prepareFrontend()];
-  setup.push(
+  const setup = [
+    prepareFrontend(),
     suite(
       'fixture-check',
       node,
       ['--experimental-strip-types', '--test', 'e2e/fixtures/adminHttpBackend.check.ts'],
       { cwd: frontend },
     ),
-  );
+  ];
   if (repository)
     setup.push(
       suite('tooling-strapi', node, ['--test', 'scripts/strapi-versions.test.mjs'], { cwd: root }),
@@ -343,12 +385,15 @@ async function runChecks(scope, reportDir, started_ms) {
       }),
       backendBuild,
     );
-  const [built, checked] = await Promise.all(setup);
+  await Promise.all(setup);
+  if (stopping) return false;
 
   const { projectDevices } = await import('../frontend/playwright.projects.mjs');
   const projects = Object.keys(projectDevices);
-  const scratch = built && checked && (await mkdtemp(join(tmpdir(), 'full-suite-')));
-  const coverage = repository ? backendCoverage().then(frontendCoverage) : frontendCoverage();
+  const scratch = await mkdtemp(join(tmpdir(), 'full-suite-'));
+  const coverage = repository
+    ? backendCoverage().then((passed) => passed && frontendCoverage())
+    : frontendCoverage();
   // Both lanes draw from the same queue; the second lane cannot compete with coverage.
   const pending = [
     ...projects.filter((name) => name === 'firefox'),
@@ -356,9 +401,9 @@ async function runChecks(scope, reportDir, started_ms) {
   ].values();
   async function runProjectLane() {
     for (const name of pending) {
+      if (stopping) break;
       const directory = join(reportDir, name);
       await record(name, [join(directory, 'suite.log'), join(directory, 'server.log')], () => {
-        if (!built || !checked) return null;
         console.log(color('START', `START ${name}`));
         return runProject(directory, scratch, name, projects.indexOf(name));
       });
@@ -367,9 +412,9 @@ async function runChecks(scope, reportDir, started_ms) {
   try {
     await Promise.all([runProjectLane(), coverage.then(runProjectLane)]);
   } finally {
-    if (scratch) await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
   }
-  return allPassed;
+  return !stopping;
 }
 
 async function main(scope, args) {
@@ -395,7 +440,7 @@ async function main(scope, args) {
   } catch (error) {
     console.error(error.message);
   } finally {
-    clearTimeout(interruptTimer);
+    clearTimeout(stopTimer);
     for (const signal of Object.keys(interruptExitCodes)) process.off(signal, interrupt);
   }
   console.log(`Elapsed: ${((performance.now() - started_ms) / 1000).toFixed(1)} s`);

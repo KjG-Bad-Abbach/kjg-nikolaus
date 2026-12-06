@@ -11,8 +11,8 @@
     "strapi": "strapi",
     "strapi:check": "node ../scripts/check-strapi-versions.mjs",
     "strapi:codemods": "bash ../scripts/apply-strapi-codemods.sh",
-    "test": "vitest run --coverage",
-    "test:watch": "vitest",
+    "test": "vitest run --bail=1 --coverage",
+    "test:watch": "vitest --bail=1",
     "ci": "node ../scripts/test-full.mjs backend"
   },
   "dependencies": {
