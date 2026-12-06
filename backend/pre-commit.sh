@@ -3,4 +3,6 @@ set -Eeuo pipefail
 
 repositoryRoot="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+pnpm --dir "$repositoryRoot/backend" install --frozen-lockfile --offline --ignore-scripts --ignore-pnpmfile
+
 exec node "$repositoryRoot/scripts/test-full.mjs" backend
