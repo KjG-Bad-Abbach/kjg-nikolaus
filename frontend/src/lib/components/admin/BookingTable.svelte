@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import BookingFilterGroup from './BookingFilterGroup.svelte';
   import StatusBadge from './StatusBadge.svelte';
+  import { formatConfirmationHint } from './confirmationHint';
   import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
@@ -196,7 +197,7 @@
 )}
   <th
     class={[
-      'h-px p-0 text-left align-top text-xs font-medium tracking-wider uppercase',
+      'h-full p-0 text-left align-top text-xs font-medium tracking-wider uppercase',
       phaseClasses[phase],
     ]}
     scope="col"
@@ -208,33 +209,42 @@
         : 'descending'
       : undefined}
   >
-    <!-- A definite cell height lets the wrapper fill the row without fixing its height. -->
-    <div class="flex h-full flex-col justify-between">
-      <button
-        type="button"
-        class="flex w-full cursor-pointer flex-col items-start gap-1 px-6 py-3 text-left hover:brightness-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-        onclick={() => toggleSort(column)}
-        data-testid="sort-{column}"
-      >
-        <span class="flex items-start gap-1">
-          <span>{label}</span>
-          {#if primarySort.column === column}
-            <span aria-hidden="true">{primarySort.direction === 'asc' ? '↑' : '↓'}</span>
-          {:else}
-            <span aria-hidden="true">↕</span>
-          {/if}
-        </span>
-        {#if phaseCues[phase]}
-          <span class="text-xs font-normal tracking-normal normal-case">{phaseCues[phase]}</span>
-        {/if}
-      </button>
-      <div
-        class={[
-          'mx-3 mb-3 rounded-md text-sm font-normal tracking-normal text-gray-800 normal-case',
-          column !== 'name' && column !== 'email' && 'border border-gray-200 bg-white/60 p-2',
-        ]}
-      >
-        {@render filter()}
+    <!-- Inner layout rows keep both controls in the cell's intrinsic height and preserve tab order. -->
+    <div class="table h-full w-full" role="none">
+      <div class="table-row h-full">
+        <div class="table-cell align-top">
+          <button
+            type="button"
+            class="flex w-full cursor-pointer flex-col items-start gap-1 px-6 py-3 text-left hover:brightness-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
+            onclick={() => toggleSort(column)}
+            data-testid="sort-{column}"
+          >
+            <span class="flex items-start gap-1">
+              <span>{label}</span>
+              {#if primarySort.column === column}
+                <span aria-hidden="true">{primarySort.direction === 'asc' ? '↑' : '↓'}</span>
+              {:else}
+                <span aria-hidden="true">↕</span>
+              {/if}
+            </span>
+            {#if phaseCues[phase]}
+              <span class="text-xs font-normal tracking-normal normal-case">{phaseCues[phase]}</span
+              >
+            {/if}
+          </button>
+        </div>
+      </div>
+      <div class="table-row">
+        <div class="table-cell align-bottom">
+          <div
+            class={[
+              'mx-3 mb-3 rounded-md text-sm font-normal tracking-normal text-gray-800 normal-case',
+              column !== 'name' && column !== 'email' && 'border border-gray-200 bg-white/60 p-2',
+            ]}
+          >
+            {@render filter()}
+          </div>
+        </div>
       </div>
     </div>
   </th>
@@ -300,7 +310,8 @@
   </div>
   <!-- Contain the absolutely positioned screen-reader labels in the table scroller. -->
   <div class="relative overflow-x-auto">
-    <table class="min-w-full divide-y divide-gray-200">
+    <!-- A definite table height lets the inner layout tables fill their cells without capping row heights. -->
+    <table class="h-px min-w-full divide-y divide-gray-200">
       <thead class="bg-gray-50">
         <tr>
           {#snippet addressFilter()}
@@ -385,6 +396,13 @@
           {@render columnHeader('Gesamtstatus', 'normal', 'status', overallFilter)}
           {@render columnHeader('Zugewiesener Zeitslot', 'normal', 'assignment', assignmentFilter)}
           {@render columnHeader('Versandstatus', 'normal', 'delivery', deliveryFilter)}
+          <th
+            class="px-6 py-3 text-left align-top text-xs font-medium tracking-wider text-gray-700 uppercase"
+            scope="col"
+            data-phase="normal"
+          >
+            Bestätigungshinweis
+          </th>
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-200 bg-white">
@@ -471,6 +489,14 @@
               {:else}
                 <span class="text-gray-400" data-testid="not-confirmed">Nicht versendet</span>
               {/if}
+            </td>
+            <td
+              class="max-w-xs min-w-48 px-6 py-4 text-sm wrap-anywhere whitespace-pre-wrap text-gray-700"
+              data-phase="normal"
+            >
+              <span class="cursor-text" data-selectable-value>
+                {formatConfirmationHint(booking.confirmation?.additional_hint_text)}
+              </span>
             </td>
           </tr>
         {/each}

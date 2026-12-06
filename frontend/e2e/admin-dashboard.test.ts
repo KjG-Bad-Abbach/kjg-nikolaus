@@ -496,6 +496,7 @@ test('overview loads all paginated documents and nested relations through privat
     'Gesamtstatus',
     'Zugewiesener Zeitslot',
     'Versandstatus',
+    'Bestätigungshinweis',
   ];
   const headers = page.getByRole('columnheader');
   await expect(headers).toHaveCount(columnNames.length);

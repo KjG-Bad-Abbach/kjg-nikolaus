@@ -16,6 +16,7 @@
   } from '$lib/utils/bookingPlanning';
   import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import { trim } from '$lib/utils/string';
+  import { formatConfirmationHint } from './confirmationHint';
 
   interface Props {
     booking: AdminBooking | undefined;
@@ -161,6 +162,12 @@
         {@render detailField('Telefon', booking.contact_person?.phone_number)}
         {@render detailField('Adresse', formatBookingAddress(booking.location))}
         {@render detailField('Geschenkablage', booking.present_location)}
+        <div>
+          <dt class="font-semibold">Bestätigungshinweis</dt>
+          <dd class="wrap-anywhere whitespace-pre-wrap">
+            {formatConfirmationHint(confirmation?.additional_hint_text)}
+          </dd>
+        </div>
       </dl>
       <h3 class="mt-4 font-semibold text-gray-900">Kinder</h3>
       {#each booking.children as child, index (index)}

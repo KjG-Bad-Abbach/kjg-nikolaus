@@ -491,6 +491,31 @@ async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>
 }
 
 describe('AssignmentPage', () => {
+  it('AssignmentPage_Details_Expect_ReadOnlySavedConfirmationHint', async () => {
+    // Arrange
+    const hint = 'Use the side entrance';
+    const booking = {
+      ...requestData.bookings[0],
+      confirmation: {
+        id: 'confirmation',
+        assigned_time_slot: slot,
+        confirmation_sent: true,
+        additional_hint_text: hint,
+      },
+    };
+    render(AssignmentPage, { data: { ...requestData, bookings: [booking] } });
+
+    // Act
+    const details = await openBookingDetails('Alex Family', 0);
+
+    // Assert
+    const hintLabel = details.getByText('Bestätigungshinweis', { exact: true });
+    await expect.element(hintLabel).toBeVisible();
+    const hintValue = page.elementLocator(hintLabel.element().nextElementSibling!);
+    await expect.element(hintValue).toBeVisible();
+    expect(hintValue.element().textContent?.trim()).toBe(hint);
+  });
+
   it('AssignmentPage_OverlapRetryAfterOtherAcknowledgment_Expect_CurrentInventoryReevaluationWithoutStaleApproval', async () => {
     // Arrange
     const data = overlapData('team');

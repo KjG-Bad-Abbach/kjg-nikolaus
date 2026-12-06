@@ -269,6 +269,7 @@ describe('BookingTable', () => {
         'Gesamtstatus',
         'Zugewiesener Zeitslot',
         'Versandstatus',
+        'Bestätigungshinweis',
       ];
       let screen: ReturnType<typeof render> | undefined;
       try {
@@ -705,9 +706,12 @@ describe('BookingTable', () => {
     const nameSort = page.getByTestId('sort-name').element().getBoundingClientRect();
     const overallSort = page.getByTestId('sort-status').element().getBoundingClientRect();
     const smallGroup = page.getByRole('group', { name: 'Versandstatus', exact: true });
+    const notSent = smallGroup.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
 
     // Act
-    const scrollRegion = page.getByRole('table').element().parentElement!;
+    const table = page.getByRole('table').element() as HTMLTableElement;
+    const scrollRegion = table.parentElement!;
+    const headerBox = table.tHead!.getBoundingClientRect();
     const searchBox = search.element().getBoundingClientRect();
     const addressBox = address.element().getBoundingClientRect();
     const planningBox = planning.element().getBoundingClientRect();
@@ -716,6 +720,9 @@ describe('BookingTable', () => {
     // Assert
     expect(scrollRegion.scrollWidth).toBeGreaterThan(scrollRegion.clientWidth);
     expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth);
+    for (const box of [searchBox, addressBox, planningBox, deliveryBox]) {
+      expect(box.bottom).toBeLessThanOrEqual(headerBox.bottom);
+    }
     expect(addressSort.top).toBe(nameSort.top);
     expect(nameSort.top).toBe(overallSort.top);
     expect(searchBox.bottom).toBeGreaterThan(planningBox.bottom);
@@ -724,6 +731,11 @@ describe('BookingTable', () => {
     expect(deliveryBox.height).toBeLessThan(planningBox.height);
     expect(getComputedStyle(search.element()).backgroundColor).toBe('rgb(255, 255, 255)');
     expect(searchBox.left).toBeGreaterThan(nameSort.left);
+    // Act
+    await notSent.click();
+
+    // Assert
+    await expect.element(notSent).not.toBeChecked();
   });
 
   it('BookingTable_ClosedPhaseSearchFocus_Expect_OutlineInsideWhiteInput', async () => {

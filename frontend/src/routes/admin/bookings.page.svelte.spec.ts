@@ -114,6 +114,7 @@ describe('AdminPage bookings', () => {
       confirmation: {
         ...complete.confirmation!,
         confirmation_sent: false,
+        additional_hint_text: 'Use the side entrance',
         assigned_team: team,
         assigned_time_slot_overwrite: '2099-12-01T00:40:00Z',
       },
@@ -185,6 +186,7 @@ describe('AdminPage bookings', () => {
       ['Telefon', '123456789'],
       ['Adresse', 'Main Street 1, 93077 Bad Abbach'],
       ['Geschenkablage', 'Hallway'],
+      ['Bestätigungshinweis', 'Use the side entrance'],
       ['Name', 'Child'],
       ['Erkennungsmerkmal', 'Blue scarf'],
       ['Ansprache', 'Very helpful'],
@@ -216,6 +218,86 @@ describe('AdminPage bookings', () => {
       .element(page.getByRole('columnheader', { name: 'E-Mail' }))
       .toHaveAttribute('aria-sort', 'descending');
   });
+
+  it.each([
+    {
+      state: 'SentBeforeDeadline',
+      sent: true,
+      hint: 'Use the <em>side entrance</em>',
+      expected: 'Use the <em>side entrance</em>',
+    },
+    {
+      state: 'SentAfterDeadline',
+      sent: true,
+      hint: 'Use the side entrance',
+      expected: 'Use the side entrance',
+      deadlinesElapsed: true,
+    },
+    {
+      state: 'UnsentAfterDeadline',
+      sent: false,
+      hint: 'Ring twice',
+      expected: 'Ring twice',
+      deadlinesElapsed: true,
+    },
+    { state: 'MissingConfirmation', noConfirmation: true, expected: '—' },
+    { state: 'MissingHint', hint: undefined, expected: '—' },
+    { state: 'NullHint', hint: null, expected: '—' },
+    { state: 'EmptyHint', hint: '', expected: '—' },
+    { state: 'WhitespaceHint', hint: ' \n\t ', expected: '—' },
+  ])(
+    'AdminPage_SavedConfirmationHint_Expect_VisibleInOverviewAndDetails ($state)',
+    async ({ sent = false, hint, expected, deadlinesElapsed, noConfirmation }) => {
+      // Arrange
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T00:00:00Z'));
+      const booking = {
+        ...complete,
+        confirmation: noConfirmation
+          ? undefined
+          : {
+              ...complete.confirmation!,
+              confirmation_sent: sent,
+              additional_hint_text: hint,
+            },
+      };
+      render(AdminPage, {
+        data: {
+          ...requestData,
+          bookings: [booking],
+          config: deadlinesElapsed
+            ? {
+                ...config,
+                route_planning_deadline: '2020-12-01T00:30:00Z',
+                final_deadline: '2020-12-01T01:00:00Z',
+              }
+            : config,
+        },
+      });
+
+      // Act
+      const headers = page.getByRole('columnheader').elements();
+      const deliveryHeader = page.getByRole('columnheader', { name: 'Versandstatus' }).element();
+      const hintColumnIndex = headers.indexOf(deliveryHeader) + 1;
+      const cell = page.getByTestId('booking-row').getByRole('cell').nth(hintColumnIndex);
+
+      // Assert
+      await expect
+        .element(page.getByRole('columnheader').nth(hintColumnIndex))
+        .toHaveTextContent(/^Bestätigungshinweis$/);
+      await expect.element(cell.getByText(expected, { exact: true })).toBeVisible();
+
+      // Act
+      await page.getByRole('button', { name: 'Details: Alex Complete' }).click();
+
+      // Assert
+      const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
+      const hintLabel = dialog.getByText('Bestätigungshinweis', { exact: true });
+      await expect.element(hintLabel).toBeVisible();
+      const hintValue = page.elementLocator(hintLabel.element().nextElementSibling!);
+      await expect.element(hintValue).toBeVisible();
+      expect(hintValue.element().textContent?.trim()).toBe(expected);
+    },
+  );
 
   it('AdminPage_UnscheduledBookingWithEmptyDetails_Expect_ReadOnlyFallbacks', async () => {
     // Arrange

@@ -197,6 +197,7 @@ Completion labels prove only complete required data, assigned slots or recorded 
 Admin navigation, status labels, warnings and recovery instructions use German.
 Names, account identities, saved customizations, configured previews and native diagnostics retain their original content.
 The `Versandstatus` column reports the persisted sent flag, not family acceptance or email receipt.
+Next to it, `Bestätigungshinweis` shows the saved confirmation email hint as read-only plain text, regardless of sent status or deadlines.
 
 ## Both admin pages share booking details without sharing edit state
 
@@ -206,6 +207,8 @@ Closing returns focus to the row's `Details` button, or to the booking overview 
 
 Both pages render `BookingDetailsContent` inside `ConfirmDialog`, which owns the native dialog lifecycle.
 The shared content formats saved appointments, time conflicts and family information in the browser's time zone where applicable.
+Both popups show the same `Bestätigungshinweis`, separately from the family's `Weitere Hinweise`.
+The column and both popups show `—` when no hint is saved or the hint is blank.
 The overview injects a link to the assignment page instead of edit controls.
 Opening, inspecting, or closing overview details does not request more data; links load their destinations only when followed.
 The assignment page supplies its own scheduling controls and pending feedback, manages approval and focus, and passes acknowledged booking updates into the open details.
