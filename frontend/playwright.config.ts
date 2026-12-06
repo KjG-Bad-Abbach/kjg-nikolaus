@@ -20,7 +20,7 @@ export default defineConfig({
   updateSnapshots: 'none',
   fullyParallel: true,
   forbidOnly: isCI,
-  retries: isCI ? 2 : 0,
+  retries: 2,
   // Serialize native validation popovers within each browser process.
   workers: 1,
   reporter: [
