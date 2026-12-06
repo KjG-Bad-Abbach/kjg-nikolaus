@@ -24,6 +24,12 @@ Complete these steps before opening bookings:
 3. Set both `route_planning_deadline` and `final_deadline` in Config.
    Booking creation and editing remain closed while either deadline is unset; startup warnings identify the missing setup.
 4. Review Config and the email templates, configure the [SMTP settings](backend/config/plugins.ts), and [create this season's time slots](#-create-the-time-slots).
+   Set `SMTP_DEFAULT_FROM` and `SMTP_DEFAULT_REPLY_TO` in your root `.env` for Compose (see [`.env.example`](.env.example)) or in the standalone backend environment.
+   To copy outgoing emails, also set `SMTP_DEFAULT_CC` and/or `SMTP_DEFAULT_BCC` there.
+   Enter one or more comma-separated email addresses per setting, or leave it blank to disable those copies.
+   Recreate the Compose backend container or restart the standalone backend to apply changes.
+   CC addresses are visible to other recipients; BCC addresses are hidden from the message headers.
+   Use only trusted mailboxes: copies can contain private information and account or booking links.
 5. Test booking creation, verification email delivery, and booking reload before sharing the booking site.
    For the development stack, inspect email in Mailhog at <http://localhost:8025>.
 

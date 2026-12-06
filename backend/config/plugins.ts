@@ -34,6 +34,8 @@ export default ({ env }) => ({
       },
       settings: {
         defaultFrom: env("SMTP_DEFAULT_FROM"),
+        defaultCc: env("SMTP_DEFAULT_CC", "").trim(),
+        defaultBcc: env("SMTP_DEFAULT_BCC", "").trim(),
         defaultReplyTo: env("SMTP_DEFAULT_REPLY_TO"),
       },
     },

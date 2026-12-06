@@ -176,6 +176,7 @@ function createHarness() {
   const warn = vi.fn();
   const configService = createConfigService({ strapi: {} as Core.Strapi });
   const strapi = {
+    config: { get: (_key: string, fallback: unknown) => fallback },
     documents: Object.assign(
       (uid: string) =>
         uid === "api::config.config" ? configs : timeSlots,
