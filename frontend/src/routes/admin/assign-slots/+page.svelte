@@ -6,6 +6,7 @@
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import { deserialize } from '$app/forms';
   import { beforeNavigate } from '$app/navigation';
   import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
@@ -21,9 +22,7 @@
   import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
   import {
     canAssignToSlot,
-    describeTeamRemoval,
     formatPlanningAppointment,
-    formatPlanningSlot,
     getSavedSlotAssignments,
     getSavedTeamRoutes,
     getTeamRouteCounts,
@@ -103,6 +102,10 @@
     open: false,
     bookingId: null,
   });
+  const isRemovingVisit = $derived(
+    confirmDialogState.bookingId !== null &&
+      schedulingInputs.get(confirmDialogState.bookingId)?.patch.assigned_time_slot === null,
+  );
 
   const saveError =
     'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
@@ -475,40 +478,65 @@
     const name = getBookingName(booking);
     const email = booking.contact_person.email || 'Keine E-Mail';
 
-    const warnings: string[] = [];
+    const sections = [`Name: ${name}\nE-Mail: ${email}`, describeChange(booking, patch)];
     const timeSlotId = patch.assigned_time_slot;
     if (timeSlotId && isOutsidePreferences(booking, timeSlotId)) {
-      const slot = data.timeSlots.find((slot) => slot.documentId === timeSlotId)!;
-      warnings.push(
-        `Der Zeitslot ${formatPlanningSlot(slot, new Intl.DateTimeFormat().resolvedOptions().timeZone)} liegt außerhalb der gewählten Wunschzeiten. Möchtest du diese Ausnahme zuweisen?`,
-      );
+      sections.push('Dieser Zeitslot liegt außerhalb der gewählten Wunschzeiten.');
     }
-    warnings.push(...assignmentWarnings(booking, patch, input.sourceSlotId));
+    sections.push(...assignmentWarnings(booking, patch, input.sourceSlotId));
     if (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) {
-      warnings.push(confirmationChangeWarning);
+      sections.push(confirmationChangeWarning);
     }
-    warnings.push(describeChange(booking, patch));
-    return `Name: ${name}\nE-Mail: ${email}\n\n${warnings.join('\n\n')}\n\nMöchtest du fortfahren?`;
+    if (!isRemovingVisit) sections.push('Möchtest du fortfahren?');
+    return sections.filter(Boolean).join('\n\n');
+  }
+
+  function formatChangeTeam(team: DailyTeam | null | undefined): string {
+    return team ? `${team.name} (${formatAdminCalendarDate(team.date)})` : 'Nicht zugewiesen';
+  }
+
+  function formatChangeVisit(booking: AdminBooking, timeZone: string): string {
+    return getPlanningAppointment(booking) === undefined
+      ? 'Nicht zugewiesen'
+      : formatPlanningAppointment(booking, timeZone);
   }
 
   function describeChange(booking: AdminBooking, patch: AssignmentPatch): string {
     const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
     const candidate = planningCandidate(booking, patch, data.timeSlots, teams ?? []);
-    const retained =
-      patch.assigned_team !== null &&
-      booking.confirmation?.confirmation_sent &&
-      getPlanningAppointment(booking) !== undefined &&
-      candidate.confirmation?.assigned_time_slot &&
-      ('assigned_time_slot' in patch || 'assigned_team' in patch);
-    const original = booking.confirmation?.assigned_time_slot;
-    const nextSlot = candidate.confirmation?.assigned_time_slot;
-    const references =
-      'assigned_time_slot' in patch
-        ? `\nBisheriger Zeitslot: ${original ? formatPlanningSlot(original, timeZone) : 'Nicht zugewiesen'}\nZeitslot danach: ${nextSlot ? formatPlanningSlot(nextSlot, timeZone) : 'Nicht zugewiesen'}`
-        : '';
-    const team = candidate.confirmation?.assigned_team;
-    const removal = patch.assigned_team === null ? `\n${describeTeamRemoval(booking)}` : '';
-    return `Bisher: ${formatPlanningAppointment(booking, timeZone)}\nDanach: ${formatPlanningAppointment(candidate, timeZone)}${references}\nTeam danach: ${team ? `${team.name} (${formatAdminCalendarDate(team.date)})` : 'Nicht zugewiesen'}${retained ? '\nDer vollständige bisherige Termin bleibt erhalten.' : ''}${removal}`;
+    const lines: string[] = [];
+    const beforeInstant = getPlanningAppointment(booking);
+    const afterInstant = getPlanningAppointment(candidate);
+    const beforeVisit = formatChangeVisit(booking, timeZone);
+    const afterVisit = formatChangeVisit(candidate, timeZone);
+    if (beforeVisit !== afterVisit) {
+      lines.push(`Besuchstermin: ${beforeVisit} → ${afterVisit}`);
+    } else if (
+      isAppointmentTimestamp(beforeInstant) &&
+      isAppointmentTimestamp(afterInstant) &&
+      Date.parse(beforeInstant) !== Date.parse(afterInstant)
+    ) {
+      lines.push('Der genaue Besuchstermin ändert sich; die angezeigte Uhrzeit bleibt gleich.');
+    }
+
+    const beforeTeam = booking.confirmation?.assigned_team;
+    const afterTeam = candidate.confirmation?.assigned_team;
+    if (beforeTeam?.documentId !== afterTeam?.documentId) {
+      lines.push(`Team: ${formatChangeTeam(beforeTeam)} → ${formatChangeTeam(afterTeam)}`);
+    }
+
+    const beforeSlotId = booking.confirmation?.assigned_time_slot?.documentId;
+    const afterSlotId = candidate.confirmation?.assigned_time_slot?.documentId;
+    if (beforeSlotId !== afterSlotId) {
+      if (beforeSlotId && afterSlotId) {
+        lines.push('Der Besuch wird einem anderen Zeitslot zugewiesen.');
+      } else if (beforeSlotId) {
+        lines.push('Der bisherige Zeitslot wird freigegeben.');
+      } else if (beforeVisit === afterVisit) {
+        lines.push('Ein Zeitslot wird zugewiesen.');
+      }
+    }
+    return lines.join('\n');
   }
 
   async function refreshRemoval(bookingId: string, input: AssignmentInput): Promise<void> {
@@ -932,9 +960,9 @@
 
 <ConfirmDialog
   open={confirmDialogState.open}
-  title="Bestätigung erforderlich"
+  title={isRemovingVisit ? 'Besuchstermin entfernen?' : 'Bestätigung erforderlich'}
   message={getConfirmMessage()}
-  confirmText="Ja, fortfahren"
+  confirmText={isRemovingVisit ? 'Besuchstermin entfernen' : 'Ja, fortfahren'}
   cancelText="Abbrechen"
   onConfirm={handleConfirmProceed}
   onCancel={handleConfirmCancel}
