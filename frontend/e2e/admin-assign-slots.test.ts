@@ -401,20 +401,45 @@ adminTest.describe('Persistent assignment', () => {
       for (const previousTabStop of [copy, close, region]) {
         await page.keyboard.press('Shift+Tab');
         await expect(previousTabStop).toBeFocused();
+        if (previousTabStop === close) await expect(close).toBeInViewport();
       }
 
       // Assert
       await expect(chooser).not.toBeInViewport();
-      const beforeHome_px = await panel.evaluate((element) => element.scrollTop);
+      expect(await panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 
       // Act
       await page.keyboard.press('Home');
 
       // Assert
-      await expect
-        .poll(() => panel.evaluate((element) => element.scrollTop))
-        .toBeLessThan(beforeHome_px);
+      await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBe(0);
       await expect(region).toBeFocused();
+      await expect(
+        dialog.getByRole('heading', { name: 'Buchungsdetails: Ada Alpha' }),
+      ).toBeInViewport();
+
+      // Act
+      // Home reveals the heading, but the chooser is below the fold at this viewport.
+      const time = dialog.getByLabel('Geplante Uhrzeit: Ada Alpha', { exact: true });
+      await page.keyboard.press('Shift+Tab');
+
+      // Assert
+      await expect(time).toBeFocused();
+
+      // Act
+      // The native time input can consume several tabs, even when its host does not match :focus.
+      const maxReverseTabs = 4;
+      for (
+        let tab = 0;
+        tab < maxReverseTabs &&
+        (await time.evaluate((element) => element === document.activeElement));
+        tab++
+      ) {
+        await page.keyboard.press('Shift+Tab');
+      }
+
+      // Assert
+      await expect(chooser).toBeFocused();
       await expect(chooser).toBeInViewport();
 
       // Act
