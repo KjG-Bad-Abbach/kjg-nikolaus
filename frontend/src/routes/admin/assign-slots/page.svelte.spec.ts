@@ -7980,14 +7980,31 @@ describe('AssignmentPage', () => {
         await expect.element(previousTabStop).toHaveFocus();
       }
       await expect.element(chooser).not.toBeInViewport();
-      const beforeHome_px = panel.scrollTop;
+      expect(panel.scrollTop).toBeGreaterThan(0);
 
       // Act
       await userEvent.keyboard('{Home}');
 
       // Assert
-      await expect.poll(() => panel.scrollTop).toBeLessThan(beforeHome_px);
+      await expect.poll(() => panel.scrollTop).toBe(0);
       await expect.element(region).toHaveFocus();
+      await expect
+        .element(dialog.getByRole('heading', { name: 'Buchungsdetails: Alex Family', exact: true }))
+        .toBeInViewport();
+
+      // Act & Assert
+      const time = dialog.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true });
+      const team = dialog.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
+      await expect.element(team).toBeDisabled();
+      await userEvent.tab({ shift: true });
+      await expect.element(time).toHaveFocus();
+
+      // Chromium can tab through the native time input's hour, minute, and AM/PM fields.
+      const maxReverseTabs = 4;
+      for (let tab = 0; tab < maxReverseTabs && document.activeElement === time.element(); tab++) {
+        await userEvent.tab({ shift: true });
+      }
+      await expect.element(chooser).toHaveFocus();
       await expect.element(chooser).toBeInViewport();
 
       // Act
