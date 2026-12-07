@@ -713,7 +713,7 @@ describe('EmailCustomizer', () => {
       ).toBeInTheDocument();
     });
 
-    it('EmailCustomizer_HintField_Expect_NewlineHelperText', () => {
+    it('EmailCustomizer_HintField_Expect_NoTechnicalNewlineHelperText', async () => {
       // Arrange
       // Act
       renderCustomizer({
@@ -721,7 +721,9 @@ describe('EmailCustomizer', () => {
       });
 
       // Assert
-      expect(page.getByText(/Zeilenumbrüche werden in der E-Mail als/)).toBeInTheDocument();
+      await expect
+        .element(page.getByText(/Zeilenumbrüche werden in der E-Mail als/))
+        .not.toBeInTheDocument();
     });
   });
 

@@ -148,6 +148,7 @@
     {#if failed || unfinished}
       <button
         type="button"
+        class="cursor-pointer text-xs text-blue-700 underline hover:text-blue-900"
         onpointerdown={(event) => {
           // Restoring must not complete the focused input through blur before the click.
           event.preventDefault();
@@ -261,9 +262,6 @@
                 class="w-full resize-none rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
               ></textarea>
               {@render fieldActions(booking.documentId, 'additional_hint_text')}
-              <p data-testid="additional-hint-helper" class="mt-1 text-xs text-gray-500">
-                Zeilenumbrüche werden in der E-Mail als &lt;br /&gt; dargestellt
-              </p>
             </div>
           </div>
         </div>

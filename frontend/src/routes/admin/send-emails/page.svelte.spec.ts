@@ -1,4 +1,4 @@
-import { cdp, page } from 'vitest/browser';
+import { cdp, page, type Locator } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
@@ -134,13 +134,14 @@ async function openPreview(): Promise<void> {
   await next.click();
 }
 
-async function openSendConfirmation(): Promise<void> {
+async function openSendConfirmation(): Promise<Locator> {
   await openPreview();
   const next = page.getByRole('button', { name: 'Weiter', exact: true });
   await expect.element(page.getByTestId('email-preview-text')).toHaveTextContent('Canonical body');
   await expect.element(next).toBeEnabled();
   await next.click();
-  await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
+  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+  return page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
 }
 
 function previewed(): Response {
@@ -465,7 +466,7 @@ describe('customization autosave action integration', () => {
         .toBeDisabled();
       await expect.element(page.getByTestId('email-preview-text')).not.toBeInTheDocument();
       await expect
-        .element(page.getByRole('button', { name: 'Jetzt versenden', exact: true }))
+        .element(page.getByRole('button', { name: 'E-Mails versenden', exact: true }))
         .not.toBeInTheDocument();
       expect(fetch).not.toHaveBeenCalled();
 
@@ -503,7 +504,9 @@ describe('customization autosave action integration', () => {
     // Act
     render(SendEmailsPage, { data: { ...structuredClone(data), bookingFocusError } });
     // Assert
-    await expect.element(page.getByRole('status')).toHaveTextContent(bookingFocusError);
+    await expect
+      .element(page.getByRole('status').filter({ hasText: bookingFocusError }))
+      .toBeVisible();
     expect(page.getByRole('checkbox', { checked: true }).elements()).toHaveLength(0);
     await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
     expect(fetch).not.toHaveBeenCalled();
@@ -1074,9 +1077,9 @@ describe('send emails callback', () => {
     });
     const send = vi.fn().mockResolvedValueOnce(sent(false)).mockResolvedValueOnce(sent(true));
     mockSend(send);
-    await openSendConfirmation();
+    const dialog = await openSendConfirmation();
     // Act
-    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+    await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
     // Assert
     await expect.element(page.getByRole('heading', { name: 'Versand-Ergebnisse' })).toBeVisible();
     await expect.element(page.getByText('No time slot assigned', { exact: false })).toBeVisible();
@@ -1338,8 +1341,8 @@ describe('sent status reconciliation callback', () => {
           );
         throw new Error('Unexpected request');
       });
-      await openSendConfirmation();
-      await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+      const dialog = await openSendConfirmation();
+      await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
       await expect
         .element(page.getByText('Zustellung ungewiss', { exact: true }).first())
         .toBeVisible();

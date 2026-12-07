@@ -6,7 +6,10 @@ import type { BeforeNavigate } from '@sveltejs/kit';
 import { render } from 'vitest-browser-svelte';
 import EmailWizard from './EmailWizard.svelte';
 import type { AdminBooking, DailyTeam } from '$lib/types/admin';
-import type { CustomizationFieldEdits } from '$lib/utils/customizationDrafts';
+import {
+  readCustomizationDrafts,
+  type CustomizationFieldEdits,
+} from '$lib/utils/customizationDrafts';
 import { createAutoSave } from '$lib/utils/autoSave.svelte';
 import { UNCERTAIN_DELIVERY_MESSAGE } from '$lib/utils/emailDelivery';
 import {
@@ -171,6 +174,14 @@ function nextButton() {
   return page.getByRole('button', { name: 'Weiter', exact: true });
 }
 
+function initialSendButton(): Locator {
+  return page.getByRole('button', { name: 'E-Mails versenden', exact: true });
+}
+
+function sendConfirmationDialog(): Locator {
+  return page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
+}
+
 async function completeInput(
   input: ReturnType<typeof page.getByTestId>,
   value: string,
@@ -217,8 +228,10 @@ async function openConfirmation(indexes: number[]): Promise<void> {
 }
 
 async function confirmSend(): Promise<void> {
-  await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+  await initialSendButton().click();
+  await sendConfirmationDialog()
+    .getByRole('button', { name: 'E-Mails versenden', exact: true })
+    .click();
 }
 
 function deferred<T>() {
@@ -1425,6 +1438,14 @@ describe('EmailWizard.svelte', () => {
         [firstEdit.field]: firstEdit.saved,
       });
       expect(onPreviewEmail).not.toHaveBeenCalled();
+      const guidance = page.getByRole('status').filter({
+        hasText: 'Die Vorschau ist erst verfügbar, wenn die Änderungen gespeichert sind.',
+      });
+      await expect
+        .element(guidance)
+        .toHaveTextContent(
+          'Prüfe die markierten Felder oder stelle die gespeicherten Werte wieder her.',
+        );
       await expect.element(unfinishedInput).toHaveValue(unfinishedEdit.value);
       if (clearsSlot) await expect.element(unfinishedInput).toBeDisabled();
       else await expect.element(unfinishedInput).toBeEnabled();
@@ -1442,6 +1463,7 @@ describe('EmailWizard.svelte', () => {
 
       // Assert
       await expect.element(page.getByTestId('email-preview')).toBeVisible();
+      await expect.element(guidance).not.toBeInTheDocument();
       expect(onSaveCustomization).toHaveBeenCalledTimes(1);
       expect(unloadPrevented()).toBe(false);
     },
@@ -2923,18 +2945,25 @@ describe('EmailWizard.svelte', () => {
     expect(allBookings[0].confirmation!.confirmation_sent).toBe(true);
   });
 
-  it('Autosave_CompletedEdit_Expect_ImmediateWriteInFlightWarningThenSavedFeedback', async () => {
+  it('Autosave_CompletedEditWithoutRandomUUID_Expect_ImmediateWriteInFlightWarningThenSavedFeedback', async () => {
     // Arrange
     autosaveClock();
+    let entropyByte = 0;
+    const getRandomValues = vi.fn((bytes: Uint8Array) => bytes.fill(entropyByte));
+    vi.stubGlobal('crypto', { getRandomValues });
     const write = deferred<SavedCustomization>();
     const onSaveCustomization = vi.fn().mockReturnValue(write.promise);
+    const hint = page.getByTestId('additional-hint-textarea-booking-1');
+    const draftVersion = (): string | undefined =>
+      readCustomizationDrafts(localStorage, 1).find(({ bookingId }) => bookingId === 'booking-1')
+        ?.fields.additional_hint_text?.version;
     renderWizard({ onSaveCustomization });
     await selectBookings([0]);
     await nextButton().click();
     expect(unloadPrevented()).toBe(false);
 
     // Act
-    await completeInput(page.getByTestId('additional-hint-textarea-booking-1'), 'Latest hint');
+    await completeInput(hint, 'Latest hint');
     await vi.advanceTimersByTimeAsync(immediateSave_ms);
 
     // Assert
@@ -2943,6 +2972,9 @@ describe('EmailWizard.svelte', () => {
       additional_hint_text: 'Latest hint',
     });
     expect(unloadPrevented()).toBe(true);
+    expect(getRandomValues).toHaveBeenCalled();
+    const initialVersion = draftVersion();
+    expect(initialVersion).toBeTruthy();
 
     // Act
     write.resolve(customizationAck({ additional_hint_text: 'Latest hint' }));
@@ -2956,6 +2988,25 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     await expect.element(page.getByTestId('autosave-success')).not.toBeInTheDocument();
+
+    // Act
+    onSaveCustomization.mockResolvedValueOnce(
+      customizationAck({ additional_hint_text: 'Another hint' }),
+    );
+    await completeInput(hint, 'Another hint');
+
+    // Assert
+    expect(draftVersion()).toBe(initialVersion);
+
+    // Act
+    await vi.advanceTimersByTimeAsync(immediateSave_ms);
+    entropyByte = 255;
+    await completeInput(hint, 'Final hint');
+
+    // Assert
+    const finalVersion = draftVersion();
+    expect(finalVersion).toBeTruthy();
+    expect(finalVersion).not.toBe(initialVersion);
   });
 
   it.each([
@@ -3770,7 +3821,8 @@ describe('EmailWizard.svelte', () => {
         outcome === 'failed'
           ? vi.fn().mockRejectedValue(new Error('Offline'))
           : vi.fn().mockResolvedValue(customizationAck({ additional_hint_text: 'Approved hint' }));
-      const view = renderWizard({ onSaveCustomization });
+      const onPreviewEmail = vi.fn().mockResolvedValue(previewContent);
+      const view = renderWizard({ onSaveCustomization, onPreviewEmail });
       await selectBookings([0]);
       await nextButton().click();
       const booking = structuredClone(mockBookings[0]);
@@ -3779,15 +3831,21 @@ describe('EmailWizard.svelte', () => {
       const input = page.getByTestId('additional-hint-textarea-booking-1');
 
       // Act
-      await completeInput(input, 'Approved hint');
+      await input.fill('Approved hint');
+      expect(document.activeElement).toBe(input.element());
+      await nextButton().click();
 
       // Assert
       await expect.element(page.getByRole('dialog')).toBeVisible();
+      await expect
+        .element(page.getByRole('heading', { name: 'Schritt 2: Anpassungen', exact: true }))
+        .toBeVisible();
       await expect.element(page.getByText(/Name: Max Mustermann/)).toBeVisible();
       await expect.element(input).toHaveValue('');
       expect(unloadPrevented()).toBe(false);
       await vi.advanceTimersByTimeAsync(2000);
       expect(onSaveCustomization).not.toHaveBeenCalled();
+      expect(onPreviewEmail).not.toHaveBeenCalled();
 
       // Act
       await page
@@ -4037,6 +4095,7 @@ describe('EmailWizard.svelte', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.mocked(useEmailSelectionStore).mockClear();
     navigation.beforeNavigate.mockClear();
@@ -4273,15 +4332,27 @@ describe('EmailWizard.svelte', () => {
     const onSendEmails = vi.fn().mockResolvedValue(successfulResults);
     renderWizard({ onSendEmails });
     await openConfirmation([0]);
+    await expect.element(initialSendButton()).toBeEnabled();
+    await expect
+      .element(page.getByRole('button', { name: 'Jetzt versenden', exact: true }))
+      .not.toBeInTheDocument();
 
     // Act
-    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+    await initialSendButton().click();
+
+    // Assert
+    const dialog = sendConfirmationDialog();
+    await expect.element(dialog).toBeVisible();
+    expect(onSendEmails).not.toHaveBeenCalled();
+
+    // Act
+    await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
 
     // Assert
     await expect
-      .element(page.getByRole('heading', { name: 'E-Mails wirklich versenden?', exact: true }))
+      .element(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' }))
       .toBeVisible();
-    expect(onSendEmails).not.toHaveBeenCalled();
+    expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(['booking-1'], {}, mailTimeZone);
   });
 
   it('Send_CustomizedBooking_Expect_SavedCustomizationAndReviewedZone', async () => {
@@ -4343,15 +4414,13 @@ describe('EmailWizard.svelte', () => {
     const onSendEmails = vi.fn().mockResolvedValue(successfulResults);
     renderWizard({ onSendEmails });
     await openConfirmation([0]);
-    await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
+    await initialSendButton().click();
 
     // Act
-    await page.getByRole('button', { name: 'Abbrechen' }).click();
+    await sendConfirmationDialog().getByRole('button', { name: 'Abbrechen', exact: true }).click();
 
     // Assert
-    await expect
-      .element(page.getByRole('heading', { name: 'E-Mails wirklich versenden?' }))
-      .not.toBeInTheDocument();
+    await expect.element(sendConfirmationDialog()).not.toBeInTheDocument();
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 4: Bestätigung' }))
       .toBeVisible();
@@ -4609,9 +4678,7 @@ describe('EmailWizard.svelte', () => {
       await progressStep('Bestätigung').click();
 
       // Assert
-      await expect
-        .element(page.getByRole('button', { name: 'Jetzt versenden', exact: true }))
-        .toBeDisabled();
+      await expect.element(initialSendButton()).toBeDisabled();
       await expect
         .element(page.getByRole('button', { name: /Ungeklärte E-Mails erneut versenden/ }))
         .not.toBeInTheDocument();
@@ -4677,9 +4744,7 @@ describe('EmailWizard.svelte', () => {
 
       // Assert
       expect(onSendEmails).toHaveBeenCalledTimes(1);
-      await expect
-        .element(page.getByRole('button', { name: 'Jetzt versenden', exact: true }))
-        .toBeDisabled();
+      await expect.element(initialSendButton()).toBeDisabled();
       await expect
         .element(page.getByRole('button', { name: 'Versandstatus prüfen', exact: true }))
         .toBeVisible();
@@ -5228,13 +5293,10 @@ describe('EmailWizard.svelte', () => {
     for (const button of page.getByTestId('email-wizard-progress').getByRole('button').all()) {
       await expect.element(button).toBeDisabled();
     }
-    const loadingButtons = page.getByRole('button', { name: 'Wird versendet...', exact: true });
-    await expect.element(loadingButtons.first()).toBeVisible();
-    for (const button of loadingButtons.all()) {
-      await expect.element(button).toBeVisible();
-      await expect.element(button).toBeDisabled();
-    }
     expect(onSendEmails).toHaveBeenCalledExactlyOnceWith(['booking-1'], {}, timeZone);
+    const pendingAction = page.getByRole('button', { name: 'Wird versendet...', exact: true });
+    await expect.element(pendingAction).toBeVisible();
+    await expect.element(pendingAction).toBeDisabled();
 
     // Act
     send.resolve(successfulResults);
@@ -5352,7 +5414,9 @@ describe('EmailWizard.svelte', () => {
 
     // Assert
     await expect.element(nextButton()).toBeDisabled();
-    await expect.element(page.getByRole('status')).toHaveTextContent('Vorschau wird geladen...');
+    await expect
+      .element(page.getByTestId('email-preview').getByRole('status'))
+      .toHaveTextContent('Vorschau wird geladen...');
 
     // Act
     observer.observe(container, { childList: true, subtree: true });
@@ -5644,7 +5708,9 @@ describe('EmailWizard.svelte', () => {
     const onSendEmails = vi.fn();
     renderWizard({ onPreviewEmail, onSendEmails });
     await openPreview([0, 1]);
-    await expect.element(page.getByRole('status')).toHaveTextContent('Vorschau wird geladen');
+    await expect
+      .element(page.getByTestId('email-preview').getByRole('status'))
+      .toHaveTextContent('Vorschau wird geladen');
     await expect.element(nextButton()).toBeDisabled();
     const picker = page.getByRole('combobox', { name: 'Vorschau für:' });
 
@@ -5731,10 +5797,11 @@ describe('EmailWizard.svelte', () => {
       if (kind !== 'initial') await confirmSend();
       let approvalButton;
       if (kind === 'initial') {
-        await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-        approvalButton = page
-          .getByRole('button', { name: 'E-Mails versenden', exact: true })
-          .last();
+        await initialSendButton().click();
+        approvalButton = sendConfirmationDialog().getByRole('button', {
+          name: 'E-Mails versenden',
+          exact: true,
+        });
       } else if (kind === 'uncertain') {
         await page
           .getByRole('button', { name: 'Ungeklärte E-Mails erneut versenden (1)', exact: true })
@@ -5777,11 +5844,13 @@ describe('EmailWizard.svelte', () => {
     const onSendEmails = vi.fn().mockResolvedValue(recoveredResults);
     const { rerender } = renderWizard({ onSendEmails });
     await openConfirmation([0, 1]);
-    await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
+    await initialSendButton().click();
     const { gate } = holdCustomizationFlush();
 
     // Act
-    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+    await sendConfirmationDialog()
+      .getByRole('button', { name: 'E-Mails versenden', exact: true })
+      .click();
     await rerender({
       allBookings: mockBookings.map((booking, index) =>
         index === 0

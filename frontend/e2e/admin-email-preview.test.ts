@@ -189,9 +189,10 @@ async function changeReportedZone(page: Page, timeZone: string): Promise<void> {
 }
 
 async function confirmSend(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'E-Mails wirklich versenden?' })).toBeVisible();
-  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
 }
 
 test.describe('Canonical protected email preview', () => {

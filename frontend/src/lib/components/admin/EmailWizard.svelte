@@ -88,6 +88,7 @@
   let isResendDialogOpen = $state(false);
   let sendResults = $state<Map<string, EmailSendResult> | null>(null);
   let sendError = $state<string | null>(null);
+  let previewBlocked = $state(false);
   let reviewedTimeZone = $state<string | null>(null);
   $effect(() => {
     if (reviewedTimeZone !== mailTimeZone) reviewedTimeZone = null;
@@ -98,6 +99,7 @@
   const canEdit = $derived(canAdminAssignSlots(routePlanningDeadline, clock.timestamp_ms));
   const loadingBookings = new SvelteSet<string>();
   const inputs = new SvelteMap<string, CustomizationInputs>();
+  const hasCustomizationInput = $derived(currentStep === 2 && inputs.size > 0);
   const failedFields = new SvelteMap<string, FieldEdits>();
   const saveErrors = new SvelteMap<string, CustomizationInputs>();
   const saveError = $derived([...saveErrors.values()].flatMap(Object.values).join(' ') || null);
@@ -551,7 +553,11 @@
     if (!canCustomizeField(bookingId, field)) return;
     if (field === 'additional_hint_text' && value === null) return;
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
-    const edits = { [field]: { value, version: crypto.randomUUID() } };
+    // Draft versions only need a unique string; getRandomValues also works over development HTTP.
+    const version = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    const edits = { [field]: { value, version } };
     if (!validCustomizationCandidate(bookingId, edits)) return;
     if (value === savedCustomizationValue(booking, field)) return;
     if (customizationWarning(booking, edits)) {
@@ -704,13 +710,22 @@
   }
 
   async function goToStep(step: number): Promise<void> {
-    if (step >= 3 && !(await flushCustomizations([...selectionState.selectedIds]))) return;
+    if (step >= 3 && !(await flushCustomizations([...selectionState.selectedIds]))) {
+      previewBlocked = currentStep === 2;
+      return;
+    }
+    previewBlocked = false;
     currentStep = step;
     sendError = null;
   }
 
-  function nextStep(): void {
-    void goToStep(currentStep + 1);
+  async function nextStep(button: HTMLButtonElement): Promise<void> {
+    if (hasCustomizationInput) {
+      button.focus({ preventScroll: true });
+      // The focused editor completes its blur in a microtask before we check for unfinished edits.
+      await Promise.resolve();
+    }
+    await goToStep(currentStep + 1);
   }
 
   function previousStep(): void {
@@ -1119,28 +1134,17 @@
       />
     {:else if currentStep === 4}
       <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 4: Bestätigung</h2>
-      <div class="space-y-4">
-        <div class="rounded-lg border border-blue-200 bg-blue-50 p-4">
-          <h3 class="mb-2 font-semibold text-blue-900">Bereit zum Versand</h3>
-          <p class="mb-3 text-sm text-blue-800">
-            Du wirst
-            <strong>{initialSendCount}</strong>
-            Bestätigungs-E-Mails versenden.
-          </p>
-          <p class="text-sm text-blue-700">
-            Die E-Mails werden sofort versendet und der Status aktualisiert. Dieser Vorgang kann
-            nicht rückgängig gemacht werden.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onclick={openConfirmDialog}
-          disabled={isSending || isFlushing || isCheckingStatus || initialSendCount === 0}
-          class="w-full rounded-lg bg-blue-600 px-6 py-3 font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
-        >
-          {isSending ? 'Wird versendet...' : 'Jetzt versenden'}
-        </button>
+      <div class="rounded-lg border border-blue-200 bg-blue-50 p-4">
+        <h3 class="mb-2 font-semibold text-blue-900">Bereit zum Versand</h3>
+        <p class="mb-3 text-sm text-blue-800">
+          Du wirst
+          <strong>{initialSendCount}</strong>
+          Bestätigungs-E-Mails versenden.
+        </p>
+        <p class="text-sm text-blue-700">
+          Die E-Mails werden sofort versendet und der Status aktualisiert. Dieser Vorgang kann nicht
+          rückgängig gemacht werden.
+        </p>
       </div>
       {#if selectedResults.size > 0}{@render deliveryResults()}{/if}
     {:else}
@@ -1151,6 +1155,14 @@
   </div>
 
   <!-- Navigation buttons -->
+  <div role="status">
+    {#if currentStep === 2 && previewBlocked}
+      <p class="mt-4 text-sm text-amber-900">
+        Die Vorschau ist erst verfügbar, wenn die Änderungen gespeichert sind. Prüfe die markierten
+        Felder oder stelle die gespeicherten Werte wieder her.
+      </p>
+    {/if}
+  </div>
   <div class="mt-6 flex justify-between gap-3">
     <button
       type="button"
@@ -1163,13 +1175,17 @@
 
     <button
       type="button"
-      onclick={() => {
+      onpointerdown={(event) => {
+        // Completing a field can remove its restore action and move this button before pointerup.
+        if (event.button === 0 && hasCustomizationInput) event.preventDefault();
+      }}
+      onclick={(event) => {
         if (currentStep === 3 && hasBatchResults) {
           goToStep(5);
         } else if (currentStep === 4) {
           openConfirmDialog();
         } else if (currentStep < 4) {
-          nextStep();
+          void nextStep(event.currentTarget);
         } else {
           resetWizard();
         }
@@ -1185,7 +1201,9 @@
       {currentStep === 3 && hasBatchResults
         ? 'Zurück zu Ergebnissen'
         : currentStep === 4
-          ? 'E-Mails versenden'
+          ? isSending
+            ? 'Wird versendet...'
+            : 'E-Mails versenden'
           : currentStep === 5
             ? 'Neue E-Mails versenden'
             : 'Weiter'}

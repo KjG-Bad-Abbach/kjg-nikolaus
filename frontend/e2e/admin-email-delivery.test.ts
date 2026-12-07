@@ -82,22 +82,20 @@ async function reviewAndConfirm(page: Page): Promise<void> {
 }
 
 async function approveInitialSend(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'E-Mails wirklich versenden?' })).toBeVisible();
-  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+  await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
 }
 
 async function attemptOrdinaryApproval(page: Page): Promise<void> {
-  for (const ordinaryApproval of [
-    page.getByRole('button', { name: 'Jetzt versenden', exact: true }),
-    page.getByRole('button', { name: 'E-Mails versenden', exact: true }),
-  ]) {
-    await expect(ordinaryApproval).toBeVisible();
-    if (await ordinaryApproval.isEnabled()) {
-      await ordinaryApproval.click();
-      if (await page.getByRole('heading', { name: 'E-Mails wirklich versenden?' }).isVisible())
-        await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
-    }
+  const ordinaryApproval = page.getByRole('button', { name: 'E-Mails versenden', exact: true });
+  await expect(ordinaryApproval).toBeVisible();
+  if (await ordinaryApproval.isEnabled()) {
+    await ordinaryApproval.click();
+    const dialog = page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
+    if (await dialog.isVisible())
+      await dialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
   }
 }
 
@@ -726,8 +724,9 @@ test.describe('Admin confirmation delivery recovery', () => {
     await openCustomization(page, ['Grace Bravo']);
     await reviewAndConfirm(page);
     // Act
-    await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-    await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'E-Mails wirklich versenden?', exact: true });
+    await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click();
     // Assert
     expect(sendBodies(await adminBackend({ action: 'snapshot' }))).toEqual([]);
     await adminBackend({ action: 'hold-send' });
