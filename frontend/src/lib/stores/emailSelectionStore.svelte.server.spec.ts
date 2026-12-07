@@ -322,7 +322,7 @@ describe('emailSelectionStore', () => {
     // Assert
     expect(formatDateTime).not.toHaveBeenCalled();
     expect(resolveTimeZone).not.toHaveBeenCalled();
-    expect(customizer.body).toContain('Standard-Zeitslot:');
+    expect(customizer.body).toContain('Zugewiesener Zeitslot:');
     expect(booking).toEqual(snapshot);
   });
 });

@@ -220,7 +220,7 @@ describe('EmailCustomizer', () => {
       // Assert
       await expect
         .element(page.getByTestId('booking-timeslot-booking-1'))
-        .toHaveTextContent('Standard-Zeitslot: 05.12.2024 19:30 - 20:00 Uhr');
+        .toHaveTextContent('Zugewiesener Zeitslot: 05.12.2024 19:30 - 20:00 Uhr');
     });
 
     it.each([
@@ -250,8 +250,19 @@ describe('EmailCustomizer', () => {
         });
 
         // Assert
-        await expect.element(page.getByText(/Kein Zeitslot zugewiesen/)).toBeInTheDocument();
-        await expect.element(page.getByTestId('timeslot-overwrite-input-booking-1')).toBeDisabled();
+        const card = page.getByTestId('booking-card-booking-1');
+        await expect
+          .element(card.getByTestId('booking-timeslot-booking-1'))
+          .toHaveTextContent('Kein Zeitslot zugewiesen');
+        const helper = card.getByTestId('timeslot-overwrite-helper');
+        const input = card.getByTestId('timeslot-overwrite-input-booking-1');
+        const helperText = (await helper.element()).textContent?.replace(/\s+/g, ' ').trim();
+        expect(helperText).toBe(
+          'Bitte zuerst auf der Seite „Zeitslot-Zuweisung“ einen Zeitslot zuweisen. Erst danach kann der Termin hier überschrieben werden.',
+        );
+        await expect.element(input).toBeDisabled();
+        const helperId = input.element().getAttribute('aria-describedby');
+        expect(document.getElementById(helperId ?? '')).toBe(helper.element());
         const hint = page.getByTestId('additional-hint-textarea-booking-1');
         await expect.element(hint).toBeEnabled();
         expect((hint.element() as HTMLTextAreaElement).readOnly).toBe(false);
@@ -340,6 +351,14 @@ describe('EmailCustomizer', () => {
 
       const hintTextarea2 = page.getByTestId('additional-hint-textarea-booking-2');
       await expect.element(hintTextarea2).toBeInTheDocument();
+      for (const bookingId of ['booking-1', 'booking-2']) {
+        const card = page.getByTestId(`booking-card-${bookingId}`);
+        const input = card.getByTestId(`timeslot-overwrite-input-${bookingId}`).element();
+        const helperId = input.getAttribute('aria-describedby');
+        expect(document.getElementById(helperId ?? '')).toBe(
+          card.getByTestId('timeslot-overwrite-helper').element(),
+        );
+      }
     });
   });
 
@@ -524,7 +543,11 @@ describe('EmailCustomizer', () => {
         // Act
         renderCustomizer({ selectedBookings: [booking], onCustomizationChange });
         // Assert
-        await expect.element(page.getByRole('alert')).toHaveTextContent(/Termin.*neu/i);
+        await expect
+          .element(page.getByRole('alert'))
+          .toHaveTextContent(
+            /Wähle Datum und Uhrzeit neu oder leere das Feld, um den zugewiesenen Zeitslot zu verwenden\.$/,
+          );
         await expect
           .element(page.getByTestId('timeslot-overwrite-input-booking-1'))
           .toHaveValue('');
@@ -691,7 +714,7 @@ describe('EmailCustomizer', () => {
   });
 
   describe('helper text', () => {
-    it('EmailCustomizer_OverwriteField_Expect_DefaultSlotHelperText', () => {
+    it('EmailCustomizer_OverwriteField_Expect_DefaultSlotHelperText', async () => {
       // Arrange
       // Act
       renderCustomizer({
@@ -699,9 +722,14 @@ describe('EmailCustomizer', () => {
       });
 
       // Assert
-      expect(
-        page.getByText('Falls leer, wird der Standard-Zeitslot verwendet'),
-      ).toBeInTheDocument();
+      const helper = page.getByTestId('timeslot-overwrite-helper');
+      await expect
+        .element(helper)
+        .toHaveTextContent('Ohne abweichenden Termin gilt der zugewiesene Zeitslot.');
+      const input = page.getByTestId('timeslot-overwrite-input-booking-1').element();
+      expect(input.getAttribute('aria-describedby')).toBe(
+        (await helper.element()).getAttribute('id'),
+      );
     });
 
     it('EmailCustomizer_HintField_Expect_NoTechnicalNewlineHelperText', async () => {
@@ -763,8 +791,10 @@ describe('EmailCustomizer', () => {
       const original = structuredClone(booking);
       const first = renderCustomizer({ selectedBookings: [booking] });
       const second = renderCustomizer({ selectedBookings: [booking] });
-      const firstInput = first.locator.getByTestId('timeslot-overwrite-input-booking-1');
-      const secondInput = second.locator.getByTestId('timeslot-overwrite-input-booking-1');
+      const firstCard = first.locator.getByTestId('booking-card-booking-1');
+      const secondCard = second.locator.getByTestId('booking-card-booking-1');
+      const firstInput = firstCard.getByTestId('timeslot-overwrite-input-booking-1');
+      const secondInput = secondCard.getByTestId('timeslot-overwrite-input-booking-1');
 
       // Act
       await editAndComplete(firstInput, '2024-12-06T19:30');
@@ -775,6 +805,15 @@ describe('EmailCustomizer', () => {
       await expect.element(firstInput).toHaveValue('2024-12-06T19:30');
       await expect.element(secondInput).toHaveValue(localSlotStart());
       expect(booking).toEqual(original);
+      for (const [card, input] of [
+        [firstCard, firstInput],
+        [secondCard, secondInput],
+      ]) {
+        const helperId = input.element().getAttribute('aria-describedby');
+        expect(document.getElementById(helperId ?? '')).toBe(
+          card.getByTestId('timeslot-overwrite-helper').element(),
+        );
+      }
     });
 
     it('EmailCustomizer_MissingConfirmation_Expect_NoSlotMessage', () => {
@@ -916,7 +955,7 @@ describe('EmailCustomizer', () => {
       // Assert
       await expect
         .element(page.getByTestId('booking-timeslot-booking-1'))
-        .toHaveTextContent('Standard-Zeitslot: 26.12.2024 02:30 - 03:00 Uhr');
+        .toHaveTextContent('Zugewiesener Zeitslot: 26.12.2024 02:30 - 03:00 Uhr');
     });
   });
 });

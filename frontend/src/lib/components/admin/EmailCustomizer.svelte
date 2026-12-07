@@ -45,6 +45,8 @@
     onCustomizationChange,
   }: Props = $props();
 
+  const instanceId = $props.id();
+
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | undefined>();
   const inputErrors = new SvelteMap<string, string>();
@@ -64,7 +66,7 @@
     const override = getCustomizationValue(booking, 'assigned_time_slot_overwrite');
     const timestamp = override ?? booking.confirmation?.assigned_time_slot?.start;
     if (timestamp !== undefined && !isAppointmentTimestamp(timestamp)) {
-      return 'Der gespeicherte Termin ist ungültig. Wähle Datum und Uhrzeit neu oder leere das Feld, um den Standard-Zeitslot wiederherzustellen.';
+      return 'Der gespeicherte Termin ist ungültig. Wähle Datum und Uhrzeit neu oder leere das Feld, um den zugewiesenen Zeitslot zu verwenden.';
     }
     return inputErrors.get(booking.documentId);
   }
@@ -176,6 +178,8 @@
       class="admin-scrollbar max-h-96 space-y-6 overflow-y-auto pr-2"
     >
       {#each selectedBookings as booking (booking.documentId)}
+        {@const overwriteHelperId = `${instanceId}-overwrite-helper-${booking.documentId}`}
+        {@const hasAssignedSlot = !!booking.confirmation?.assigned_time_slot}
         <div
           data-testid={'booking-card-' + booking.documentId}
           class="rounded-lg border bg-white p-4 shadow-sm"
@@ -195,7 +199,7 @@
               data-testid={'booking-timeslot-' + booking.documentId}
               class="mt-1 text-xs text-gray-500"
             >
-              Standard-Zeitslot: {formatTimeSlot(booking)}
+              Zugewiesener Zeitslot: {formatTimeSlot(booking)}
             </div>
           </div>
 
@@ -214,7 +218,8 @@
                 data-testid={'timeslot-overwrite-input-' + booking.documentId}
                 type="datetime-local"
                 step="60"
-                disabled={!booking.confirmation?.assigned_time_slot ||
+                aria-describedby={overwriteHelperId}
+                disabled={!hasAssignedSlot ||
                   !canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
                 value={inputs.get(booking.documentId)?.assigned_time_slot_overwrite ??
                   localAppointmentValue(booking)}
@@ -233,8 +238,17 @@
               {#if appointmentError(booking)}
                 <p role="alert" class="mt-1 text-sm text-red-800">{appointmentError(booking)}</p>
               {/if}
-              <p data-testid="timeslot-overwrite-helper" class="mt-1 text-xs text-gray-500">
-                Falls leer, wird der Standard-Zeitslot verwendet
+              <p
+                id={overwriteHelperId}
+                data-testid="timeslot-overwrite-helper"
+                class="mt-1 text-xs text-gray-500"
+              >
+                {#if hasAssignedSlot}
+                  Ohne abweichenden Termin gilt der zugewiesene Zeitslot.
+                {:else}
+                  Bitte zuerst auf der Seite „Zeitslot-Zuweisung“ einen Zeitslot zuweisen. Erst
+                  danach kann der Termin hier überschrieben werden.
+                {/if}
               </p>
             </div>
 
