@@ -1,15 +1,17 @@
 <script lang="ts" generics="Choice extends BookingFilterChoice">
-  import { restrictedChoiceCount, type BookingFilterChoice } from '$lib/utils/adminOverview';
+  import {
+    DELIVERY_LABELS,
+    restrictedChoiceCount,
+    type BookingFilterChoice,
+  } from '$lib/utils/adminOverview';
 
   const labels = {
     empty: 'Leer',
     partial: 'Teilweise',
     complete: 'Vollständig',
     filled: 'Ausgefüllt',
-    unassigned: 'Nicht zugewiesen',
+    ...DELIVERY_LABELS,
     assigned: 'Zugewiesen',
-    notSent: 'Nicht versendet',
-    sent: 'Versendet',
     withoutHint: 'Ohne Hinweis',
     withHint: 'Mit Hinweis',
   };

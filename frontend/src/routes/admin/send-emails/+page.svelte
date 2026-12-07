@@ -3,11 +3,9 @@
   import { untrack } from 'svelte';
   import { deserialize } from '$app/forms';
   import EmailWizard from '$lib/components/admin/EmailWizard.svelte';
+  import BookingSelectionSummary from '$lib/components/admin/BookingSelectionSummary.svelte';
   import type { EmailPreviewContent } from '$lib/components/admin/EmailPreview.svelte';
-  import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
-  import { getBookingName } from '$lib/utils/bookingName';
-  import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { projectEmailSendResults, projectReconciledSentStatuses } from '$lib/utils/emailDelivery';
   import type { PageData } from './$types';
   import type {
@@ -25,35 +23,7 @@
     allBookings = data.bookings;
   });
 
-  let searchQuery = $state('');
-  const appliedSearchQuery = useDebouncedSearchQuery(() => searchQuery);
-  let filterStatus = $state<'all' | 'ready' | 'sent' | 'incomplete'>('all');
-
-  let visibleBookings = $derived(
-    allBookings.filter((booking) => {
-      // Search filter
-      const searchLower = appliedSearchQuery.value.toLowerCase();
-      const matchesSearch =
-        !appliedSearchQuery.value ||
-        getBookingName(booking).toLowerCase().includes(searchLower) ||
-        booking.contact_person.email.toLowerCase().includes(searchLower);
-
-      // Status filter
-      const isSent = booking.confirmation?.confirmation_sent;
-      const hasAssigned = booking.confirmation?.assigned_time_slot != null;
-
-      let matchesStatus = true;
-      if (filterStatus === 'sent') {
-        matchesStatus = isSent === true;
-      } else if (filterStatus === 'ready') {
-        matchesStatus = isReadyForConfirmation(booking);
-      } else if (filterStatus === 'incomplete') {
-        matchesStatus = !hasAssigned || isSent !== true;
-      }
-
-      return matchesSearch && matchesStatus;
-    }),
-  );
+  let selectedCount = $state(0);
 
   async function handleSaveCustomization(
     bookingId: string,
@@ -175,45 +145,13 @@
     </p>
   {/if}
 
-  <!-- Search and filter -->
-  <div class="space-y-4 rounded-lg border border-gray-200 bg-white p-4">
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <!-- Search -->
-      <div>
-        <label for="search" class="mb-2 block text-sm font-medium text-gray-700">
-          Suchen (Name, E-Mail)
-        </label>
-        <input
-          id="search"
-          type="text"
-          bind:value={searchQuery}
-          placeholder="Max Mustermann oder max@example.com..."
-          class="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
-        />
-      </div>
-
-      <!-- Filter status -->
-      <div>
-        <label for="filter" class="mb-2 block text-sm font-medium text-gray-700">
-          Filtern nach Status
-        </label>
-        <select
-          id="filter"
-          bind:value={filterStatus}
-          class="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="all">Alle Buchungen ({allBookings.length})</option>
-          <option value="ready">Bereit zum Versand</option>
-          <option value="sent">Bereits versendet</option>
-          <option value="incomplete">Unvollständig</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="text-sm text-gray-600">
-      {visibleBookings.length} von {allBookings.length} Buchungen gefunden
-    </div>
-  </div>
+  <p
+    class="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700"
+    aria-live="polite"
+  >
+    Alle Buchungen:
+    <BookingSelectionSummary bookings={allBookings} {selectedCount} />
+  </p>
 
   <!-- Email Wizard -->
   {#if data.config.usesDefaultTemplates}
@@ -231,11 +169,13 @@
     <EmailWizard
       userId={ownerId}
       bind:allBookings
-      {visibleBookings}
+      bind:selectedCount
       focusBookingId={data.focusBookingId}
       maxTimeSlots={data.config.max_time_slots}
       mailTimeZone={data.config.time_zone}
       routePlanningDeadline={data.config.route_planning_deadline}
+      finalDeadline={data.config.final_deadline}
+      publicBookingBaseUrl={data.config.external_frontend_url ?? null}
       onSaveCustomization={(bookingId, patch) => handleSaveCustomization(bookingId, patch, ownerId)}
       onPreviewEmail={handlePreviewEmail}
       onSendEmails={handleSendEmails}

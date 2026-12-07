@@ -1,5 +1,5 @@
 import type { AdminBooking } from '$lib/types/admin';
-import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
+import { getBookingStatus, isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
 import {
   areChildrenAnyFilled,
   areChildrenComplete,
@@ -23,14 +23,28 @@ export const COMPLETION_CHOICES = ['empty', 'partial', 'complete'] as const;
 export const GIFT_CHOICES = ['empty', 'filled'] as const;
 export const ASSIGNMENT_CHOICES = ['unassigned', 'assigned'] as const;
 export const DELIVERY_CHOICES = ['notSent', 'sent'] as const;
+export const EMAIL_DELIVERY_CHOICES = ['ready', 'unassigned', 'sent'] as const;
+export const DELIVERY_LABELS = {
+  notSent: 'Nicht versendet',
+  ready: 'Bereit zum Senden',
+  unassigned: 'Nicht zugewiesen',
+  sent: 'Versendet',
+} satisfies Record<Delivery | EmailDelivery, string>;
 export const HINT_PRESENCE_CHOICES = ['withoutHint', 'withHint'] as const;
 
 export type Completion = (typeof COMPLETION_CHOICES)[number];
 type Gift = (typeof GIFT_CHOICES)[number];
 type Assignment = (typeof ASSIGNMENT_CHOICES)[number];
 type Delivery = (typeof DELIVERY_CHOICES)[number];
+export type EmailDelivery = (typeof EMAIL_DELIVERY_CHOICES)[number];
 type HintPresence = (typeof HINT_PRESENCE_CHOICES)[number];
-export type BookingFilterChoice = Completion | Gift | Assignment | Delivery | HintPresence;
+export type BookingFilterChoice =
+  Completion | Gift | Assignment | Delivery | EmailDelivery | HintPresence;
+
+export function getEmailDelivery(booking: AdminBooking): EmailDelivery {
+  if (booking.confirmation?.confirmation_sent === true) return 'sent';
+  return isReadyForConfirmation(booking) ? 'ready' : 'unassigned';
+}
 
 export interface BookingSearches {
   name: string;
@@ -262,6 +276,7 @@ export function matchesBookingFilters(
   columns: BookingColumns,
   filters: BookingFilters,
   searches: BookingSearches,
+  emailDelivery?: readonly EmailDelivery[],
 ): boolean {
   return (
     getOverviewBookingName(booking).toLowerCase().includes(searches.name) &&
@@ -275,7 +290,9 @@ export function matchesBookingFilters(
     matchesChoice(columns.planning, filters.planning, COMPLETION_CHOICES) &&
     matchesChoice(columns.details, filters.details, COMPLETION_CHOICES) &&
     matchesChoice(columns.assignment, filters.assignment, ASSIGNMENT_CHOICES) &&
-    matchesChoice(columns.delivery, filters.delivery, DELIVERY_CHOICES) &&
+    (emailDelivery
+      ? matchesChoice(getEmailDelivery(booking), emailDelivery, EMAIL_DELIVERY_CHOICES)
+      : matchesChoice(columns.delivery, filters.delivery, DELIVERY_CHOICES)) &&
     matchesChoice(
       columns.hint ? 'withHint' : 'withoutHint',
       filters.hintPresence,

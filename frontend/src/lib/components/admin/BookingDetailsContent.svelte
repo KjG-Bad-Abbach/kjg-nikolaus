@@ -24,10 +24,19 @@
     publicBookingBaseUrl: string | null;
     titleId: string;
     onClose: () => void;
+    showConfirmationLink: boolean;
     controls?: Snippet<[booking: AdminBooking, timeZone: string]>;
   }
 
-  let { booking, bookings, publicBookingBaseUrl, titleId, onClose, controls }: Props = $props();
+  let {
+    booking,
+    bookings,
+    publicBookingBaseUrl,
+    titleId,
+    onClose,
+    showConfirmationLink,
+    controls,
+  }: Props = $props();
 
   const emptyDetail = '—';
 
@@ -131,7 +140,7 @@
       {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
       {@render detailField('Versandstatus', confirmationStatusValue)}
     </dl>
-    {#if isReadyForConfirmation(booking)}
+    {#if showConfirmationLink && isReadyForConfirmation(booking)}
       <a
         href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(booking.documentId)}`)}
         class="mt-1 inline-block text-sm text-blue-700 underline hover:text-blue-900"

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   createBookingFilters,
+  EMAIL_DELIVERY_CHOICES,
   getBookingColumns,
   getBookingCompletionCounts,
   getDeadlineState,
+  getEmailDelivery,
   getOverviewBookingName,
   matchesBookingFilters,
   normalizeBookingSearch,
@@ -12,6 +14,7 @@ import {
   parseStoredBookingSortOrder,
   type BookingFilters,
   type BookingSortOrder,
+  type EmailDelivery,
 } from './adminOverview';
 import type { AdminBooking } from '$lib/types/admin';
 
@@ -37,6 +40,67 @@ const completeBooking: AdminBooking = {
   present_location: 'Hallway',
   children: [{ name: 'Child', identification_trait: 'Red shirt', speech: 'Hello' }],
 };
+
+describe('email delivery filters', () => {
+  const ready = {
+    id: 'confirmation',
+    assigned_time_slot: completeBooking.time_slots![0],
+    confirmation_sent: false,
+  };
+  const unassigned = { id: 'confirmation', confirmation_sent: false };
+  const cases: [string, AdminBooking['confirmation'], EmailDelivery][] = [
+    ['NoConfirmation', undefined, 'unassigned'],
+    ['NoSlot', unassigned, 'unassigned'],
+    ['AssignedUnsent', ready, 'ready'],
+    ['AssignedSent', { ...ready, confirmation_sent: true }, 'sent'],
+    ['UnassignedSent', { ...unassigned, confirmation_sent: true }, 'sent'],
+  ];
+
+  it.each(cases)('GetEmailDelivery_%s_Expect_Status%s', (_, confirmation, expected) => {
+    // Arrange
+    const booking = { ...emptyBooking, confirmation };
+
+    // Act
+    const delivery = getEmailDelivery(booking);
+
+    // Assert
+    expect(delivery).toBe(expected);
+  });
+
+  it.each(cases)(
+    'MatchesBookingFilters_%s_Expect_EmailChoicesWithoutChangingOverviewUnsentSemantics',
+    (_, confirmation, status) => {
+      // Arrange
+      const booking = { ...completeBooking, confirmation };
+      const columns = getBookingColumns(booking, 2);
+      const filters: BookingFilters = { ...createBookingFilters(), delivery: ['notSent'] };
+      const searches = { name: 'john', email: 'example.com', hint: '' };
+      const emailChoices = [
+        [],
+        ...EMAIL_DELIVERY_CHOICES.map((choice) => [choice]),
+        EMAIL_DELIVERY_CHOICES,
+      ];
+
+      // Act
+      const matchingEmailChoices = emailChoices.filter((choices) =>
+        matchesBookingFilters(booking, columns, filters, searches, choices),
+      );
+      const matchesOverview = matchesBookingFilters(booking, columns, filters, searches);
+      const matchesWrongSearch = matchesBookingFilters(
+        booking,
+        columns,
+        filters,
+        { ...searches, email: 'wrong.example' },
+        [status],
+      );
+
+      // Assert
+      expect(matchingEmailChoices).toEqual([[], [status], EMAIL_DELIVERY_CHOICES]);
+      expect(matchesOverview).toBe(status !== 'sent');
+      expect(matchesWrongSearch).toBe(false);
+    },
+  );
+});
 
 describe('parseStoredBookingFilters', () => {
   it('ParseStoredBookingFilters_RawTextAndExactChoices_Expect_UnchangedFilters', () => {

@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { render } from 'svelte/server';
 import { createEmailSelectionStore } from './emailSelectionStore.svelte';
-import BookingSelector from '$lib/components/admin/BookingSelector.svelte';
 import EmailCustomizer from '$lib/components/admin/EmailCustomizer.svelte';
 import type { AdminBooking } from '$lib/types/admin';
 
@@ -286,7 +285,7 @@ describe('emailSelectionStore', () => {
     expect(customization).toEqual({ additional_hint_text: 'Changed outside' });
   });
 
-  it('EmailSelectionComponents_ServerRendering_Expect_NoBrowserTimeZoneGuessAndOverridePreserved', () => {
+  it('EmailCustomizer_ServerRendering_Expect_NoBrowserTimeZoneGuessOrBookingMutation', () => {
     // Arrange
     const booking: AdminBooking = {
       id: '1',
@@ -306,16 +305,7 @@ describe('emailSelectionStore', () => {
     const snapshot = structuredClone(booking);
     const formatDateTime = vi.spyOn(Date.prototype, 'toLocaleString');
     const resolveTimeZone = vi.spyOn(Intl, 'DateTimeFormat');
-    const selectorProps = {
-      focusBookingId: null,
-      bookings: [booking],
-      visibleBookings: [booking],
-      totalBookings: 1,
-      maxTimeSlots: 3,
-    };
-
     // Act
-    const selector = render(BookingSelector, { props: selectorProps });
     const customizer = render(EmailCustomizer, {
       props: {
         selectedBookings: [booking],
@@ -329,24 +319,10 @@ describe('emailSelectionStore', () => {
         onCustomizationChange: vi.fn(() => false),
       },
     });
-    const overridden = {
-      ...booking,
-      confirmation: {
-        ...booking.confirmation!,
-        assigned_time_slot_overwrite: '2024-12-06T18:30:00.000Z',
-      },
-    };
-    const overrideSelector = render(BookingSelector, {
-      props: { ...selectorProps, bookings: [overridden], visibleBookings: [overridden] },
-    });
-
     // Assert
     expect(formatDateTime).not.toHaveBeenCalled();
     expect(resolveTimeZone).not.toHaveBeenCalled();
-    expect(selector.body).toContain('Alex Family');
     expect(customizer.body).toContain('Standard-Zeitslot:');
-    expect(overrideSelector.body).not.toContain('2024-12-06');
-    expect(overrideSelector.body).not.toContain('Freitag');
     expect(booking).toEqual(snapshot);
   });
 });

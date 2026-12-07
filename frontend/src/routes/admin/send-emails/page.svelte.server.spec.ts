@@ -28,6 +28,19 @@ afterEach(() => {
 
 const publicConfig = { externalApiBaseUrl: 'https://api.example.test', externalApiToken: '' };
 
+function renderWithSelection(data: PageData): {
+  html: string;
+  store: ReturnType<typeof useEmailSelectionStore>;
+} {
+  const hook = vi.mocked(useEmailSelectionStore);
+  hook.mockClear();
+  const html = render(SendEmailsPage, { props: { data } }).body;
+  const [store, ...otherStores] = hook.mock.results.map((result) => result.value);
+  if (!store) throw new Error('Expected the render to use a selection store');
+  for (const otherStore of otherStores) expect(otherStore).toBe(store);
+  return { html, store };
+}
+
 describe('SendEmailsPage SSR', () => {
   it('SendEmailsPage_IndependentSSRRequests_Expect_IsolatedSelectionAndImmutableDataWithoutBrowserZoneGuess', () => {
     // Arrange
@@ -79,21 +92,13 @@ describe('SendEmailsPage SSR', () => {
       .mockImplementation(() => {
         throw new Error('SSR must not sample a browser time zone');
       });
-    vi.mocked(useEmailSelectionStore).mockClear();
     try {
       // Act
-      const first = render(SendEmailsPage, { props: { data: firstData } }).body;
-      const firstStores = vi
-        .mocked(useEmailSelectionStore)
-        .mock.results.map((result) => result.value);
-      firstStores[0].selectAll(['booking-a']);
-      firstStores[0].setCustomization('booking-a', { additional_hint_text: 'First request only' });
-      const second = render(SendEmailsPage, { props: { data: secondData } }).body;
-      const secondStores = vi
-        .mocked(useEmailSelectionStore)
-        .mock.results.slice(firstStores.length)
-        .map((result) => result.value);
-      const firstAgain = render(SendEmailsPage, { props: { data: firstData } }).body;
+      const first = renderWithSelection(firstData);
+      first.store.selectAll(['booking-a']);
+      first.store.setCustomization('booking-a', { additional_hint_text: 'First request only' });
+      const second = renderWithSelection(secondData);
+      const firstAgain = renderWithSelection(firstData);
       const mailZones = vi
         .mocked(EmailWizard)
         .mock.calls.slice(-3)
@@ -111,17 +116,17 @@ describe('SendEmailsPage SSR', () => {
         props: { ...previewProps, selectedBookings: [] },
       }).body;
       // Assert
-      expect(firstStores).toHaveLength(2);
-      expect(firstStores[0]).toBe(firstStores[1]);
-      expect(secondStores).toHaveLength(2);
-      expect(secondStores[0]).toBe(secondStores[1]);
-      expect(secondStores[0]).not.toBe(firstStores[0]);
-      expect(secondStores[0].getSelectedIds()).toEqual([]);
-      expect(secondStores[0].getAllCustomizations()).toEqual({});
-      expect(first).toContain('Alex Family');
-      expect(second).not.toContain('Alex Family');
-      expect(second).toContain('Standardvorlagen');
-      expect(firstAgain).toBe(first);
+      expect(second.store).not.toBe(first.store);
+      expect(firstAgain.store).not.toBe(first.store);
+      expect(firstAgain.store).not.toBe(second.store);
+      for (const { store } of [second, firstAgain]) {
+        expect(store.getSelectedIds()).toEqual([]);
+        expect(store.getAllCustomizations()).toEqual({});
+      }
+      expect(first.html).toContain('Alex Family');
+      expect(second.html).not.toContain('Alex Family');
+      expect(second.html).toContain('Standardvorlagen');
+      expect(firstAgain.html).toBe(first.html);
       expect(mailZones).toEqual(['Europe/Berlin', 'Asia/Tokyo', 'Europe/Berlin']);
       expect(selectedPreview).toContain('Alex Family');
       expect(selectedPreview).toContain('alex@example.com');

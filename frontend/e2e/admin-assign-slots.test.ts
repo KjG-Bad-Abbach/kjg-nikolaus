@@ -848,8 +848,8 @@ adminTest.describe('Persistent assignment', () => {
       async function expectEmailFollowUp(): Promise<void> {
         await expect(page).toHaveURL(/\/admin\/send-emails\?bookingId=admin-booking-grace$/);
         const target = page
-          .locator('.booking-list')
-          .getByRole('group', { name: 'Grace Bravo', exact: true });
+          .getByTestId('booking-row')
+          .filter({ has: page.getByRole('checkbox', { name: 'Auswählen: Grace Bravo' }) });
         await expect(target).toBeFocused();
         await expect(target.getByRole('checkbox')).not.toBeChecked();
         await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();

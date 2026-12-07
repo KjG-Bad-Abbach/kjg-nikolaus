@@ -74,13 +74,7 @@ The [route-planning plan](0014-route-planning-and-team-assignment.md) and its ap
 
 ### Confirmation Email Workflow
 
-- Admin selects bookings individually or "select all visible" (respects current filter)
-- **Selection counter**: "X selected (Y assigned / Z with slots / W total)"
-  - X = number of selected bookings
-  - Y = selected bookings with assigned_time_slot
-  - Z = visible bookings with time_slots selected (any preferences)
-  - W = grand total of all bookings (regardless of filter)
-- **Already-sent warning**: Prevent selecting bookings with `confirmation_sent = true` (or show warning)
+- [The technical guide](../docs/admin-booking-management.md#the-confirmation-workflow-starts-with-the-shared-booking-table) defines selection eligibility, the page-wide and visible-row counters, and immediate email filtering.
 - Before sending, admin can customize **per booking**:
   - Set or clear a nullable appointment datetime (`assigned_time_slot_overwrite`), serialized from browser-local input to a UTC timestamp
   - Add additional text hints (`additional_hint_text`) - v1 uses plain text with newlines converted to `<br />` in HTML
@@ -245,7 +239,7 @@ flowchart TD
     TimeSlotGrid --> AutoSaveIndicator["AutoSaveIndicator.svelte<br/>(spinner)"]
 
     SendEmails --> EmailWizard["EmailWizard.svelte"]
-    EmailWizard --> BookingSelector["BookingSelector.svelte"]
+    EmailWizard --> BookingTable
     EmailWizard --> EmailCustomizer["EmailCustomizer.svelte"]
     EmailWizard --> EmailPreview["EmailPreview.svelte"]
 ```
@@ -274,13 +268,13 @@ The current implementation plan defines which proposed state helpers remain and 
 **Complexity Targets**:
 
 - Grid rendering: O(n) where n = total booking-slot pairs
-- Search/filter: O(n) with 300ms debouncing
+- Search/filter: O(n)
 - State updates: O(1) for assignment changes
 
 **Optimizations**:
 
 - Server-side data fetching in `+page.server.ts`
-- Debounced search (300ms); completed edits use immediate per-booking saves.
+- [Overview text search](../docs/admin-booking-management.md#table-controls-and-approval-dialogs-support-keyboard-use) is debounced; completed edits use immediate per-booking saves.
 - Virtual scrolling if grid exceeds 1000 cells (unlikely but available)
 
 ## Compatibility and Platforms

@@ -11,7 +11,8 @@
     ReconciledSentStatus,
   } from '$lib/stores/emailSelectionStore.svelte';
   import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
-  import BookingSelector from './BookingSelector.svelte';
+  import BookingTable from './BookingTable.svelte';
+  import BookingTableDetailsDialog from './BookingTableDetailsDialog.svelte';
   import EmailCustomizer, { type CustomizationInputs } from './EmailCustomizer.svelte';
   import EmailPreview, { type PreviewEmail } from './EmailPreview.svelte';
   import SendConfirmation from './SendConfirmation.svelte';
@@ -25,6 +26,15 @@
     needsConfirmationWarning,
   } from '$lib/utils/confirmationWarning.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
+  import {
+    EMAIL_DELIVERY_CHOICES,
+    createBookingFilters,
+    createBookingSortOrder,
+    getEmailDelivery,
+    normalizeBookingSearch,
+    normalizeHintSearch,
+    type EmailDelivery,
+  } from '$lib/utils/adminOverview';
   import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
   import {
     hasFamilyVisiblePlanningChange,
@@ -47,11 +57,13 @@
   interface Props {
     userId: number;
     allBookings: AdminBooking[];
-    visibleBookings: AdminBooking[];
+    selectedCount?: number;
     focusBookingId: string | null;
     maxTimeSlots: number;
     mailTimeZone: string;
     routePlanningDeadline: string | null | undefined;
+    finalDeadline: string | null;
+    publicBookingBaseUrl: string | null;
     onSaveCustomization: (
       bookingId: string,
       patch: BookingCustomization,
@@ -68,11 +80,13 @@
   let {
     userId,
     allBookings = $bindable(),
-    visibleBookings,
+    selectedCount = $bindable(0),
     focusBookingId: entryBookingId,
     maxTimeSlots,
     mailTimeZone,
     routePlanningDeadline,
+    finalDeadline,
+    publicBookingBaseUrl,
     onSaveCustomization,
     onPreviewEmail,
     onReconcileSentStatus,
@@ -82,6 +96,16 @@
   let currentStep = $state(1);
   // Consume entry focus once; save acknowledgments and returning to selection must not rearm it.
   let focusBookingId = $state(untrack(() => entryBookingId));
+  let filters = $state(createBookingFilters());
+  let sortOrder = $state.raw(createBookingSortOrder());
+  let emailDelivery = $state<EmailDelivery[]>(untrack(initialEmailDelivery));
+  const searches = $derived({
+    name: normalizeBookingSearch(filters.name),
+    email: normalizeBookingSearch(filters.email),
+    hint: normalizeHintSearch(filters.hint),
+  });
+  let selectionHeading = $state<HTMLHeadingElement>();
+  let detailsDialog: ReturnType<typeof BookingTableDetailsDialog>;
   let isConfirmDialogOpen = $state(false);
   let isSending = $state(false);
   let isCheckingStatus = $state(false);
@@ -251,12 +275,10 @@
   onDestroy(unsubscribe);
 
   let selectionState = $derived($emailSelectionStore);
+  $effect(() => {
+    selectedCount = selectionState.selectedIds.size;
+  });
   const bookings = $derived(allBookings);
-  const visible = $derived(
-    bookings.filter((booking) =>
-      visibleBookings.some(({ documentId }) => documentId === booking.documentId),
-    ),
-  );
   let selectedBookings = $derived(
     bookings.filter((b) => selectionState.selectedIds.has(b.documentId)),
   );
@@ -275,6 +297,21 @@
   );
 
   const STEP_LABELS = ['Auswahl', 'Anpassungen', 'Vorschau', 'Bestätigung', 'Ergebnisse'];
+
+  function initialEmailDelivery(): EmailDelivery[] {
+    const entryBooking = allBookings.find(({ documentId }) => documentId === entryBookingId);
+    // Reveal a linked booking by selecting its status, without selecting the booking itself.
+    return [entryBooking ? getEmailDelivery(entryBooking) : 'ready'];
+  }
+
+  function resetFilters(): void {
+    filters = createBookingFilters();
+    emailDelivery = [...EMAIL_DELIVERY_CHOICES];
+  }
+
+  function selectVisible(documentIds: string[]): void {
+    emailSelectionStore.selectAll([...selectionState.selectedIds, ...documentIds]);
+  }
 
   function customizationValues(edits: FieldEdits): BookingCustomization {
     return Object.fromEntries(Object.entries(edits).map(([field, edit]) => [field, edit.value]));
@@ -967,7 +1004,7 @@
   />
 {/snippet}
 
-<div class="space-y-6">
+<div class="space-y-6" class:admin-email-later-step={currentStep !== 1}>
   {#if identityRecoveryIds.length > 0}
     <div role="alert" class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
       <p>
@@ -1098,15 +1135,33 @@
       {/if}
     </div>
   {/if}
-  <div class="rounded-lg border border-gray-200 bg-white p-6">
+  <div class={currentStep === 1 ? undefined : 'rounded-lg border border-gray-200 bg-white p-6'}>
     {#if currentStep === 1}
-      <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 1: Buchungen auswählen</h2>
-      <BookingSelector
+      <h2
+        bind:this={selectionHeading}
+        tabindex="-1"
+        class="mb-6 text-xl font-semibold text-gray-900"
+      >
+        Schritt 1: Buchungen auswählen
+      </h2>
+      <BookingTable
         {bookings}
+        bind:filters
+        {searches}
+        bind:sortOrder
+        {resetFilters}
+        bind:emailDelivery
         bind:focusBookingId
-        visibleBookings={visible}
-        totalBookings={allBookings.length}
+        selection={{
+          ids: selectionState.selectedIds,
+          onToggle: emailSelectionStore.toggleSelection,
+          onSelectVisible: selectVisible,
+          onClear: emailSelectionStore.clearSelection,
+        }}
+        onOpenDetails={(documentId, origin) => detailsDialog.openDetails(documentId, origin)}
         {maxTimeSlots}
+        routePlanningDeadline={routePlanningDeadline ?? null}
+        {finalDeadline}
       />
     {:else if currentStep === 2}
       <h2 class="mb-6 text-xl font-semibold text-gray-900">Schritt 2: Anpassungen</h2>
@@ -1239,5 +1294,12 @@
     onCancel={() => {
       approval = null;
     }}
+  />
+  <BookingTableDetailsDialog
+    bind:this={detailsDialog}
+    {bookings}
+    fallbackHeading={selectionHeading}
+    {publicBookingBaseUrl}
+    showConfirmationLink={false}
   />
 </div>

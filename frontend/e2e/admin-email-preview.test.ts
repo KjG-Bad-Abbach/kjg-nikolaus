@@ -130,19 +130,20 @@ function emailRequests(snapshot: AdminSnapshot, path: string): AdminSnapshot['re
   return snapshot.requests.filter((request) => request.path === path);
 }
 
+async function showAllEmailBookings(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' })).toBeVisible();
+  await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  await expect(page.getByRole('checkbox', { name: /^Auswählen:/ })).toHaveCount(4);
+}
+
 async function openEmailSelection(page: Page): Promise<void> {
   await loginAdmin(page);
   await page.goto('/admin/send-emails');
-  await expect(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' })).toBeVisible();
-  await expect(page.locator('.booking-list input[type="checkbox"]')).toHaveCount(4);
+  await showAllEmailBookings(page);
 }
 
 async function selectBooking(page: Page, name: string): Promise<void> {
-  await page
-    .locator('.booking-list > div')
-    .filter({ has: page.getByText(name, { exact: true }) })
-    .getByRole('checkbox')
-    .check();
+  await page.getByRole('checkbox', { name: `Auswählen: ${name}`, exact: true }).check();
 }
 
 async function openGraceCustomization(page: Page): Promise<void> {
@@ -605,6 +606,7 @@ test.describe('Canonical protected email preview', () => {
           Storage.prototype.setItem = setItem;
         }, originalSetItem);
         await page.goBack();
+        await showAllEmailBookings(page);
         await selectBooking(page, 'Grace Bravo');
         await page.getByRole('button', { name: 'Weiter', exact: true }).click();
         await expect(hint).toHaveValue('');
@@ -874,6 +876,7 @@ test.describe('Canonical protected email preview', () => {
     expect(stale.deliveries).toEqual([]);
     expect(stale.bookings).toEqual(scenario.bookings);
     await page.reload();
+    await showAllEmailBookings(page);
     await selectBooking(page, 'Grace Bravo');
     await selectBooking(page, 'Zoe Delta');
     await enterPreview(page);
@@ -905,6 +908,7 @@ test.describe('Canonical protected email preview', () => {
     expect(staleRetry.deliveries.map(({ bookingId }) => bookingId)).toEqual([zoeId]);
     expect(staleRetry.bookings).toEqual(sent.bookings);
     await page.reload();
+    await showAllEmailBookings(page);
     await selectBooking(page, 'Grace Bravo');
     await enterPreview(page);
     await expectCanonicalPreview(page, 'Grace');
@@ -941,6 +945,7 @@ test.describe('Canonical protected email preview', () => {
     const otherPage = await context.newPage();
     try {
       await otherPage.goto('/admin/send-emails');
+      await showAllEmailBookings(otherPage);
       await selectBooking(page, 'Grace Bravo');
       await page.getByRole('button', { name: 'Weiter', exact: true }).click();
       const hint = page.getByTestId(`additional-hint-textarea-${graceId}`);

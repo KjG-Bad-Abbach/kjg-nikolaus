@@ -253,7 +253,6 @@ test('overview inventory unavailable has a distinct German state and still allow
   // Act
   const deliveryStatus = page.getByTestId('booking-row').getByTestId('confirmed-sent');
   await deliveryStatus.scrollIntoViewIfNeeded();
-  await expect(trigger).not.toBeInViewport();
   await deliveryStatus.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
@@ -412,14 +411,97 @@ test('keyboard journey returns from assignment and jumps to bookings', async ({
   await expect(bookingsHeading).toBeInViewport();
 });
 
-test('email main layout follows responsive breakpoints without leaking to sibling admin routes', async ({
+test('email table and stepper fill Step 1, pinned columns stay visible, and Step 2 remains narrow', async ({
   page,
+  adminBackend,
 }) => {
   // Arrange
+  const scenario = createAdminScenario();
+  const booking = scenario.bookings[1];
+  booking.contact_person.last_name = 'Schwarzenberger-Sonnenhausen-Hinteroberstein';
+  const name = `${booking.contact_person.first_name} ${booking.contact_person.last_name}`;
+  const hint = 'Ein längerer Hinweis für die Familie mit gut sichtbarem Text.';
+  booking.confirmation = {
+    ...scenario.bookings[0].confirmation!,
+    documentId: 'confirmation-grace',
+    id: 902,
+    confirmation_sent: false,
+    additional_hint_text: hint,
+  };
+  await adminBackend({ action: 'reset', scenario });
   await loginAdmin(page);
   await page.goto('/admin');
   const body = page.locator('body');
   const main = page.getByRole('main');
+  const table = page.getByTestId('booking-table').getByRole('table');
+  const progress = page.getByTestId('email-wizard-progress');
+  const narrowWidth_px = 375;
+  const viewportHeight_px = 900;
+  const minimumExposedWidth_px = 64;
+
+  async function expectPinnedColumns(hasSelection: boolean): Promise<void> {
+    const column = table.getByRole('columnheader', { name: 'Name', exact: true });
+    const longName = page.getByTestId('booking-name').filter({ hasText: name });
+    const row = table.getByRole('row').filter({ has: longName });
+    const nameCell = row.getByRole('cell').filter({ has: longName });
+    await row.evaluate((element) => {
+      element.scrollIntoView({ block: 'center', inline: 'nearest' });
+      element.closest('table')!.parentElement!.scrollLeft = 0;
+    });
+    const before = (await column.boundingBox())!.x;
+    const scrolled = await table.evaluate((element) => {
+      const scroller = element.parentElement!;
+      scroller.scrollLeft = scroller.scrollWidth;
+      return {
+        distance_px: scroller.scrollLeft,
+        edge_px: scroller.getBoundingClientRect().left,
+        right_px: scroller.getBoundingClientRect().right,
+      };
+    });
+    const nameHeader = (await column.boundingBox())!;
+    const nameBody = (await nameCell.boundingBox())!;
+    let expectedNameLeft_px = scrolled.edge_px;
+    if (hasSelection) {
+      const header = (await table.getByRole('columnheader', { name: 'Auswahl' }).boundingBox())!;
+      const cell = (await row
+        .getByRole('cell')
+        .filter({
+          has: page.getByRole('checkbox', { name: /^Auswählen:/ }),
+        })
+        .first()
+        .boundingBox())!;
+      expect(header.x).toBeCloseTo(scrolled.edge_px, 0);
+      expect(cell.x).toBeCloseTo(header.x, 0);
+      expect(cell.width).toBeCloseTo(header.width, 0);
+      expectedNameLeft_px += header.width;
+    }
+    expect(scrolled.distance_px).toBeGreaterThan(before - expectedNameLeft_px);
+    expect(before).toBeGreaterThan(expectedNameLeft_px);
+    expect(nameHeader.x).toBeCloseTo(expectedNameLeft_px, 0);
+    expect(nameBody.x).toBeCloseTo(expectedNameLeft_px, 0);
+    expect(await longName.evaluate((element) => element.getClientRects().length)).toBeGreaterThan(
+      1,
+    );
+    const pinnedRight_px = nameBody.x + nameBody.width;
+    const nonstickyHint = row.getByText(hint, { exact: true });
+    const hintExposure = await nonstickyHint.evaluate(
+      (element, { pinnedRight_px, scrollerRight_px }) => {
+        const { left, right, top, height } = element.getBoundingClientRect();
+        const exposedLeft_px = Math.max(left, pinnedRight_px);
+        const exposedRight_px = Math.min(right, scrollerRight_px);
+        const width_px = Math.max(0, exposedRight_px - exposedLeft_px);
+        if (width_px === 0) return { width_px, hitHint: false };
+        const hit = document.elementFromPoint(
+          (exposedLeft_px + exposedRight_px) / 2,
+          top + height / 2,
+        );
+        return { width_px, hitHint: element.contains(hit) };
+      },
+      { pinnedRight_px, scrollerRight_px: scrolled.right_px },
+    );
+    expect(hintExposure.width_px).toBeGreaterThanOrEqual(minimumExposedWidth_px);
+    expect(hintExposure.hitHint).toBe(true);
+  }
 
   // Act
   await page.getByRole('link', { name: 'E-Mails versenden', exact: true }).click();
@@ -435,26 +517,44 @@ test('email main layout follows responsive breakpoints without leaking to siblin
     .evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(body).toHaveCSS('background-color', adminBackground);
   for (const { width_px, padding_px } of [
-    { width_px: 375, padding_px: 16 },
+    { width_px: narrowWidth_px, padding_px: 16 },
     { width_px: 640, padding_px: 24 },
     { width_px: 1024, padding_px: 32 },
     { width_px: 1440, padding_px: 32 },
   ]) {
     // Act
-    await page.setViewportSize({ width: width_px, height: 900 });
+    await page.setViewportSize({ width: width_px, height: viewportHeight_px });
 
     // Assert
-    await expect(main).toHaveCSS('max-width', '1280px');
+    await expect(main).toHaveCSS('max-width', 'none');
     await expect(main).toHaveCSS('padding-left', `${padding_px}px`);
     await expect(main).toHaveCSS('padding-right', `${padding_px}px`);
     await expect(main).toHaveCSS('padding-top', '32px');
     await expect(main).toHaveCSS('padding-bottom', '32px');
-    const bounds = await main.boundingBox();
-    expect(bounds!.width).toBe(Math.min(width_px, 1280));
-    expect(bounds!.x).toBe((width_px - bounds!.width) / 2);
+    const viewportWidth_px = await page.evaluate(() => document.documentElement.clientWidth);
+    const contentWidth_px = viewportWidth_px - 2 * padding_px;
+    expect((await main.boundingBox())!.width).toBe(viewportWidth_px);
+    expect((await page.getByTestId('booking-table').boundingBox())!.width).toBe(contentWidth_px);
+    expect((await progress.boundingBox())!.width).toBe(contentWidth_px);
+    if (width_px === narrowWidth_px) await expectPinnedColumns(true);
   }
 
   // Act
+  await page.getByRole('checkbox', { name: `Auswählen: ${name}`, exact: true }).check();
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+
+  // Assert
+  await expect(page.getByRole('heading', { name: 'Schritt 2: Anpassungen' })).toBeVisible();
+  await expect(main).toHaveCSS('max-width', '1280px');
+  const laterBounds = (await main.boundingBox())!;
+  const viewportWidth_px = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(laterBounds.width).toBe(1280);
+  expect(laterBounds.x).toBe((viewportWidth_px - laterBounds.width) / 2);
+  const desktopPadding_px = 32;
+  expect((await progress.boundingBox())!.width).toBe(laterBounds.width - 2 * desktopPadding_px);
+
+  // Act
+  await page.setViewportSize({ width: narrowWidth_px, height: viewportHeight_px });
   await page.goBack();
 
   // Assert
@@ -463,6 +563,7 @@ test('email main layout follows responsive breakpoints without leaking to siblin
   await expect(main).toHaveCSS('max-width', 'none');
   await expect(body).toHaveCSS('background-color', 'rgb(0, 182, 190)');
   await expect(body).toHaveCSS('margin-top', '0px');
+  await expectPinnedColumns(false);
 });
 
 test('overview loads all paginated documents and nested relations through private server requests', async ({
@@ -736,11 +837,9 @@ test('assigned incomplete booking recommends email with final deadline missing a
   const before = (await adminBackend({ action: 'snapshot' })).requests.length;
   // Act
   await page.getByRole('link', { name: 'E-Mails versenden', exact: true }).click();
-  await page.getByLabel('Filtern nach Status').selectOption('ready');
   // Assert
   await expect(page.getByTestId('deadline-summary')).toHaveCount(1);
-  await expect(page.locator('.booking-list > div')).toHaveCount(1);
-  await expect(page.locator('.booking-list')).toContainText('Grace Bravo');
+  await expect(page.getByTestId('booking-name')).toHaveText(['Grace Bravo']);
   const requests = (await adminBackend({ action: 'snapshot' })).requests.slice(before);
   expect(requests.filter(({ path }) => path === '/api/config')).toHaveLength(1);
   expect(

@@ -1,7 +1,6 @@
 import { cdp, page, type Locator } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { flushSync } from 'svelte';
 import type { AdminBooking, DailyTeam } from '$lib/types/admin';
 import { getBookingName } from '$lib/utils/bookingName';
 import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
@@ -25,6 +24,7 @@ vi.mock('../../../../node_modules/@sveltejs/kit/src/runtime/client/client.js', (
   afterNavigate: vi.fn(),
   beforeNavigate: vi.fn(),
   disableScrollHandling: vi.fn(),
+  get_navigation_intent: vi.fn(),
   goto: vi.fn(),
   invalidate: vi.fn(),
   invalidateAll: vi.fn(),
@@ -89,6 +89,16 @@ const filterBookings: AdminBooking[] = [
     confirmation: undefined,
   },
 ];
+
+function recipientCheckboxes(): Locator {
+  return page.getByRole('checkbox', { name: /^Auswählen:/ });
+}
+
+function recipientRow(booking: AdminBooking): Locator {
+  return page.getByTestId('booking-row').filter({
+    has: page.getByRole('checkbox', { name: `Auswählen: ${getBookingName(booking)}`, exact: true }),
+  });
+}
 
 function sent(retry: boolean): Response {
   return new Response(
@@ -443,21 +453,14 @@ describe('customization autosave action integration', () => {
       };
       // Act
       const view = render(SendEmailsPage, { data: loaded });
-      const row = page.getByRole('group', { name: getBookingName(booking), exact: true });
-      const search = page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' });
+      const row = recipientRow(booking);
+      const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
 
       // Assert
       await expect.element(row).toBeVisible();
       await expect.element(row).toHaveFocus();
-      for (const candidate of filterBookings) {
-        await expect
-          .element(
-            page
-              .getByRole('group', { name: getBookingName(candidate), exact: true })
-              .getByRole('checkbox'),
-          )
-          .not.toBeChecked();
-      }
+      expect(recipientCheckboxes().elements()).toHaveLength(1);
+      await expect.element(row.getByRole('checkbox')).not.toBeChecked();
       if (booking.confirmation?.confirmation_sent) {
         await expect.element(row.getByRole('checkbox')).toBeDisabled();
       }
@@ -507,7 +510,9 @@ describe('customization autosave action integration', () => {
     await expect
       .element(page.getByRole('status').filter({ hasText: bookingFocusError }))
       .toBeVisible();
-    expect(page.getByRole('checkbox', { checked: true }).elements()).toHaveLength(0);
+    expect(
+      page.getByRole('checkbox', { name: /^Auswählen:/, checked: true }).elements(),
+    ).toHaveLength(0);
     await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -518,10 +523,10 @@ describe('customization autosave action integration', () => {
       data: {
         ...structuredClone(data),
         bookings: structuredClone(filterBookings),
-        focusBookingId: 'booking-c',
+        focusBookingId: 'booking-a',
       },
     });
-    const row = page.getByRole('group', { name: 'Sam Pending', exact: true });
+    const row = recipientRow(filterBookings[0]);
     const checkbox = row.getByRole('checkbox');
     const next = page.getByRole('button', { name: 'Weiter', exact: true });
     await expect.element(row).toHaveFocus();
@@ -532,6 +537,26 @@ describe('customization autosave action integration', () => {
         .elements()
         .map((button) => button.textContent?.trim().replace(/\s+/g, ' ')),
     ).toEqual(['1 Auswahl', '2 Anpassungen', '3 Vorschau', '4 Bestätigung', '5 Ergebnisse']);
+
+    // Act
+    const details = row.getByRole('button', { name: 'Details: a Family' });
+    await row.getByRole('cell').nth(1).click();
+    const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: a Family' });
+
+    // Assert
+    await expect.element(dialog.getByText('a@example.com', { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByRole('link', { name: 'Bestätigung vorbereiten' }))
+      .not.toBeInTheDocument();
+    await expect.element(checkbox).not.toBeChecked();
+
+    // Act
+    await dialog.getByRole('button', { name: 'Schließen', exact: true }).click();
+
+    // Assert
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(details).toHaveFocus();
+
     // Act
     await checkbox.click();
     await next.click();
@@ -545,14 +570,41 @@ describe('customization autosave action integration', () => {
         .getByTestId(/^booking-card-/)
         .elements(),
     ).toHaveLength(1);
-    await expect.element(page.getByTestId('booking-card-booking-c')).toBeVisible();
+    await expect.element(page.getByTestId('booking-card-booking-a')).toBeVisible();
     // Act
     await page.getByRole('button', { name: 'Zurück', exact: true }).click();
     // Assert
     await expect.element(row).toBeVisible();
     await expect.element(row).not.toHaveFocus();
-    expect(page.getByRole('checkbox', { checked: true }).elements()).toEqual([checkbox.element()]);
+    expect(page.getByRole('checkbox', { name: /^Auswählen:/, checked: true }).elements()).toEqual([
+      checkbox.element(),
+    ]);
     await expect.element(next).toBeEnabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendEmailsPage_SelectAllVisible_Expect_HiddenSelectionAndVisibleRecipientInCustomization', async () => {
+    // Arrange
+    render(SendEmailsPage, { data: structuredClone(data) });
+    const first = recipientRow(bookings[0]);
+    const second = recipientRow(bookings[1]);
+
+    // Act
+    await first.getByRole('checkbox').click();
+    await page.getByRole('searchbox', { name: 'Nach E-Mail suchen' }).fill('b@example.com');
+
+    // Assert
+    await expect.element(first).not.toBeInTheDocument();
+    await expect.element(second.getByRole('checkbox')).not.toBeChecked();
+
+    // Act
+    await page.getByRole('button', { name: 'Alle sichtbaren auswählen' }).click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+
+    // Assert
+    for (const booking of bookings) {
+      await expect.element(page.getByTestId(`booking-card-${booking.documentId}`)).toBeVisible();
+    }
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -582,7 +634,7 @@ describe('customization autosave action integration', () => {
     vi.spyOn(window, 'alert').mockImplementation(() => {});
     mockRequests(async () => previewed());
     const view = render(SendEmailsPage, { data: structuredClone(data) });
-    await page.getByRole('checkbox').first().click();
+    await recipientCheckboxes().first().click();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await page.getByTestId('additional-hint-textarea-booking-a').fill('Previous account only');
     const unfinishedWait_ms = 2000;
@@ -593,10 +645,10 @@ describe('customization autosave action integration', () => {
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' }))
       .toBeVisible();
-    await expect.element(page.getByRole('checkbox').first()).not.toBeChecked();
+    await expect.element(recipientCheckboxes().first()).not.toBeChecked();
     await expect.element(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
     expect(fetch).not.toHaveBeenCalled();
-    await page.getByRole('checkbox').first().click();
+    await recipientCheckboxes().first().click();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await expect.element(page.getByTestId('additional-hint-textarea-booking-a')).toHaveValue('');
   });
@@ -662,7 +714,7 @@ describe('customization autosave action integration', () => {
         url === '?/saveCustomization' ? save(url, options) : Promise.resolve(previewed()),
       );
       render(SendEmailsPage, { data: current });
-      await page.getByRole('checkbox').first().click();
+      await recipientCheckboxes().first().click();
       const next = page.getByRole('button', { name: 'Weiter', exact: true });
       await next.click();
       const hint = page.getByTestId('additional-hint-textarea-booking-a');
@@ -774,7 +826,7 @@ describe('customization autosave action integration', () => {
       mockRequests(async () => previewed());
       const current = structuredClone(data);
       const view = render(SendEmailsPage, { data: current });
-      await page.getByRole('checkbox').first().click();
+      await recipientCheckboxes().first().click();
       await page.getByRole('button', { name: 'Weiter', exact: true }).click();
       const edit = page.getByTestId(testId);
       const standardValue = (edit.element() as HTMLInputElement | HTMLTextAreaElement).value;
@@ -885,94 +937,35 @@ describe('send emails search and status characterization', () => {
       .toBeVisible();
   });
 
-  it('SendEmailsPage_RapidSearchEdits_Expect_ImmediateInputAndOnlyFinalQueryAfter300Milliseconds', async () => {
+  it('SendEmailsPage_InitialReadyFilterAndSearch_Expect_SeparateGlobalAndTableCounters', async () => {
     // Arrange
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const view = render(SendEmailsPage, {
+    render(SendEmailsPage, {
       data: { ...structuredClone(data), bookings: structuredClone(filterBookings) },
     });
-    const search = page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' });
-    const count = page.getByText(/\d von \d Buchungen gefunden/);
-    const beforeDebounce_ms = 299;
-    const debounceBoundary_ms = 1;
-    const unrelatedUpdateDelay_ms = 100;
+    const search = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    const global = page.getByText(/^Alle Buchungen:/);
+    const table = page.getByText(/^In der Tabelle:/);
+    const count = page.getByTestId('booking-count');
 
     // Act
-    await search.fill('a@example.com');
-    flushSync();
+    await recipientRow(filterBookings[0]).getByRole('checkbox').click();
 
     // Assert
-    expect((search.element() as HTMLInputElement).value).toBe('a@example.com');
-    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
+    await expect.element(count).toHaveTextContent(/^1 von 3 Buchungen$/);
+    await expect
+      .element(global)
+      .toHaveTextContent(/1 ausgewählt \(2 zugewiesen \/ 3 mit Wunschzeiten \/ 3 gesamt\)/);
+    await expect
+      .element(table)
+      .toHaveTextContent(/1 ausgewählt \(1 zugewiesen \/ 1 mit Wunschzeiten \/ 1 gesamt\)/);
 
     // Act
-    await vi.advanceTimersByTimeAsync(beforeDebounce_ms);
-    await search.fill('ROBIN');
-    flushSync();
-    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
+    await search.fill('SENT@EXAMPLE.COM');
 
     // Assert
-    expect((search.element() as HTMLInputElement).value).toBe('ROBIN');
-    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
-
-    // Act
-    await vi.advanceTimersByTimeAsync(beforeDebounce_ms - debounceBoundary_ms);
-    flushSync();
-
-    // Assert
-    expect(count.element().textContent).toContain('3 von 3 Buchungen gefunden');
-
-    // Act
-    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
-    flushSync();
-
-    // Assert
-    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
-    expect(page.getByRole('checkbox').elements()).toHaveLength(1);
-    expect(page.getByText('Robin Sent', { exact: true }).elements()).toHaveLength(1);
-
-    // Act
-    await search.fill('');
-    flushSync();
-    await vi.advanceTimersByTimeAsync(unrelatedUpdateDelay_ms);
-    await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions('ready');
-    flushSync();
-
-    // Assert
-    expect((search.element() as HTMLInputElement).value).toBe('');
-    expect(count.element().textContent).toContain('0 von 3 Buchungen gefunden');
-
-    // Act
-    await vi.advanceTimersByTimeAsync(unrelatedUpdateDelay_ms);
-    await view.rerender({
-      data: {
-        ...structuredClone(data),
-        bookings: structuredClone(filterBookings).map((booking) => ({
-          ...booking,
-          confirmation: booking.confirmation
-            ? { ...booking.confirmation, confirmation_sent: false }
-            : undefined,
-        })),
-      },
-    });
-    flushSync();
-
-    // Assert
-    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
-
-    // Act
-    await vi.advanceTimersByTimeAsync(beforeDebounce_ms - 2 * unrelatedUpdateDelay_ms);
-    flushSync();
-
-    // Assert
-    expect(count.element().textContent).toContain('1 von 3 Buchungen gefunden');
-
-    // Act
-    await vi.advanceTimersByTimeAsync(debounceBoundary_ms);
-    flushSync();
-
-    // Assert
-    expect(count.element().textContent).toContain('2 von 3 Buchungen gefunden');
+    await expect.element(count).toHaveTextContent(/^0 von 3 Buchungen$/);
+    await expect.element(global).toHaveTextContent(/1 ausgewählt/);
+    await expect.element(table).toHaveTextContent(/0 ausgewählt/);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -980,52 +973,55 @@ describe('send emails search and status characterization', () => {
     // Arrange
     const view = render(SendEmailsPage, { data: structuredClone(data) });
     const props = vi.mocked(EmailWizard).mock.calls.at(-1)![1];
-    await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions('sent');
+    const delivery = page.getByRole('group', { name: 'Versandstatus' });
+    await delivery.getByRole('checkbox', { name: 'Versendet', exact: true }).click();
+    await delivery.getByRole('checkbox', { name: 'Bereit zum Senden', exact: true }).click();
     // Act
     props.allBookings = props.allBookings.map((booking) => ({
       ...booking,
       confirmation: { ...booking.confirmation!, confirmation_sent: booking.id === 'booking-a' },
     }));
     // Assert
-    await expect
-      .element(page.getByText('1 von 2 Buchungen gefunden', { exact: true }))
-      .toBeVisible();
+    await expect.element(page.getByText('1 von 2 Buchungen', { exact: true })).toBeVisible();
     await expect.element(page.getByText('a Family', { exact: true })).toBeVisible();
     await expect.element(page.getByText('b Family', { exact: true })).not.toBeInTheDocument();
     // Act
     await view.rerender({ data: structuredClone(data) });
     // Assert
-    await expect
-      .element(page.getByText('0 von 2 Buchungen gefunden', { exact: true }))
-      .toBeVisible();
+    await expect.element(page.getByText('0 von 2 Buchungen', { exact: true })).toBeVisible();
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['all', '', ['a Family', 'Robin Sent', 'Sam Pending']],
-    ['ready', '', ['a Family']],
-    ['sent', '', ['Robin Sent']],
-    ['incomplete', '', ['a Family', 'Sam Pending']],
-    ['all', 'ROBIN', ['Robin Sent']],
-    ['all', 'PENDING', ['Sam Pending']],
-    ['all', 'A@EXAMPLE.COM', ['a Family']],
-    ['ready', 'sent@example.com', []],
-    ['all', 'no matching booking', []],
+    [null, 'Name', '', ['a Family', 'Robin Sent', 'Sam Pending']],
+    ['Bereit zum Senden', 'Name', '', ['a Family']],
+    ['Versendet', 'Name', '', ['Robin Sent']],
+    ['Nicht zugewiesen', 'Name', '', ['Sam Pending']],
+    [null, 'Name', 'ROBIN', ['Robin Sent']],
+    [null, 'Name', 'PENDING', ['Sam Pending']],
+    [null, 'E-Mail', 'A@EXAMPLE.COM', ['a Family']],
+    ['Bereit zum Senden', 'E-Mail', 'sent@example.com', []],
+    [null, 'Name', 'no matching booking', []],
   ])(
-    'SendEmailsPage_%sFilterAndSearch%s_Expect_MatchingBookingsAndCount',
-    async (status, search, expectedNames) => {
+    'SendEmailsPage_%sFilterAnd%sSearch%s_Expect_MatchingBookingsAndCount',
+    async (status, column, search, expectedNames) => {
       // Arrange
       render(SendEmailsPage, {
         data: { ...structuredClone(data), bookings: structuredClone(filterBookings) },
       });
       // Act
-      await page.getByRole('combobox', { name: 'Filtern nach Status' }).selectOptions(status);
-      await page.getByRole('textbox', { name: 'Suchen (Name, E-Mail)' }).fill(search);
+      await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+      if (status) {
+        const delivery = page.getByRole('group', { name: 'Versandstatus' });
+        for (const choice of delivery.getByRole('checkbox').all()) {
+          if (choice.element().closest('label')?.textContent?.trim() !== status)
+            await choice.click();
+        }
+      }
+      await page.getByRole('searchbox', { name: `Nach ${column} suchen` }).fill(search);
       // Assert
       await expect
-        .element(
-          page.getByText(`${expectedNames.length} von 3 Buchungen gefunden`, { exact: true }),
-        )
+        .element(page.getByText(`${expectedNames.length} von 3 Buchungen`, { exact: true }))
         .toBeVisible();
       for (const booking of filterBookings) {
         const name = `${booking.contact_person.first_name} ${booking.contact_person.last_name}`;
@@ -1033,7 +1029,7 @@ describe('send emails search and status characterization', () => {
         if (expectedNames.includes(name)) await expect.element(rowName).toBeVisible();
         else await expect.element(rowName).not.toBeInTheDocument();
       }
-      expect(page.getByRole('checkbox').elements()).toHaveLength(expectedNames.length);
+      expect(recipientCheckboxes().elements()).toHaveLength(expectedNames.length);
       expect(fetch).not.toHaveBeenCalled();
     },
   );
@@ -1049,12 +1045,14 @@ describe('send emails search and status characterization', () => {
     render(SendEmailsPage, { data: empty });
     // Assert
     await expect
-      .element(page.getByText('0 von 0 Buchungen gefunden', { exact: true }))
-      .toBeVisible();
-    await expect.element(page.getByText(/0.*ausgewählt/)).toBeVisible();
-    await expect.element(page.getByText('0 zugewiesen', { exact: true })).toBeVisible();
-    await expect.element(page.getByText('0 mit Zeitslots', { exact: true })).toBeVisible();
-    await expect.element(page.getByText('0 gesamt', { exact: true })).toBeVisible();
+      .element(page.getByTestId('booking-count'))
+      .toHaveTextContent(/^0 von 0 Buchungen$/);
+    await expect
+      .element(page.getByText(/^Alle Buchungen:/))
+      .toHaveTextContent(/0 ausgewählt \(0 zugewiesen \/ 0 mit Wunschzeiten \/ 0 gesamt\)/);
+    await expect
+      .element(page.getByText(/^In der Tabelle:/))
+      .toHaveTextContent(/0 ausgewählt \(0 zugewiesen \/ 0 mit Wunschzeiten \/ 0 gesamt\)/);
     await expect.element(page.getByText('Keine Buchungen gefunden', { exact: true })).toBeVisible();
     await expect
       .element(page.getByRole('button', { name: 'Alle sichtbaren auswählen' }))
@@ -1533,7 +1531,7 @@ describe('canonical preview callback', () => {
 
   async function openSelectedBookingPreview(pageData: PageData): Promise<void> {
     render(SendEmailsPage, { data: pageData });
-    await page.getByRole('checkbox').nth(1).click();
+    await recipientRow(selectedBooking).getByRole('checkbox').click();
     const next = page.getByRole('button', { name: 'Weiter', exact: true });
     await next.click();
     await next.click();

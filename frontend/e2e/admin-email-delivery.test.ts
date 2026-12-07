@@ -35,7 +35,18 @@ function deliveryScenario(): ReturnType<typeof createAdminScenario> {
 }
 
 function bookingRow(page: Page, name: string): Locator {
-  return page.locator('.booking-list > div').filter({ has: page.getByText(name, { exact: true }) });
+  return page.getByTestId('booking-row').filter({
+    has: page.getByRole('checkbox', { name: `Auswählen: ${name}`, exact: true }),
+  });
+}
+
+async function filterDelivery(page: Page, label: 'Versendet' | 'Bereit zum Senden'): Promise<void> {
+  const delivery = page.getByRole('group', { name: 'Versandstatus' });
+  await delivery.getByRole('checkbox', { name: label, exact: true }).check();
+  for (const other of ['Versendet', 'Bereit zum Senden', 'Nicht zugewiesen']) {
+    if (other !== label)
+      await delivery.getByRole('checkbox', { name: other, exact: true }).uncheck();
+  }
 }
 
 function resultContent(page: Page, name: string): Locator {
@@ -59,7 +70,9 @@ function sendBodies(snapshot: AdminSnapshot): unknown[] {
 async function openCustomization(page: Page, names: string[]): Promise<void> {
   await loginAdmin(page);
   await page.goto('/admin/send-emails');
-  await expect(page.locator('.booking-list').getByRole('checkbox')).toHaveCount(4);
+  // Recovery also exercises bookings that receive an assignment after this page loads.
+  await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  await expect(page.getByTestId('booking-row')).toHaveCount(4);
   await page.clock.pauseAt(new Date('2030-11-16T18:01:00.000Z'));
   for (const name of names) await bookingRow(page, name).getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Weiter', exact: true }).click();
@@ -114,18 +127,18 @@ async function reviewRetainedResults(page: Page): Promise<void> {
 }
 
 async function expectSentBookings(page: Page, names: string[]): Promise<void> {
-  await page
-    .getByRole('combobox', { name: 'Filtern nach Status', exact: true })
-    .selectOption('sent');
-  await expect(page.locator('.booking-list').getByRole('checkbox')).toHaveCount(names.length);
+  await filterDelivery(page, 'Versendet');
+  await expect(page.getByTestId('booking-row')).toHaveCount(names.length);
   for (const name of names) {
     const row = bookingRow(page, name);
-    await expect(row.getByText('Bereits gesendet', { exact: true })).toBeVisible();
+    await expect(row.getByTestId('confirmed-sent')).toBeVisible();
     await expect(row.getByRole('checkbox')).toBeDisabled();
     await expect(row.getByRole('checkbox')).not.toBeChecked();
   }
-  await page.getByRole('button', { name: 'Alle sichtbaren auswählen', exact: true }).click();
-  await expect(page.locator('.booking-list input:checked')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Alle sichtbaren auswählen', exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: /^Auswählen:/, checked: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
 }
 
@@ -334,10 +347,8 @@ test.describe('Admin confirmation delivery recovery', () => {
       ),
     ).toBe(true);
     await expectSentSelection(page, ['Ada Alpha', 'Grace Bravo']);
-    await page
-      .getByRole('combobox', { name: 'Filtern nach Status', exact: true })
-      .selectOption('ready');
-    await expect(page.locator('.booking-list').getByRole('checkbox')).toHaveCount(0);
+    await filterDelivery(page, 'Bereit zum Senden');
+    await expect(page.getByTestId('booking-row')).toHaveCount(0);
     expect(navigations).toEqual([]);
     const afterSelection = await adminBackend({ action: 'snapshot' });
     expect(afterSelection.deliveries).toEqual(persisted.deliveries);
@@ -497,10 +508,8 @@ test.describe('Admin confirmation delivery recovery', () => {
     ]);
     expect(final.deliveries[2].customization.additional_hint_text).toBe('Reviewed saved hint');
     await expectSentSelection(page, ['Ada Alpha', 'Grace Bravo', 'Zoe Delta']);
-    await page
-      .getByRole('combobox', { name: 'Filtern nach Status', exact: true })
-      .selectOption('ready');
-    await expect(page.locator('.booking-list').getByRole('checkbox')).toHaveCount(1);
+    await filterDelivery(page, 'Bereit zum Senden');
+    await expect(page.getByTestId('booking-row')).toHaveCount(1);
     await expect(bookingRow(page, 'Linus Charlie').getByRole('checkbox')).toBeEnabled();
     expect(sendBodies(await adminBackend({ action: 'snapshot' }))).toEqual(sendBodies(final));
   });

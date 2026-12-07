@@ -166,16 +166,24 @@ try {
   if (manifest.phase === 'assignment') {
     // Act
     await page.goto(`${frontendUrl}/admin/send-emails`);
-    const row = page.locator('.booking-list > div').filter({ hasText: 'assigned-unsent' });
-    await row.getByRole('checkbox').check();
+    const recipient = page.getByRole('checkbox', {
+      name: 'Auswählen: Synthetic assigned-unsent',
+      exact: true,
+    });
+    await recipient.check();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
     // Assert
     await expect(page.getByTestId('email-preview-subject')).not.toBeEmpty();
     // Act
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
-    await page.getByRole('button', { name: 'Jetzt versenden', exact: true }).click();
-    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).last().click();
+    await page.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
+    const sendDialog = page.getByRole('dialog', {
+      name: 'E-Mails wirklich versenden?',
+      exact: true,
+    });
+    await expect(sendDialog).toBeVisible();
+    await sendDialog.getByRole('button', { name: 'E-Mails versenden', exact: true }).click();
     // Assert
     await expect(page.getByRole('heading', { name: 'Schritt 5: Ergebnisse' })).toBeVisible();
     await page.screenshot({ path: join(artifacts, 'admin-send-result.png') });
@@ -189,15 +197,13 @@ try {
     ).toHaveCount(1);
     // Act
     await page.goto(`${frontendUrl}/admin/send-emails`);
-    await page
-      .getByRole('combobox', { name: 'Filtern nach Status', exact: true })
-      .selectOption('sent');
+    const delivery = page.getByRole('group', { name: 'Versandstatus', exact: true });
+    await delivery.getByRole('checkbox', { name: 'Versendet', exact: true }).check();
+    await delivery.getByRole('checkbox', { name: 'Bereit zum Senden', exact: true }).uncheck();
+    await delivery.getByRole('checkbox', { name: 'Nicht zugewiesen', exact: true }).uncheck();
     // Assert
     await expect(
-      page
-        .locator('.booking-list > div')
-        .filter({ hasText: 'assigned-unsent' })
-        .getByText('Bereits gesendet', { exact: true }),
+      page.getByRole('row').filter({ has: recipient }).getByTestId('confirmed-sent'),
     ).toBeVisible();
     console.log('PASS native preview → confirmation send → local capture → persisted sent flag');
   }

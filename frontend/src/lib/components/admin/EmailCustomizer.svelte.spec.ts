@@ -2,7 +2,6 @@ import { page, userEvent } from 'vitest/browser';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import EmailCustomizer, { type CustomizationInputs } from './EmailCustomizer.svelte';
-import BookingSelector from './BookingSelector.svelte';
 import ResultsSummary from './ResultsSummary.svelte';
 import type { AdminBooking } from '$lib/types/admin';
 import type { ComponentProps } from 'svelte';
@@ -102,7 +101,7 @@ describe('EmailCustomizer', () => {
   ];
 
   describe('shared admin scrollbars', () => {
-    it.each(['selection', 'customization', 'results'] as const)(
+    it.each(['customization', 'results'] as const)(
       'AdminScrollbar_%s_Expect_ThemeDrivenScrollableListOnlyInsideApp',
       async (list) => {
         // Arrange
@@ -111,25 +110,17 @@ describe('EmailCustomizer', () => {
           documentId: `booking-${index}`,
         }));
         const { container } =
-          list === 'selection'
-            ? render(BookingSelector, {
-                focusBookingId: null,
-                bookings: manyBookings,
-                visibleBookings: manyBookings,
-                totalBookings: manyBookings.length,
-                maxTimeSlots: 3,
-              })
-            : list === 'customization'
-              ? renderCustomizer({ selectedBookings: manyBookings })
-              : render(ResultsSummary, {
-                  selectedBookings: manyBookings,
-                  results: new Map(
-                    manyBookings.map((booking) => [booking.documentId, { success: true }]),
-                  ),
-                  isBusy: false,
-                  onCheckSentStatus: vi.fn(),
-                  onResendUnresolved: vi.fn(),
-                });
+          list === 'customization'
+            ? renderCustomizer({ selectedBookings: manyBookings })
+            : render(ResultsSummary, {
+                selectedBookings: manyBookings,
+                results: new Map(
+                  manyBookings.map((booking) => [booking.documentId, { success: true }]),
+                ),
+                isBusy: false,
+                onCheckSentStatus: vi.fn(),
+                onResendUnresolved: vi.fn(),
+              });
         container.classList.add('app');
         const scrollContainer = container.querySelector<HTMLElement>('.overflow-y-auto')!;
         const themeProbe = document.createElement('div');

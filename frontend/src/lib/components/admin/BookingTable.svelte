@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { Snippet } from 'svelte';
   import BookingFilterGroup from './BookingFilterGroup.svelte';
+  import BookingSelectionSummary from './BookingSelectionSummary.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
@@ -12,11 +13,14 @@
     ASSIGNMENT_CHOICES,
     COMPLETION_CHOICES,
     DELIVERY_CHOICES,
+    DELIVERY_LABELS,
+    EMAIL_DELIVERY_CHOICES,
     GIFT_CHOICES,
     HINT_PRESENCE_CHOICES,
     flattenHintLineBreaks,
     getBookingColumns,
     getDeadlineState,
+    getEmailDelivery,
     getOverviewBookingName,
     matchesBookingFilters,
     normalizeBookingSearch,
@@ -25,7 +29,15 @@
     type BookingSortColumn,
     type BookingSortOrder,
     type Completion,
+    type EmailDelivery,
   } from '$lib/utils/adminOverview';
+
+  interface Selection {
+    ids: ReadonlySet<string>;
+    onToggle: (documentId: string) => void;
+    onSelectVisible: (documentIds: string[]) => void;
+    onClear: () => void;
+  }
 
   interface Props {
     bookings: AdminBooking[];
@@ -37,6 +49,9 @@
     resetFilters: () => void;
     onOpenDetails: (documentId: string, origin: HTMLButtonElement) => void;
     maxTimeSlots?: number;
+    emailDelivery?: EmailDelivery[];
+    selection?: Selection;
+    focusBookingId?: string | null;
   }
 
   let {
@@ -49,6 +64,9 @@
     resetFilters,
     onOpenDetails,
     maxTimeSlots = 3,
+    emailDelivery = $bindable(),
+    selection,
+    focusBookingId = $bindable(),
   }: Props = $props();
 
   type ColumnPhase = 'active' | 'closed' | 'normal' | 'unavailable';
@@ -85,11 +103,22 @@
   );
 
   const primarySort = $derived(sortOrder[0]);
+  const pinnedName = 'sticky left-(--selection-width) max-w-(--name-width) wrap-anywhere';
+  // A null ID means entry focus was consumed or has no target; undefined omits the capability.
+  const entryFocusEnabled = $derived(focusBookingId !== undefined);
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | null>(null);
+  let tableBody: HTMLTableSectionElement;
   onMount(() => {
-    timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+    if (!focusBookingId) return;
+    const row = tableBody.querySelector<HTMLElement>(
+      `[data-booking-id="${CSS.escape(focusBookingId)}"]`,
+    );
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusBookingId = null;
   });
 
   const bookingRows = $derived(
@@ -127,7 +156,9 @@
         return start ? Date.parse(start) : Number.NEGATIVE_INFINITY;
       }
       case 'delivery':
-        return DELIVERY_CHOICES.indexOf(columns.delivery);
+        return emailDelivery
+          ? EMAIL_DELIVERY_CHOICES.indexOf(getEmailDelivery(booking))
+          : DELIVERY_CHOICES.indexOf(columns.delivery);
     }
   }
 
@@ -143,7 +174,7 @@
    */
   const sortedRows = $derived.by(() => {
     const items = bookingRows.filter(({ booking, columns }) =>
-      matchesBookingFilters(booking, columns, filters, searches),
+      matchesBookingFilters(booking, columns, filters, searches, emailDelivery),
     );
 
     items.sort((a, b) => {
@@ -156,6 +187,25 @@
 
     return items;
   });
+
+  const visibleBookings = $derived(sortedRows.map(({ booking }) => booking));
+  const visibleSelectedCount = $derived(
+    selection
+      ? visibleBookings.filter(({ documentId }) => selection.ids.has(documentId)).length
+      : 0,
+  );
+  const visibleIdsToSelect = $derived.by(() => {
+    const selectedIds = selection?.ids;
+    return selectedIds
+      ? visibleBookings
+          .filter((booking) => canSelect(booking) && !selectedIds.has(booking.documentId))
+          .map(({ documentId }) => documentId)
+      : [];
+  });
+
+  function canSelect(booking: AdminBooking): boolean {
+    return getEmailDelivery(booking) !== 'sent';
+  }
 
   /**
    * Handle column header click to toggle sort
@@ -180,14 +230,12 @@
     documentId: string,
   ): void {
     const row = event.currentTarget;
-    if (
-      event.defaultPrevented ||
-      !(event.target instanceof Element) ||
-      event.target.closest(
-        'a, button, input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], [data-selectable-value]',
-      )
-    )
-      return;
+    if (event.defaultPrevented || !(event.target instanceof Element)) return;
+    const interactive = event.target.closest(
+      'a, button, input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], [data-selectable-value]',
+    );
+    // The row itself can be focusable for entry links; only interactive children block row clicks.
+    if (interactive && interactive !== row) return;
 
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && selection.containsNode(row, true)) return;
@@ -207,6 +255,8 @@
     class={[
       'h-full p-0 text-left align-top text-xs font-medium tracking-wider uppercase',
       phaseClasses[phase],
+      column === 'name' && [pinnedName, 'z-20'],
+      column === 'name' && (phase === 'normal' || phase === 'unavailable') && 'bg-gray-50',
     ]}
     scope="col"
     aria-label={label}
@@ -307,19 +357,52 @@
         {sortedRows.length} von {bookings.length} Buchungen
       </p>
       <p>Alle oder keine Häkchen in einer Gruppe zeigen alle Werte dieser Gruppe.</p>
+      {#if selection}
+        <p aria-live="polite">
+          In der Tabelle:
+          <BookingSelectionSummary
+            bookings={visibleBookings}
+            selectedCount={visibleSelectedCount}
+          />
+        </p>
+      {/if}
     </div>
-    <button
-      type="button"
-      onclick={resetFilters}
-      class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-    >
-      Alle Filter zurücksetzen
-    </button>
+    <div class="flex flex-wrap gap-2">
+      {#if selection}
+        <button
+          type="button"
+          onclick={() => selection?.onSelectVisible(visibleIdsToSelect)}
+          disabled={visibleIdsToSelect.length === 0}
+          class="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+        >
+          Alle sichtbaren auswählen
+        </button>
+        <button
+          type="button"
+          onclick={selection.onClear}
+          disabled={selection.ids.size === 0}
+          class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:text-gray-500"
+        >
+          Auswahl aufheben
+        </button>
+      {/if}
+      <button
+        type="button"
+        onclick={resetFilters}
+        class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+      >
+        Alle Filter zurücksetzen
+      </button>
+    </div>
   </div>
   <!-- Contain the absolutely positioned screen-reader labels in the table scroller. -->
-  <div class="relative overflow-x-auto">
+  <div class="@container relative overflow-x-auto">
     <!-- A definite table height lets the inner layout tables fill their cells without capping row heights. -->
-    <table class="h-px min-w-full divide-y divide-gray-200">
+    <table
+      class="h-px min-w-full divide-y divide-gray-200"
+      style:--selection-width={selection ? '6rem' : '0rem'}
+      style:--name-width="max(8rem, (100cqi - var(--selection-width)) * 0.4)"
+    >
       <thead class="bg-gray-50">
         <tr>
           {#snippet addressFilter()}
@@ -383,11 +466,19 @@
             />
           {/snippet}
           {#snippet deliveryFilter()}
-            <BookingFilterGroup
-              label="Versandstatus"
-              choices={DELIVERY_CHOICES}
-              bind:selected={filters.delivery}
-            />
+            {#if emailDelivery}
+              <BookingFilterGroup
+                label="Versandstatus"
+                choices={EMAIL_DELIVERY_CHOICES}
+                bind:selected={() => emailDelivery!, (selected) => (emailDelivery = selected)}
+              />
+            {:else}
+              <BookingFilterGroup
+                label="Versandstatus"
+                choices={DELIVERY_CHOICES}
+                bind:selected={filters.delivery}
+              />
+            {/if}
           {/snippet}
           {#snippet hintFilter()}
             <div class="space-y-2">
@@ -399,6 +490,14 @@
               />
             </div>
           {/snippet}
+          {#if selection}
+            <th
+              scope="col"
+              class="sticky left-0 z-20 w-(--selection-width) min-w-(--selection-width) border-r border-gray-200 bg-gray-50 px-3 py-3 align-top text-xs font-medium tracking-wider text-gray-700 normal-case"
+            >
+              Auswahl
+            </th>
+          {/if}
           {@render columnHeader('Adresse', planningPhase, 'address', addressFilter)}
           {@render columnHeader(
             'Gewählte Zeitfenster',
@@ -417,14 +516,32 @@
           {@render columnHeader('Bestätigungshinweis', 'normal', 'hint', hintFilter)}
         </tr>
       </thead>
-      <tbody class="divide-y divide-gray-200 bg-white">
+      <tbody bind:this={tableBody} class="divide-y divide-gray-200 bg-white">
         {#each sortedRows as { booking, columns } (booking.documentId)}
           {@const selectedTimeSlotCount = booking.time_slots?.length ?? 0}
+          {@const delivery = emailDelivery ? getEmailDelivery(booking) : columns.delivery}
           <tr
-            class="cursor-pointer hover:bg-gray-50"
+            class="group cursor-pointer hover:bg-gray-50"
+            class:focus-within:bg-blue-50={selection !== undefined}
+            tabindex={entryFocusEnabled ? -1 : undefined}
+            data-booking-id={entryFocusEnabled ? booking.documentId : undefined}
             data-testid="booking-row"
             onclick={(event) => handleRowClick(event, booking.documentId)}
           >
+            {#if selection}
+              <td
+                class="sticky left-0 z-10 border-r border-gray-200 bg-white px-3 py-4 text-center group-focus-within:bg-blue-50 group-hover:bg-gray-50"
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`Auswählen: ${getBookingName(booking)}`}
+                  checked={selection.ids.has(booking.documentId)}
+                  disabled={!canSelect(booking)}
+                  onchange={() => selection?.onToggle(booking.documentId)}
+                  class="h-4 w-4 rounded text-blue-600 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed"
+                />
+              </td>
+            {/if}
             <td
               class={['px-6 py-4 whitespace-nowrap', phaseClasses[planningPhase]]}
               data-phase={planningPhase}
@@ -438,22 +555,31 @@
               {@render stepBadge(columns.timeSlots, selectedTimeSlotCount)}
             </td>
             <td
-              class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
+              class={[
+                'py-4',
+                phaseClasses[finalPhase],
+                pinnedName,
+                'z-10',
+                (finalPhase === 'normal' || finalPhase === 'unavailable') &&
+                  'bg-white group-focus-within:bg-blue-50 group-hover:bg-gray-50',
+              ]}
               data-phase={finalPhase}
             >
-              <span class="cursor-text" data-selectable-value data-testid="booking-name">
-                {getOverviewBookingName(booking)}
-              </span>
-              <button
-                type="button"
-                aria-label={`Details: ${getBookingName(booking)}`}
-                aria-haspopup="dialog"
-                class="ml-2 rounded px-2 py-1 text-sm font-medium underline hover:bg-black/10 focus:outline-2 focus:outline-current"
-                data-details-trigger
-                onclick={(event) => onOpenDetails(booking.documentId, event.currentTarget)}
-              >
-                Details
-              </button>
+              <div class="w-max max-w-(--name-width) px-6">
+                <span class="cursor-text" data-selectable-value data-testid="booking-name">
+                  {getOverviewBookingName(booking)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Details: ${getBookingName(booking)}`}
+                  aria-haspopup="dialog"
+                  class="ml-2 rounded px-2 py-1 text-sm font-medium underline hover:bg-black/10 focus:outline-2 focus:outline-current"
+                  data-details-trigger
+                  onclick={(event) => onOpenDetails(booking.documentId, event.currentTarget)}
+                >
+                  Details
+                </button>
+              </div>
             </td>
             <td
               class={['px-6 py-4 whitespace-nowrap', phaseClasses[finalPhase]]}
@@ -496,10 +622,21 @@
               {/if}
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-gray-700" data-phase="normal">
-              {#if booking.confirmation?.confirmation_sent}
-                <span class="text-green-600" data-testid="confirmed-sent">✓ Versendet</span>
+              {#if delivery === 'sent'}
+                <span class="text-green-600" data-testid="confirmed-sent">
+                  ✓ {DELIVERY_LABELS.sent}
+                </span>
+              {:else if delivery === 'notSent'}
+                <span class="text-gray-400" data-testid="not-confirmed"
+                  >{DELIVERY_LABELS.notSent}</span
+                >
               {:else}
-                <span class="text-gray-400" data-testid="not-confirmed">Nicht versendet</span>
+                <span class={delivery === 'ready' ? 'text-blue-600' : 'text-gray-700'}>
+                  {#if delivery === 'ready'}
+                    <span aria-hidden="true">➤</span>
+                  {/if}
+                  {DELIVERY_LABELS[delivery]}
+                </span>
               {/if}
             </td>
             <td class="min-w-48 px-6 py-4 text-sm text-gray-700" data-phase="normal">

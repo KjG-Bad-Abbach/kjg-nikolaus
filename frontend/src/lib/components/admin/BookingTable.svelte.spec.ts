@@ -2,6 +2,7 @@ import { page, userEvent } from 'vitest/browser';
 import { describe, it, expect, vi } from 'vitest';
 import { render as renderComponent } from 'vitest-browser-svelte';
 import type { ComponentProps } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import BookingTable from './BookingTable.svelte';
 import type { AdminBooking, ContactPerson } from '$lib/types/admin';
 import {
@@ -44,6 +45,126 @@ describe('BookingTable', () => {
     routePlanningDeadline: '2026-12-01T18:00:00Z',
     finalDeadline: '2026-12-03T18:00:00Z',
   };
+
+  it('BookingTable_EntryFocusWithoutSelection_Expect_TargetRowFocused', async () => {
+    // Arrange
+    const targetBooking = mockBooking2;
+
+    // Act
+    render(BookingTable, {
+      ...deadlineProps,
+      bookings: [mockBooking1, targetBooking],
+      focusBookingId: targetBooking.documentId,
+    });
+
+    // Assert
+    const target = page
+      .getByRole('row')
+      .filter({ has: page.getByText(targetBooking.contact_person.email, { exact: true }) });
+    await expect.element(target).toHaveFocus();
+    expect(target.getByRole('checkbox').elements()).toHaveLength(0);
+  });
+
+  it('BookingTable_EmailSelection_Expect_VisibleEligibleRowsOnlyAndClearIncludesHiddenRows', async () => {
+    // Arrange
+    const ready = {
+      ...mockBooking2,
+      confirmation: {
+        ...mockBooking2.confirmation!,
+        assigned_time_slot: mockBooking1.confirmation!.assigned_time_slot,
+      },
+    };
+    const sent = mockBooking1;
+    const unassigned = {
+      ...mockBooking1,
+      documentId: 'unassigned',
+      contact_person: { first_name: 'Sam', last_name: 'Pending', email: 'pending@elsewhere.test' },
+      time_slots: [],
+      confirmation: undefined,
+    };
+    const ids = new SvelteSet<string>();
+    const onOpenDetails = vi.fn();
+    const view = render(BookingTable, {
+      ...deadlineProps,
+      bookings: [ready, sent, unassigned],
+      emailDelivery: [],
+      onOpenDetails,
+      selection: {
+        ids,
+        onToggle(id) {
+          if (!ids.delete(id)) ids.add(id);
+        },
+        onSelectVisible(idsToSelect) {
+          idsToSelect.forEach((id) => ids.add(id));
+        },
+        onClear: () => ids.clear(),
+      },
+    });
+    const summary = page.getByText(/^In der Tabelle:/);
+    const checkbox = (booking: AdminBooking) =>
+      page.getByRole('checkbox', {
+        name: `Auswählen: ${booking.contact_person.first_name} ${booking.contact_person.last_name}`,
+        exact: true,
+      });
+    const selectVisible = page.getByRole('button', { name: 'Alle sichtbaren auswählen' });
+    const clear = page.getByRole('button', { name: 'Auswahl aufheben' });
+    const readyLabel = page.getByText(/^➤\s*Bereit zum Senden$/);
+    const sentLabel = page.getByTestId('confirmed-sent');
+
+    // Assert
+    await expect.element(readyLabel).toBeVisible();
+    await expect.element(readyLabel).toHaveClass('text-blue-600');
+    expect(readyLabel.element().querySelector('[aria-hidden="true"]')?.textContent).toBe('➤');
+    await expect.element(sentLabel).toHaveTextContent(/^✓ Versendet$/);
+    await expect.element(sentLabel).toHaveClass('text-green-600');
+    await expect.element(checkbox(sent)).toBeDisabled();
+    await expect.element(clear).toBeDisabled();
+
+    // Act
+    await checkbox(unassigned).click();
+
+    // Assert
+    await expect.element(checkbox(unassigned)).toBeChecked();
+
+    // Act
+    await checkbox(unassigned).click();
+
+    // Assert
+    await expect.element(checkbox(unassigned)).not.toBeChecked();
+
+    // Act
+    await checkbox(unassigned).click();
+    await view.rerender({ searches: { name: '', email: 'example.com', hint: '' } });
+    await selectVisible.click();
+
+    // Assert
+    await expect.element(checkbox(unassigned)).not.toBeInTheDocument();
+    await expect.element(checkbox(ready)).toBeChecked();
+    await expect.element(checkbox(sent)).not.toBeChecked();
+    await expect.element(summary).toHaveTextContent(/1 ausgewählt/);
+    await expect.element(selectVisible).toBeDisabled();
+    expect([...ids]).toEqual([unassigned.documentId, ready.documentId]);
+    expect(onOpenDetails).not.toHaveBeenCalled();
+
+    // Act
+    await view.rerender({ searches: { name: '', email: 'no.example', hint: '' } });
+
+    // Assert
+    await expect
+      .element(summary)
+      .toHaveTextContent(/0 ausgewählt \(0 zugewiesen \/ 0 mit Wunschzeiten \/ 0 gesamt\)/);
+    await expect.element(selectVisible).toBeDisabled();
+    await expect.element(clear).toBeEnabled();
+
+    // Act
+    await clear.click();
+    await view.rerender({ searches: { name: '', email: '', hint: '' } });
+
+    // Assert
+    await expect.element(checkbox(unassigned)).not.toBeChecked();
+    await expect.element(checkbox(ready)).not.toBeChecked();
+    await expect.element(clear).toBeDisabled();
+  });
 
   it('BookingTable_RowSelectionAndInteractiveDescendants_Expect_OnlyPlainClickOrDetailsActivation', async () => {
     // Arrange
@@ -600,10 +721,16 @@ describe('BookingTable', () => {
     { column: 'children', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
     { column: 'assignment', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
     { column: 'delivery', ascending: ['B', 'C', 'A'], descending: ['A', 'B', 'C'] },
+    {
+      column: 'delivery',
+      emailMode: true,
+      ascending: ['B', 'C', 'A'],
+      descending: ['A', 'C', 'B'],
+    },
     { column: 'hint', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
   ])(
-    'BookingTable_SortColumn_Expect_ColumnValuesInBothDirections ($column)',
-    async ({ column, ascending, descending }) => {
+    'BookingTable_SortColumn_Expect_ColumnValuesInBothDirections ($column, email mode: $emailMode)',
+    async ({ column, ascending, descending, emailMode }) => {
       // Arrange
       const savedSlot = mockBooking1.confirmation!.assigned_time_slot!;
       const emptyContact = { first_name: '', last_name: '', email: '' };
@@ -657,7 +784,11 @@ describe('BookingTable', () => {
           });
       }
 
-      render(BookingTable, { ...deadlineProps, bookings });
+      render(BookingTable, {
+        ...deadlineProps,
+        bookings,
+        emailDelivery: emailMode ? [] : undefined,
+      });
       const header = page.getByTestId(`sort-${column}`);
 
       // Act

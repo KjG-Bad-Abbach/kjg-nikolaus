@@ -1,13 +1,12 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { isTimeSlotFull } from '$lib/utils/bookingInventory';
   import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
   import { formatAdminDate } from '$lib/utils/dateFormat';
   import BookingTable from '$lib/components/admin/BookingTable.svelte';
-  import BookingDetailsContent from '$lib/components/admin/BookingDetailsContent.svelte';
-  import ConfirmDialog from '$lib/components/admin/ConfirmDialog.svelte';
+  import BookingTableDetailsDialog from '$lib/components/admin/BookingTableDetailsDialog.svelte';
   import type { InventoryTimeSlot } from '$lib/types/admin';
   import { useDebouncedSearchQuery } from '$lib/utils/debouncedSearchQuery.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
@@ -42,39 +41,8 @@
   let overviewStorage: Storage | undefined;
   let overviewStorageUnavailable = $state(false);
 
-  let detailsBookingId = $state<string | null>(null);
-  let detailsOrigin: HTMLButtonElement | null = null;
-  let bookingsHeading: HTMLHeadingElement;
-  const detailsBooking = $derived(
-    detailsBookingId === null
-      ? undefined
-      : data.bookings.find((booking) => booking.documentId === detailsBookingId),
-  );
-
-  function openDetails(documentId: string, origin: HTMLButtonElement): void {
-    // Give native close the same return target for row clicks and button activation.
-    origin.focus({ preventScroll: true });
-    detailsOrigin = origin;
-    detailsBookingId = documentId;
-  }
-
-  async function closeDetails(): Promise<void> {
-    const origin = detailsOrigin;
-    detailsOrigin = null;
-    detailsBookingId = null;
-    await tick();
-    if (detailsBookingId !== null || !bookingsHeading?.isConnected) return;
-    if (origin?.isConnected && origin.getClientRects().length > 0) {
-      if (document.activeElement !== origin) origin.focus({ preventScroll: true });
-      origin.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    } else {
-      bookingsHeading.focus();
-    }
-  }
-
-  $effect(() => {
-    if (detailsBookingId !== null && !detailsBooking) void closeDetails();
-  });
+  let bookingsHeading = $state<HTMLHeadingElement>();
+  let detailsDialog: ReturnType<typeof BookingTableDetailsDialog>;
 
   function applyFilters(next: BookingFilters): void {
     filters = next;
@@ -309,7 +277,7 @@
           {searches}
           bind:sortOrder
           {resetFilters}
-          onOpenDetails={openDetails}
+          onOpenDetails={(documentId, origin) => detailsDialog.openDetails(documentId, origin)}
           maxTimeSlots={data.config.max_time_slots}
           routePlanningDeadline={data.config.route_planning_deadline}
           finalDeadline={data.config.final_deadline}
@@ -319,33 +287,18 @@
   </section>
 </div>
 
-<div data-sveltekit-preload-data="false">
-  <ConfirmDialog
-    open={detailsBooking !== undefined}
-    title="Buchungsdetails"
-    message=""
-    onConfirm={closeDetails}
-    onCancel={closeDetails}
-  >
-    {#snippet content(titleId)}
-      <BookingDetailsContent
-        booking={detailsBooking}
-        bookings={data.bookings}
-        publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
-        {titleId}
-        onClose={closeDetails}
-      >
-        {#snippet controls()}
-          <p class="mt-3 text-sm">
-            <a
-              href={resolve('/admin/assign-slots')}
-              class="text-blue-700 underline hover:text-blue-900"
-            >
-              Zur Zeitslot-Zuweisung
-            </a>
-          </p>
-        {/snippet}
-      </BookingDetailsContent>
-    {/snippet}
-  </ConfirmDialog>
-</div>
+<BookingTableDetailsDialog
+  bind:this={detailsDialog}
+  bookings={data.bookings}
+  fallbackHeading={bookingsHeading}
+  publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
+  showConfirmationLink
+>
+  {#snippet controls()}
+    <p class="mt-3 text-sm">
+      <a href={resolve('/admin/assign-slots')} class="text-blue-700 underline hover:text-blue-900">
+        Zur Zeitslot-Zuweisung
+      </a>
+    </p>
+  {/snippet}
+</BookingTableDetailsDialog>

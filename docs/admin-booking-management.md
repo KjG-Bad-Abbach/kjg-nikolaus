@@ -341,7 +341,6 @@ Name matches the displayed full name and email matches only the email address, u
 `Bestätigungshinweis` searches the full hint text the same way, including text clipped in the preview.
 Hint search treats whitespace runs, including line breaks, as a single space in both the query and the saved text.
 Inputs update immediately; the instance-owned debounce helper applies text queries after 300 ms and cancels replaced queries and timers on unmount.
-The email page keeps its own search and matching rules.
 
 Choices combine with OR inside one group and AND across groups and searches.
 Selecting all or clearing every choice leaves that group unrestricted.
@@ -667,13 +666,27 @@ Internal wizard navigation also warns when edits lack a current backup or acknow
 Storage events and a native, metadata-only `BroadcastChannel` retire old-owner editors in other open pages; they do not replicate edits or coordinate authentication.
 Storage failures remain visible and do not prevent native logout; the UI gives recovery or manual-cleanup guidance rather than claiming a safe backup or complete purge.
 
-## Confirmation follow-up locates a booking without selecting it
+## The confirmation workflow starts with the shared booking table
+
+Step 1 uses the overview's columns, sort controls, and filter rules, but applies text searches immediately.
+Its delivery filter starts at `Bereit zum Senden`, meaning an assigned slot and no sent flag.
+The filter can also show unassigned and sent bookings.
+Any unsent booking is eligible for selection, even without an assigned slot.
+You can select rows individually or use `Alle sichtbaren auswählen` to add eligible visible rows.
+`Auswahl aufheben` clears the entire selection.
+Filters keep hidden selections.
+The page summary covers the full inventory and selection; the table summary covers only visible bookings and their selections.
+In each scope, assigned, with preferred slots, and total count bookings in that scope, not just selected recipients.
+While scrolling horizontally, `Name` pins to the left edge in the overview and beside `Auswahl` in Step 1.
+The table and stepper use the full page width with normal padding in Step 1; later steps use the narrower wizard layout.
+
+### Confirmation follow-up locates a booking without selecting it
 
 Details on both pages link ready bookings to `/admin/send-emails?bookingId=<documentId>`.
 Only the assignment page guards navigation when scheduling changes are pending.
 The protected email loader resolves the target against its authorized parent booking collection without another lookup.
 Missing targets produce safe guidance; failed collection/config reads retain the existing load error.
-The newly mounted selection step consumes the target once, focuses and reveals its row, and leaves recipient checkboxes unchanged.
+The newly mounted selection step filters to the target's delivery status, focuses its row once, and leaves recipient checkboxes unchanged.
 Sent and slotless targets retain their normal status and restrictions.
 Later filtering, save acknowledgments and returning to selection do not rearm focus.
 The link neither previews nor dispatches email; current eligibility, explicit failed-save recovery, reviewed preview and uncertain-delivery safeguards still apply.

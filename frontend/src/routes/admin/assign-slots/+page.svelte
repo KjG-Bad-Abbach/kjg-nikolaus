@@ -913,6 +913,7 @@
       publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
       {titleId}
       onClose={closeDetails}
+      showConfirmationLink
     >
       {#snippet controls(booking, timeZone)}
         {@const bookingId = booking.documentId}

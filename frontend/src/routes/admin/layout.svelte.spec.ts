@@ -135,7 +135,8 @@ function wizardFixture(): {
         focusBookingId: null,
         userId: serverUser.id,
         allBookings: [booking],
-        visibleBookings: [booking],
+        finalDeadline: config.final_deadline,
+        publicBookingBaseUrl: null,
         maxTimeSlots: config.max_time_slots,
         mailTimeZone: config.time_zone,
         routePlanningDeadline: config.route_planning_deadline,
@@ -319,7 +320,7 @@ describe('AdminLayout', () => {
       const activate = vi.spyOn(Storage.prototype, 'setItem');
       const { props, save } = wizardFixture();
       const view = render(LayoutEditorHarness, props);
-      await page.getByRole('checkbox').first().click();
+      await page.getByRole('checkbox', { name: 'Auswählen: Alex Family' }).click();
       await page.getByRole('button', { name: 'Weiter', exact: true }).click();
       const input = page.getByTestId('additional-hint-textarea-booking-a');
       await expect.element(input).toBeEnabled();
@@ -460,7 +461,7 @@ describe('AdminLayout', () => {
 
     // Act
     render(LayoutEditorHarness, props);
-    await page.getByRole('checkbox').first().click();
+    await page.getByRole('checkbox', { name: 'Auswählen: Alex Family' }).click();
     await page.getByRole('button', { name: 'Weiter', exact: true }).click();
 
     // Assert

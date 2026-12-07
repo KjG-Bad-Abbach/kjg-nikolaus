@@ -324,7 +324,7 @@
     <p role="status" class="mx-6 mt-6 text-sm text-gray-600">Buchungen werden geladen …</p>
   {/if}
   <main
-    class="p-6 has-[.admin-email-page]:mx-auto has-[.admin-email-page]:max-w-7xl has-[.admin-email-page]:px-4 has-[.admin-email-page]:py-8 sm:has-[.admin-email-page]:px-6 lg:has-[.admin-email-page]:px-8"
+    class="p-6 has-[.admin-email-later-step]:max-w-7xl has-[.admin-email-page]:mx-auto has-[.admin-email-page]:px-4 has-[.admin-email-page]:py-8 sm:has-[.admin-email-page]:px-6 lg:has-[.admin-email-page]:px-8"
     aria-busy={loadingBookings}
   >
     {#if draftStorageError}

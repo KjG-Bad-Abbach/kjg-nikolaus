@@ -18,6 +18,7 @@ const bookingProps = {
   publicBookingBaseUrl: ' https://booking.example.test/visits/// ',
   titleId: 'booking-details-title',
   onClose: vi.fn(),
+  showConfirmationLink: true,
 };
 const exactLink = 'https://booking.example.test/visits/?id=Kind%20%2F%3F%25%26%C3%A4';
 const copy = page.getByRole('button', { name: 'Buchungslink kopieren', exact: true });
