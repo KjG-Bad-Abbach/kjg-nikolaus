@@ -10,6 +10,7 @@
     formatPlanningAppointment,
     formatPlanningInterval,
     formatPlanningSlot,
+    getPlanningAppointment,
     getPlanningConflicts,
     getPlanningInterval,
     planningConflictExplanation,
@@ -62,11 +63,15 @@
   }
 </script>
 
-{#snippet detailField(label: string, value: string | null | undefined)}
+{#snippet detailField(label: string, value: string | Snippet | null | undefined)}
   <div>
     <dt class="font-semibold">{label}</dt>
     <dd class="wrap-anywhere whitespace-pre-wrap">
-      {value != null && isFilled(value) ? value : emptyDetail}
+      {#if typeof value === 'function'}
+        {@render value()}
+      {:else}
+        {value != null && isFilled(value) ? value : emptyDetail}
+      {/if}
     </dd>
   </div>
 {/snippet}
@@ -85,32 +90,53 @@
     <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
       Buchungsdetails: {getBookingName(booking)}
     </h2>
-    <p class="text-sm text-gray-800" data-testid="effective-appointment">
-      Termin: {formatPlanningAppointment(booking, timeZone)}
-      {#if confirmation?.assigned_team}
-        {`· Team: ${confirmation.assigned_team.name} (${formatAdminCalendarDate(confirmation.assigned_team.date)})`}
+    {#snippet appointmentValue()}
+      <span data-testid="effective-appointment">{formatPlanningAppointment(booking, timeZone)}</span
+      >
+      {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
+        <span class="ml-1 text-gray-600" data-testid="original-slot-reference">
+          <span class="sr-only">Ursprünglicher Zeitslot: </span>
+          <s>{formatPlanningSlot(original, timeZone)}</s>
+        </span>
       {/if}
-    </p>
-    <p class="mt-1 text-sm font-medium text-gray-800" data-testid="confirmation-status">
-      {#if isReadyForConfirmation(booking)}
-        Bestätigung ausstehend
-      {:else if confirmation?.confirmation_sent === true}
-        Als gesendet markiert
-      {:else}
-        Vor einer Bestätigung ist ein Zeitslot nötig
-      {/if}
-    </p>
+    {/snippet}
+    {#snippet confirmationStatusValue()}
+      {@const pending = isReadyForConfirmation(booking)}
+      <span data-testid="confirmation-status">
+        {#if pending || confirmation?.confirmation_sent === true}
+          <span
+            class={[
+              'inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium',
+              pending ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800',
+            ]}
+          >
+            {pending ? 'Bestätigung ausstehend' : 'Als gesendet markiert'}
+          </span>
+        {:else}
+          Vor einer Bestätigung ist ein Zeitslot nötig
+        {/if}
+      </span>
+    {/snippet}
+    <dl class="space-y-3 text-sm text-gray-700">
+      {@render detailField(
+        'Termin',
+        getPlanningAppointment(booking) !== undefined ? appointmentValue : null,
+      )}
+      {@render detailField(
+        'Team',
+        confirmation?.assigned_team
+          ? `${confirmation.assigned_team.name} (${formatAdminCalendarDate(confirmation.assigned_team.date)})`
+          : null,
+      )}
+      {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
+      {@render detailField('Versandstatus', confirmationStatusValue)}
+    </dl>
     {#if isReadyForConfirmation(booking)}
       <a
         href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(booking.documentId)}`)}
         class="mt-1 inline-block text-sm text-blue-700 underline hover:text-blue-900"
         >Bestätigung vorbereiten</a
       >
-    {/if}
-    {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
-      <p class="mt-1 text-sm" data-testid="original-slot-reference">
-        {`Ursprünglicher Zeitslot: ${formatPlanningSlot(original, timeZone)}`}
-      </p>
     {/if}
     {#if conflicts.length > 0}
       <section
@@ -163,9 +189,8 @@
         {@render detailField('Kontakt', getBookingName(booking))}
         {@render detailField('E-Mail', booking.contact_person?.email)}
         {@render detailField('Telefon', booking.contact_person?.phone_number)}
-        {@render detailField('Adresse', formatBookingAddress(booking.location))}
+        {@render detailField('Adresse', formatBookingAddress(booking.location, ''))}
         {@render detailField('Geschenkablage', booking.present_location)}
-        {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
       </dl>
       <h3 class="mt-4 font-semibold text-gray-900">Kinder</h3>
       {#each booking.children as child, index (index)}

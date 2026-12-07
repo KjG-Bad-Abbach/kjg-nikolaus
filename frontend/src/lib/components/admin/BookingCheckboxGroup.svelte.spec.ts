@@ -267,12 +267,24 @@ describe('BookingCheckboxGroup', () => {
   );
 
   it.each([
-    [undefined, undefined, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
-    [null, null, 'Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt', false],
+    [undefined, undefined, 'Adresse fehlt', false],
+    [null, null, 'Adresse fehlt', false],
+    [
+      { street: ' ', house_number: '', zip_code: ' ', place: '' },
+      undefined,
+      'Adresse fehlt',
+      false,
+    ],
     [
       { street: ' Bachweg ', house_number: null, zip_code: ' ', place: ' Dorf ' },
       '   ',
       'Bachweg Hausnummer fehlt, PLZ fehlt Dorf',
+      false,
+    ],
+    [
+      { street: '', house_number: ' 2 ', zip_code: ' 12345 ', place: ' ' },
+      undefined,
+      'Straße fehlt 2, 12345 Ort fehlt',
       false,
     ],
     [
@@ -282,7 +294,7 @@ describe('BookingCheckboxGroup', () => {
       true,
     ],
   ])(
-    'BookingCheckboxGroup_Address%jAndNotes%j_Expect_ExplicitMissingPartsAndFilledNotesCue',
+    'BookingCheckboxGroup_Address%jAndNotes%j_Expect_AddressFallbacksAndFilledNotesCue',
     async (location, notes, expectedAddress, notesPresent) => {
       // Arrange
       const notesGap_px = 8;
@@ -315,7 +327,7 @@ describe('BookingCheckboxGroup', () => {
       const footerBounds = footer.getBoundingClientRect();
       const detailsBounds = details.element().getBoundingClientRect();
       expect(detailsBounds.left).toBeCloseTo(footerBounds.left, 0);
-      await expect.element(page.getByTestId('booking-address')).toHaveTextContent(expectedAddress);
+      expect(page.getByTestId('booking-address').element().textContent).toBe(expectedAddress);
       await expect
         .element(page.getByRole('checkbox', { name: 'Unbenannt', exact: true }))
         .toBeDisabled();

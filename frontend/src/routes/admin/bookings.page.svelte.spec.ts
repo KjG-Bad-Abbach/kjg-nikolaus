@@ -157,18 +157,15 @@ describe('AdminPage bookings', () => {
     const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
     await expect
       .element(dialog.getByTestId('effective-appointment'))
-      .toHaveTextContent(
-        `Termin: ${formatPlanningAppointment(selected, timeZone)} · Team: Team A (01.12.2099)`,
-      );
+      .toHaveTextContent(formatPlanningAppointment(selected, timeZone));
     await expect
       .element(dialog.getByTestId('booking-conflicts'))
       .toHaveTextContent('Robin Complete:');
-    await expect
-      .element(dialog.getByTestId('original-slot-reference'))
-      .toHaveTextContent(formatPlanningSlot(assignedSlot, timeZone));
-    await expect
-      .element(dialog.getByTestId('confirmation-status'))
-      .toHaveTextContent('Bestätigung ausstehend');
+    const originalSlot = dialog.getByTestId('original-slot-reference');
+    await expect.element(originalSlot).toBeVisible();
+    expect(originalSlot.element().querySelector('s')).toHaveTextContent(
+      formatPlanningSlot(assignedSlot, timeZone),
+    );
     await expect
       .element(dialog.getByRole('link', { name: 'Bestätigung vorbereiten' }))
       .toHaveAttribute('href', '/admin/send-emails?bookingId=complete');
@@ -181,13 +178,16 @@ describe('AdminPage bookings', () => {
     ]);
     const preferredWindow = formatPlanningSlot(assignedSlot, timeZone);
     expect(fields).toEqual([
+      ['Termin', expect.stringContaining(formatPlanningAppointment(selected, timeZone))],
+      ['Team', 'Team A (01.12.2099)'],
+      ['Bestätigungshinweis', 'Use the side entrance'],
+      ['Versandstatus', 'Bestätigung ausstehend'],
       ['Gewählte Zeitfenster', expect.stringContaining(preferredWindow)],
       ['Kontakt', 'Alex Complete'],
       ['E-Mail', 'alex@example.com'],
       ['Telefon', '123456789'],
       ['Adresse', 'Main Street 1, 93077 Bad Abbach'],
       ['Geschenkablage', 'Hallway'],
-      ['Bestätigungshinweis', 'Use the side entrance'],
       ['Name', 'Child'],
       ['Erkennungsmerkmal', 'Blue scarf'],
       ['Ansprache', 'Very helpful'],
@@ -307,6 +307,12 @@ describe('AdminPage bookings', () => {
       const hintValue = page.elementLocator(hintLabel.element().nextElementSibling!);
       await expect.element(hintValue).toBeVisible();
       expect(hintValue.element().textContent).toBe(expected ?? '—');
+      if (sent) {
+        const statusLabel = dialog.getByText('Versandstatus', { exact: true });
+        expect(statusLabel.element().nextElementSibling).toHaveTextContent(
+          /^Als gesendet markiert$/,
+        );
+      }
     },
   );
 
@@ -406,6 +412,7 @@ describe('AdminPage bookings', () => {
     const unscheduled: AdminBooking = {
       ...complete,
       contact_person: { ...complete.contact_person, phone_number: '' },
+      location: undefined,
       present_location: ' ',
       time_slots: [],
       children: [],
@@ -425,9 +432,6 @@ describe('AdminPage bookings', () => {
     // Assert
     const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
     await expect
-      .element(dialog.getByTestId('effective-appointment'))
-      .toHaveTextContent(/^Termin: Kein Termin zugewiesen$/);
-    await expect
       .element(dialog.getByTestId('confirmation-status'))
       .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
     await expect
@@ -442,12 +446,48 @@ describe('AdminPage bookings', () => {
       await expect.element(emptyList).toBeVisible();
       await expect.element(emptyList).toHaveTextContent(/^—$/);
     }
-    for (const label of ['Telefon', 'Geschenkablage', 'Weitere Hinweise']) {
+    for (const label of [
+      'Termin',
+      'Team',
+      'Adresse',
+      'Telefon',
+      'Geschenkablage',
+      'Weitere Hinweise',
+    ]) {
       expect(
         dialog.getByText(label, { exact: true }).element().nextElementSibling,
       ).toHaveTextContent(/^—$/);
     }
   });
+
+  it.each([
+    ['AllBlank', { street: ' ', house_number: '', zip_code: ' ', place: '' }, '—'],
+    [
+      'MissingHouseNumberAndPostalCode',
+      { street: ' Bachweg ', house_number: '', zip_code: ' ', place: ' Dorf ' },
+      'Bachweg Hausnummer fehlt, PLZ fehlt Dorf',
+    ],
+    [
+      'MissingStreetAndPlace',
+      { street: '', house_number: ' 2 ', zip_code: ' 12345 ', place: ' ' },
+      'Straße fehlt 2, 12345 Ort fehlt',
+    ],
+  ] as const)(
+    'AdminPage_Address%s_Expect_LabeledAddressFallback',
+    async (_, location, expectedAddress) => {
+      // Arrange
+      const booking: AdminBooking = { ...complete, location };
+      render(AdminPage, { data: { ...requestData, bookings: [booking] } });
+
+      // Act
+      await page.getByRole('button', { name: 'Details: Alex Complete' }).click();
+
+      // Assert
+      const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
+      const label = dialog.getByText('Adresse', { exact: true });
+      expect(label.element().nextElementSibling?.textContent).toBe(expectedAddress);
+    },
+  );
 
   it('AdminPage_SelectedBookingRemoved_Expect_ClosedDialogAndVisibleHeadingFocus', async () => {
     // Arrange

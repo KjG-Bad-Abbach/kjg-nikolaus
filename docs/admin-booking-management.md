@@ -209,10 +209,23 @@ Closing returns focus to the row's `Details` button, or to the booking overview 
 
 Both pages render `BookingDetailsContent` inside `ConfirmDialog`, which owns the native dialog lifecycle.
 The shared content formats saved appointments, time conflicts and family information in the browser's time zone where applicable.
-Both popups show the same `Bestätigungshinweis`, separately from the family's `Weitere Hinweise`.
-Plain-text fields in both popups preserve spaces and line breaks and wrap long text.
+Both dialogs show four separate fields:
+
+- `Termin` shows the saved override or, if there is none, the assigned slot's start.
+  When an assigned slot exists and the override differs from its start, the original slot range appears struck through beside the effective appointment.
+  Without an assigned slot, `Termin` still shows a saved override and shows `—` only if there is no override.
+- `Team` shows the saved team name and its calendar date.
+  Without an assigned team, it shows `—`.
+- `Bestätigungshinweis` shows the saved confirmation email hint, separately from the family's `Weitere Hinweise`.
+- `Versandstatus` shows `Als gesendet markiert` when the saved sent flag is set, `Bestätigung ausstehend` for an assigned but unsent booking, or `Vor einer Bestätigung ist ein Zeitslot nötig` otherwise.
+  The sent flag does not prove email receipt.
+
+Plain-text fields preserve spaces and line breaks and wrap long text.
 Empty plain-text fields (including whitespace-only values) and empty preferred-slot or child lists show `—`.
-Composed fields such as contact names and addresses keep their own formatting and fallbacks.
+Contact names keep their own formatting and fallback.
+If all four address parts are blank, the labeled `Adresse` field shows `—`, while unlabeled addresses in assignment rows, work groups and team routes show `Adresse fehlt`.
+Partial addresses keep the same format in both views: `street house number, postal code place`, with `Straße fehlt`, `Hausnummer fehlt`, `PLZ fehlt` or `Ort fehlt` in place of each missing part.
+
 The overview injects a link to the assignment page instead of edit controls.
 Opening, inspecting, or closing overview details does not request more data; links load their destinations only when followed.
 The assignment page supplies its own scheduling controls and pending feedback, manages approval and focus, and passes acknowledged booking updates into the open details.
@@ -403,7 +416,7 @@ Grid rows reuse the loaded `AdminBooking` collection for full addresses and note
 `bookingPlanning.ts` owns address presentation and village/street/natural-house-number ordering, with stable name/document-ID ties.
 Compact rows place the address beside the name and use centered separators between bookings within a slot.
 Copies assigned elsewhere initially show only name, address and an accessible expansion button; expansion restores their inline reassignment, clock/team controls and details action.
-Rows, work groups and team visits open the same page-owned details popup, which owns the saved appointment/team summary (including the team day), confirmation status/action and explicit slot chooser alongside preferred slots, contact details, gift location, children and parent notes.
+Rows, work groups and team visits open the same page-owned dialog, which adds the slot chooser to the [shared booking details](#both-admin-pages-share-booking-details-without-sharing-edit-state).
 The deadline warning remains visible before editing opens; individual assignment controls stay disabled while details remain accessible.
 
 The popup's native per-booking slot chooser lists all slots chronologically, marks family preferences and disables full alternatives while retaining the current assignment and unassignment.

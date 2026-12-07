@@ -28,6 +28,15 @@ function useBrowserTimeZone(timeZone: string): void {
   });
 }
 
+async function getSlotCell(slotId: string): Promise<ReturnType<typeof page.getByTestId>> {
+  // Keep the locator independent of the cell text, which changes when a copy expands.
+  const cells = page.getByTestId('time-slot-cell');
+  const findCellIndex = () =>
+    cells.elements().findIndex((cell) => cell.getAttribute('data-slot-id') === slotId);
+  await expect.poll(findCellIndex).toBeGreaterThanOrEqual(0);
+  return cells.nth(findCellIndex());
+}
+
 const createMockTimeSlot = (
   id: string,
   start: string,
@@ -174,9 +183,7 @@ describe('TimeSlotGrid', () => {
     await expect.element(visits[1]).toHaveTextContent('Amselweg 3, 54321 Bonn');
     expect(south.getByTestId('team-route-visit').all()).toHaveLength(1);
     await expect.element(south).toHaveTextContent('Unbenannt');
-    await expect
-      .element(south)
-      .toHaveTextContent('Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt');
+    await expect.element(south.getByText('Adresse fehlt', { exact: true })).toBeVisible();
 
     // Act
     await visits[1].getByRole('button', { name: 'Details: Optional Family', exact: true }).click();
@@ -275,10 +282,7 @@ describe('TimeSlotGrid', () => {
       const selectedRoutes = selectedDay.getByTestId('team-route').all();
       const teamOnlyRoute = teamOnlyDay.getByTestId('team-route');
       const optionalBookings = page.getByTestId('optional-bookings');
-      const laterSlot = page
-        .getByTestId('time-slot-cell')
-        .all()
-        .find((cell) => cell.element().getAttribute('data-slot-id') === 'slot-later')!;
+      const laterSlot = await getSlotCell(laterTimeSlot.documentId);
       const northBookingDisclosure = laterSlot.getByRole('button', {
         name: /^(Aufklappen|Einklappen): North Family$/,
       });
@@ -739,7 +743,8 @@ describe('TimeSlotGrid', () => {
       expect(group.element().querySelector('input,select')).toBeNull();
     }
     expect(page.getByTestId('booking-checkbox-item').all()).toHaveLength(6);
-    const cells = page.getByTestId('time-slot-cell').all();
+    expect(page.getByTestId('time-slot-cell').all()).toHaveLength(timeSlots.length);
+    const cells = await Promise.all(timeSlots.map((slot) => getSlotCell(slot.documentId)));
     for (const cell of cells) {
       expect(
         cell.getByRole('combobox', { name: 'Zeitslot: Flagged Family', exact: true }).all(),
@@ -1065,9 +1070,11 @@ describe('TimeSlotGrid', () => {
     });
 
     // Assert
-    const cells = page.getByTestId('time-slot-cell').all();
-    const aliceItems = cells.map((cell) => cell.getByTestId('booking-checkbox-item').all()[0]);
-    await expect.element(cells[0]).toHaveAttribute('data-slot-id', 'slot-a');
+    const cells = await Promise.all(timeSlots.map((slot) => getSlotCell(slot.documentId)));
+    const aliceItems = cells.map((cell) => cell.getByTestId('booking-checkbox-item').nth(0));
+    await expect
+      .element(page.getByTestId('time-slot-cell').nth(0))
+      .toHaveAttribute('data-slot-id', 'slot-a');
     await expect.element(aliceItems[0]).toHaveAttribute('data-booking-id', 'booking-a');
     await expect.element(cells[0].getByRole('checkbox', { name: 'Alice Smith' })).toBeChecked();
     await expect

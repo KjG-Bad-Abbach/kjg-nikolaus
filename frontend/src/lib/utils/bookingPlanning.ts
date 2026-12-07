@@ -25,8 +25,16 @@ export function compareTeamNames(a: DailyTeam, b: DailyTeam): number {
   return textOrder.compare(a.name, b.name) || a.documentId.localeCompare(b.documentId);
 }
 
-export function formatBookingAddress(location: AdminBooking['location']): string {
-  return `${trim(location?.street) || 'Straße fehlt'} ${trim(location?.house_number) || 'Hausnummer fehlt'}, ${trim(location?.zip_code) || 'PLZ fehlt'} ${trim(location?.place) || 'Ort fehlt'}`;
+export function formatBookingAddress(
+  location: AdminBooking['location'],
+  emptyAddress = 'Adresse fehlt',
+): string {
+  const street = trim(location?.street);
+  const houseNumber = trim(location?.house_number);
+  const zipCode = trim(location?.zip_code);
+  const place = trim(location?.place);
+  if (!street && !houseNumber && !zipCode && !place) return emptyAddress;
+  return `${street || 'Straße fehlt'} ${houseNumber || 'Hausnummer fehlt'}, ${zipCode || 'PLZ fehlt'} ${place || 'Ort fehlt'}`;
 }
 
 export function compareBookingLocations(a: AdminBooking, b: AdminBooking): number {

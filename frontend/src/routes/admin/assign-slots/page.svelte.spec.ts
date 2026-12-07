@@ -451,10 +451,17 @@ async function expandBookingCopies(): Promise<void> {
   }
 }
 
+async function getSlotCell(slotId: string): Promise<ReturnType<typeof page.getByTestId>> {
+  // Keep the locator independent of the cell text, which changes when a copy expands.
+  const cells = page.getByTestId('time-slot-cell');
+  const findCellIndex = () =>
+    cells.elements().findIndex((cell) => cell.getAttribute('data-slot-id') === slotId);
+  await expect.poll(findCellIndex).toBeGreaterThanOrEqual(0);
+  return cells.nth(findCellIndex());
+}
+
 async function expandSlotBookingCopy(slotId: string, name: string): Promise<void> {
-  const cell = () => document.querySelector(`[data-slot-id="${CSS.escape(slotId)}"]`);
-  await expect.poll(cell).not.toBeNull();
-  const row = page.elementLocator(cell()!).getByRole('group', { name, exact: true });
+  const row = (await getSlotCell(slotId)).getByRole('group', { name, exact: true });
   await row.getByRole('button', { name: `Aufklappen: ${name}`, exact: true }).click();
   await expect.element(row.getByRole('checkbox')).toBeVisible();
 }
@@ -483,7 +490,23 @@ async function withBookingDetails(
 }
 
 function detailValue(details: ReturnType<typeof page.getByTestId>, label: string): Element {
-  return details.getByText(label, { exact: true }).element().nextElementSibling!;
+  const term = Array.from(details.element().querySelectorAll('dt')).find(
+    (term) => term.textContent === label,
+  );
+  return term!.nextElementSibling!;
+}
+
+async function expectVisibleAppointmentAndTeam(
+  details: Locator,
+  expectedAppointment: string,
+  expectedTeam: string,
+): Promise<void> {
+  const appointment = details.getByTestId('effective-appointment');
+  const team = detailValue(details, 'Team');
+  await expect.element(appointment).toBeVisible();
+  await expect.element(page.elementLocator(team)).toBeVisible();
+  expect(appointment.element().textContent).toBe(expectedAppointment);
+  expect(team.textContent).toBe(expectedTeam);
 }
 
 async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>): Promise<void> {
@@ -1232,17 +1255,16 @@ describe('AssignmentPage', () => {
         .element(teamlessWork)
         .toHaveTextContent(`(${recovery === 'retry' ? 0 : initialTeamlessCount})`);
       await withBookingDetails('Alex Family', async (details) => {
-        const summary = details.getByTestId('effective-appointment');
-        await expect
-          .element(summary)
-          .toHaveTextContent(
-            recovery === 'retry' || state !== 'first assignment'
-              ? appointmentLabel(override)
-              : 'Kein Termin zugewiesen',
+        if (recovery === 'retry' || state !== 'first assignment') {
+          expect(details.getByTestId('effective-appointment').element()).toHaveTextContent(
+            appointmentLabel(override),
           );
-        if (recovery === 'retry' || state === 'same-team other row')
-          await expect.element(summary).toHaveTextContent('Team: North');
-        else await expect.element(summary).not.toHaveTextContent('Team: North');
+        } else {
+          expect(detailValue(details, 'Termin')).toHaveTextContent(/^—$/);
+        }
+        expect(detailValue(details, 'Team').textContent).toBe(
+          recovery === 'retry' || state === 'same-team other row' ? 'North (07.12.2026)' : '—',
+        );
         await expect
           .element(details.getByTestId('confirmation-status'))
           .toHaveTextContent(
@@ -1313,7 +1335,7 @@ describe('AssignmentPage', () => {
         name: 'Buchungsdetails: Alex Family',
         exact: true,
       });
-      const savedAppointment = `Termin: ${appointmentLabel(slot.start)}`;
+      const savedAppointment = appointmentLabel(slot.start);
       await expect.element(chooser).toHaveValue(slot.documentId);
       if (recovery === 'restore') {
         const options = (chooser.element() as HTMLSelectElement).options;
@@ -1722,8 +1744,7 @@ describe('AssignmentPage', () => {
     async (sent) => {
       // Arrange
       const override = '2026-12-07T20:45:00.000Z';
-      const savedSummary = `Termin: ${appointmentLabel(override)} · Team: North (07.12.2026)`;
-      const removedSummary = `Termin: ${appointmentLabel(sent ? override : slot.start)}`;
+      const removedAppointment = appointmentLabel(sent ? override : slot.start);
       const data = teamAssignedData(sent, override);
       setSlotCapacity(data, 2);
       data.bookings.push({
@@ -1793,7 +1814,11 @@ describe('AssignmentPage', () => {
       });
       expectRowSchedulingLocked('Alex Family');
       await withBookingDetails('Alex Family', async (details) => {
-        await expect.element(details.getByText(savedSummary, { exact: true })).toBeVisible();
+        await expectVisibleAppointmentAndTeam(
+          details,
+          appointmentLabel(override),
+          'North (07.12.2026)',
+        );
         await expect.element(details.getByRole('combobox', { name: /^Zeitslot:/ })).toBeDisabled();
         await expect
           .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
@@ -1836,7 +1861,7 @@ describe('AssignmentPage', () => {
       }
       await expect.element(page.getByTestId('teamless-bookings')).toHaveTextContent('Alex Family');
       await withBookingDetails('Alex Family', async (details) => {
-        await expect.element(details.getByText(removedSummary, { exact: true })).toBeVisible();
+        await expectVisibleAppointmentAndTeam(details, removedAppointment, '—');
         await expect
           .element(details.getByRole('combobox', { name: 'Zeitslot: Alex Family', exact: true }))
           .toHaveValue(slot.documentId);
@@ -1858,9 +1883,9 @@ describe('AssignmentPage', () => {
       // Assert
       await expect.element(checkbox).toBeChecked();
       await expect.element(select).toHaveValue('');
-      await withBookingDetails('Alex Family', async (details) => {
-        await expect.element(details.getByText(removedSummary, { exact: true })).toBeVisible();
-      });
+      await withBookingDetails('Alex Family', (details) =>
+        expectVisibleAppointmentAndTeam(details, removedAppointment, '—'),
+      );
       expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
@@ -1894,15 +1919,9 @@ describe('AssignmentPage', () => {
     await expect.element(select).toBeEnabled();
     await expect.element(alternate).toBeEnabled();
     await expect.element(select).toHaveFocus();
-    await withBookingDetails('Alex Family', async (details) => {
-      await expect
-        .element(
-          details.getByText(`Termin: ${appointmentLabel(override)} · Team: North (07.12.2026)`, {
-            exact: true,
-          }),
-        )
-        .toBeVisible();
-    });
+    await withBookingDetails('Alex Family', (details) =>
+      expectVisibleAppointmentAndTeam(details, appointmentLabel(override), 'North (07.12.2026)'),
+    );
     expect(fetch).not.toHaveBeenCalled();
     expect(unloadPrevented()).toBe(false);
   });
@@ -1913,8 +1932,8 @@ describe('AssignmentPage', () => {
       // Arrange
       const override = '2026-12-07T20:45:00.000Z';
       const freshOverride = '2026-12-08T21:15:00.000Z';
-      const freshSummary = `Termin: ${appointmentLabel(freshOverride)} · Team: North (07.12.2026)`;
-      const removedSummary = `Termin: ${appointmentLabel(slot.start)}`;
+      const freshAppointment = appointmentLabel(freshOverride);
+      const removedAppointment = appointmentLabel(slot.start);
       const data = teamAssignedData(true, override);
       const team = data.teams![0];
       const fresh = {
@@ -1990,9 +2009,9 @@ describe('AssignmentPage', () => {
         additional_hint_text: fresh.additional_hint_text,
         confirmation_sent: false,
       });
-      await withBookingDetails('Alex Family', async (details) => {
-        await expect.element(details.getByText(freshSummary, { exact: true })).toBeVisible();
-      });
+      await withBookingDetails('Alex Family', (details) =>
+        expectVisibleAppointmentAndTeam(details, freshAppointment, 'North (07.12.2026)'),
+      );
       expect(unloadPrevented()).toBe(true);
 
       // Act
@@ -2031,10 +2050,13 @@ describe('AssignmentPage', () => {
         additional_hint_text: fresh.additional_hint_text,
         confirmation_sent: false,
       });
-      await withBookingDetails('Alex Family', async (details) => {
-        const summary = recovery === 'retry' ? removedSummary : freshSummary;
-        await expect.element(details.getByText(summary, { exact: true })).toBeVisible();
-      });
+      await withBookingDetails('Alex Family', (details) =>
+        expectVisibleAppointmentAndTeam(
+          details,
+          recovery === 'retry' ? removedAppointment : freshAppointment,
+          recovery === 'retry' ? '—' : 'North (07.12.2026)',
+        ),
+      );
       expect(unloadPrevented()).toBe(false);
 
       if (recovery === 'retry') {
@@ -2053,9 +2075,9 @@ describe('AssignmentPage', () => {
         await expect
           .element(page.getByRole('checkbox', { name: 'Alex Family', exact: true }).nth(0))
           .toBeChecked();
-        await withBookingDetails('Alex Family', async (details) => {
-          await expect.element(details.getByText(removedSummary, { exact: true })).toBeVisible();
-        });
+        await withBookingDetails('Alex Family', (details) =>
+          expectVisibleAppointmentAndTeam(details, removedAppointment, '—'),
+        );
         expect(fetch).toHaveBeenCalledTimes(4);
       }
     },
@@ -2439,7 +2461,9 @@ describe('AssignmentPage', () => {
       )
       .mockResolvedValueOnce(saved(null, wideSlot, 'booking-Robin'));
     const view = render(AssignmentPage, { data });
-    const [first, middle, wide] = page.getByTestId('time-slot-cell').all();
+    const first = await getSlotCell(slot.documentId);
+    const middle = await getSlotCell(middleSlot.documentId);
+    const wide = await getSlotCell(wideSlot.documentId);
     const alexTeam = wide.getByRole('combobox', { name: 'Team: Alex Family', exact: true });
     const charlie = { name: 'Charlie Family', exact: true };
     const charlieFirst = first.getByRole('checkbox', charlie);
@@ -3205,10 +3229,14 @@ describe('AssignmentPage', () => {
       // Assert
       const details = page.getByTestId('booking-details');
       await expect.element(details).toBeVisible();
-      const summary = details.getByTestId('effective-appointment').element();
-      expect(summary.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        `Termin: ${appointment} · Team: Current team (05.12.2030)`,
+      const effectiveAppointment = details.getByTestId('effective-appointment').element();
+      expect(effectiveAppointment.textContent).toBe(appointment);
+      expect(effectiveAppointment.parentElement).toBe(detailValue(details, 'Termin'));
+      expect(detailValue(details, 'Team').textContent).toBe('Current team (05.12.2030)');
+      expect(detailValue(details, 'Bestätigungshinweis').textContent).toBe(
+        'Keep current membership',
       );
+      expect(detailValue(details, 'Versandstatus')).toHaveTextContent(/^Bestätigung ausstehend$/);
       expect(fetch).not.toHaveBeenCalled();
     },
   );
@@ -3248,7 +3276,7 @@ describe('AssignmentPage', () => {
       }
       await withBookingDetails('Alex Family', async (details) => {
         const summary = details.getByTestId('effective-appointment');
-        await expect.element(summary).toHaveTextContent('Team: Second');
+        expect(detailValue(details, 'Team')).toHaveTextContent('Second (');
         await expect.element(summary).toHaveTextContent(appointmentLabel(override));
       });
     },
@@ -3341,9 +3369,7 @@ describe('AssignmentPage', () => {
         await expect
           .element(details.getByTestId('confirmation-status'))
           .toHaveTextContent('Als gesendet markiert');
-        await expect
-          .element(details.getByTestId('effective-appointment'))
-          .toHaveTextContent('Kein Termin zugewiesen');
+        expect(detailValue(details, 'Termin')).toHaveTextContent(/^—$/);
         await expect.element(details.getByRole('combobox', { name: /^Zeitslot:/ })).toHaveValue('');
         if (locked) expectAssignmentControlsLocked();
       }
@@ -3366,9 +3392,10 @@ describe('AssignmentPage', () => {
           .toHaveTextContent('Bestätigung ausstehend');
         await expect
           .element(details.getByTestId('effective-appointment'))
-          .toHaveTextContent(
-            `Termin: ${appointmentLabel(expectedStart)}${mode === 'team' ? ` · Team: ${team.name} (${formatAdminCalendarDate(team.date)})` : ''}`,
-          );
+          .toHaveTextContent(appointmentLabel(expectedStart));
+        expect(detailValue(details, 'Team').textContent).toBe(
+          mode === 'team' ? `${team.name} (${formatAdminCalendarDate(team.date)})` : '—',
+        );
         await expect
           .element(details.getByRole('combobox', { name: /^Zeitslot:/ }))
           .toHaveValue(secondSlot.documentId);
@@ -3620,7 +3647,7 @@ describe('AssignmentPage', () => {
       await withBookingDetails('Alex Family', async (details) => {
         const summary = details.getByTestId('effective-appointment');
         await expect.element(summary).toHaveTextContent(appointmentLabel(override ?? slot.start));
-        await expect.element(summary).toHaveTextContent('Team: Second');
+        expect(detailValue(details, 'Team')).toHaveTextContent('Second (');
         await expect
           .element(details.getByTestId('confirmation-status'))
           .toHaveTextContent(sent ? 'Als gesendet markiert' : 'Bestätigung ausstehend');
@@ -3651,9 +3678,9 @@ describe('AssignmentPage', () => {
         await withBookingDetails('Alex Family', async (details) => {
           const summary = details.getByTestId('effective-appointment');
           await expect.element(summary).toHaveTextContent(appointmentLabel(override ?? slot.start));
-          await expect
-            .element(summary)
-            .toHaveTextContent(`Team: Second (${formatAdminCalendarDate(second.date)})`);
+          expect(detailValue(details, 'Team').textContent).toBe(
+            `Second (${formatAdminCalendarDate(second.date)})`,
+          );
         });
         expect(fetch).toHaveBeenCalledOnce();
       }
@@ -3849,9 +3876,8 @@ describe('AssignmentPage', () => {
     await withBookingDetails('Alex Family', async (details) => {
       await expect
         .element(details.getByTestId('effective-appointment'))
-        .toHaveTextContent(
-          `Termin: ${appointmentLabel(moved.toISOString())} · Team: Later (08.12.2026)`,
-        );
+        .toHaveTextContent(appointmentLabel(moved.toISOString()));
+      expect(detailValue(details, 'Team').textContent).toBe('Later (08.12.2026)');
     });
     expectAssignmentForms(expectedForms);
   });
@@ -3956,9 +3982,13 @@ describe('AssignmentPage', () => {
       expect(fetch).toHaveBeenCalledOnce();
       expect(unloadPrevented()).toBe(true);
       await withBookingDetails('Alex Family', async (details) => {
-        await expect
-          .element(details.getByTestId('effective-appointment'))
-          .toHaveTextContent(sent ? appointmentLabel(before) : 'Kein Termin zugewiesen');
+        if (sent) {
+          await expect
+            .element(details.getByTestId('effective-appointment'))
+            .toHaveTextContent(appointmentLabel(before));
+        } else {
+          expect(detailValue(details, 'Termin')).toHaveTextContent(/^—$/);
+        }
         await expect.element(details.getByRole('combobox', { name: /^Zeitslot:/ })).toBeDisabled();
         await expect
           .element(details.getByTestId('confirmation-status'))
@@ -4658,9 +4688,7 @@ describe('AssignmentPage', () => {
 
       // Assert
       await withBookingDetails('Alex Family', async (details) => {
-        await expect
-          .element(details.getByTestId('effective-appointment'))
-          .toHaveTextContent('Team: North');
+        expect(detailValue(details, 'Team')).toHaveTextContent('North (');
       });
 
       // Act
@@ -4669,7 +4697,7 @@ describe('AssignmentPage', () => {
       // Assert
       await withBookingDetails('Alex Family', async (details) => {
         const summary = details.getByTestId('effective-appointment');
-        await expect.element(summary).toHaveTextContent('Team: Authoritative South');
+        expect(detailValue(details, 'Team')).toHaveTextContent('Authoritative South (');
         await expect
           .element(summary)
           .toHaveTextContent(appointmentLabel(before.assigned_time_slot!.start));
@@ -4696,7 +4724,7 @@ describe('AssignmentPage', () => {
         // Assert
         await withBookingDetails('Alex Family', async (details) => {
           const summary = details.getByTestId('effective-appointment');
-          await expect.element(summary).toHaveTextContent('Team: Authoritative South');
+          expect(detailValue(details, 'Team')).toHaveTextContent('Authoritative South (');
           await expect.element(summary).toHaveTextContent(appointmentLabel(override));
           await expect
             .element(details.getByTestId('confirmation-status'))
@@ -5204,7 +5232,7 @@ describe('AssignmentPage', () => {
       await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
 
       // Assert
-      await expect.element(summary).toHaveTextContent('Kein Termin zugewiesen');
+      await expect.poll(() => detailValue(details, 'Termin').textContent?.trim()).toBe('—');
       expect(rows.all()).toHaveLength(2);
       for (const cell of page.getByTestId('time-slot-cell').all()) {
         expect(cell.getByRole('checkbox', { name: 'Alex Family', exact: true }).all()).toHaveLength(
@@ -6045,9 +6073,7 @@ describe('AssignmentPage', () => {
     expect(options[1].disabled).toBe(true);
     await expect.element(warning).toHaveTextContent('(1/1)');
     await expect.element(details.getByTestId('original-slot-reference')).not.toBeInTheDocument();
-    await expect
-      .element(details.getByTestId('effective-appointment'))
-      .toHaveTextContent(/^Termin: Kein Termin zugewiesen$/);
+    expect(detailValue(details, 'Termin')).toHaveTextContent(/^—$/);
     await expect
       .element(details.getByTestId('confirmation-status'))
       .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
@@ -7857,12 +7883,10 @@ describe('AssignmentPage', () => {
     // Assert
     const details = page.getByTestId('booking-details');
     await expect.element(details).toHaveTextContent('Unbenannt');
-    await expect
-      .element(details)
-      .toHaveTextContent('Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt');
     for (const label of [
       'E-Mail',
       'Telefon',
+      'Adresse',
       'Geschenkablage',
       'Bestätigungshinweis',
       'Name',
@@ -8910,7 +8934,8 @@ describe('AssignmentPage', () => {
         contact_person: { first_name: 'Robin', last_name: 'Family', email: 'robin@example.test' },
       });
       const view = render(AssignmentPage, { data });
-      const [firstCell, secondCell] = page.getByTestId('time-slot-cell').all();
+      const firstCell = await getSlotCell(slot.documentId);
+      const secondCell = await getSlotCell(secondSlot.documentId);
       const first = firstCell.getByRole('checkbox', { name: 'Alex Family', exact: true });
       const second = secondCell.getByRole('checkbox', { name: 'Alex Family', exact: true });
       const other = firstCell.getByRole('checkbox', { name: 'Robin Family', exact: true });

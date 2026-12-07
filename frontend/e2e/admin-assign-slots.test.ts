@@ -138,17 +138,33 @@ async function closeBookingDetails(page: Page): Promise<void> {
   await expect(page.getByTestId('booking-details')).toBeHidden();
 }
 
+async function expectBookingDetail(
+  details: Locator,
+  field: 'Termin' | 'Team',
+  text: string | null,
+): Promise<void> {
+  const label = details.getByText(field, { exact: true });
+  await expect(label).toBeVisible();
+  const definition = label.locator('..').locator('dd');
+  const value =
+    field === 'Termin' && text !== null
+      ? definition.getByTestId('effective-appointment')
+      : definition;
+  await expect(value).toBeVisible();
+  await expect(value).toHaveText(text ?? '—');
+}
+
 async function expectAppointmentCopies(
   page: Page,
   bookingId: string,
-  appointment: string,
+  appointment: string | null,
 ): Promise<void> {
   await expect(bookingCopies(page, bookingId).getByTestId('effective-appointment')).toHaveCount(0);
   const alreadyOpen = await page.getByTestId('booking-details').isVisible();
   const details = alreadyOpen
     ? page.getByTestId('booking-details')
     : await openBookingDetails(page, bookingId);
-  await expect(details.getByTestId('effective-appointment')).toHaveText(`Termin: ${appointment}`);
+  await expectBookingDetail(details, 'Termin', appointment);
   if (!alreadyOpen) await closeBookingDetails(page);
 }
 
@@ -588,7 +604,10 @@ adminTest.describe('Persistent assignment', () => {
         await expect(
           bookingCheckbox(page, 'admin-slot-2', 'admin-booking-grace'),
         ).not.toBeChecked();
-        await expectAppointmentCopies(page, 'admin-booking-grace', 'Kein Termin zugewiesen');
+        const details = await openBookingDetails(page, 'admin-booking-grace');
+        await expectAppointmentCopies(page, 'admin-booking-grace', null);
+        await expectBookingDetail(details, 'Team', null);
+        await closeBookingDetails(page);
         await expect(independentTeam).toBeEnabled();
         expect(await hasUnsavedWarning(page)).toBe(true);
         expect(assignmentRequests(await adminBackend({ action: 'snapshot' }))[0].body).toEqual({
@@ -618,11 +637,10 @@ adminTest.describe('Persistent assignment', () => {
           .getByRole('combobox', { name: 'Team: Zoe Delta', exact: true })
           .locator('option[value="team-today"]'),
       ).toHaveText('Today · Besuche: 3 · Belegt in diesem Zeitslot · Zeitkonflikte: 3');
-      await expectAppointmentCopies(
-        page,
-        'admin-booking-grace',
-        '05.12.2030 19:00 Uhr · Team: Today (05.12.2030)',
-      );
+      const details = await openBookingDetails(page, 'admin-booking-grace');
+      await expectAppointmentCopies(page, 'admin-booking-grace', '05.12.2030 19:00 Uhr');
+      await expectBookingDetail(details, 'Team', 'Today (05.12.2030)');
+      await closeBookingDetails(page);
       expect(await hasUnsavedWarning(page)).toBe(false);
       // Act
       await reloadAssignment(page);
@@ -705,9 +723,11 @@ adminTest.describe('Persistent assignment', () => {
       await expect(select).toHaveValue('team-tomorrow');
       await expect(graceTeam(page, 'admin-slot-1')).toHaveValue('');
       const details = await openBookingDetails(page, 'admin-booking-grace');
-      const summary = details.getByTestId('effective-appointment');
-      await expect(summary).toContainText('05.12.2030 18:00 Uhr');
-      await expect(summary).toContainText('Team: Tomorrow (07.12.2030)');
+      await expectBookingDetail(details, 'Termin', '05.12.2030 18:00 Uhr');
+      await expectBookingDetail(details, 'Team', 'Tomorrow (07.12.2030)');
+      const originalRange = details.getByTestId('original-slot-reference').locator('s');
+      await expect(originalRange).toBeVisible();
+      await expect(originalRange).toHaveText('05.12.2030 19:00 - 19:30 Uhr');
     },
   );
 
@@ -757,7 +777,10 @@ adminTest.describe('Persistent assignment', () => {
         row.getByLabel('Geplante Uhrzeit: Linus Charlie', { exact: true }),
       ).toBeFocused();
       await expectActiveBooking(page, 'admin-booking-linus');
+      const details = await openBookingDetails(page, 'admin-booking-linus');
       await expectAppointmentCopies(page, 'admin-booking-linus', '05.12.2030 19:15 Uhr');
+      await expectBookingDetail(details, 'Team', null);
+      await closeBookingDetails(page);
       await expect(bookingCheckbox(page, 'admin-slot-1', 'admin-booking-linus')).toBeChecked();
       const saved = await adminBackend({ action: 'snapshot' });
       expect(assignmentRequests(saved).map(({ body }) => body)).toEqual([

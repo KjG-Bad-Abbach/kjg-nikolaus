@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { tick } from 'svelte';
 import type { AdminBooking } from '$lib/types/admin';
+import { formatAdminDateTime } from '$lib/utils/dateFormat';
 import BookingDetailsContent from './BookingDetailsContent.svelte';
 
 const booking: AdminBooking = {
@@ -28,6 +29,41 @@ const manualInstructions = 'Markiere den Buchungslink und kopiere ihn manuell.';
 afterEach(() => vi.restoreAllMocks());
 
 describe('BookingDetailsContent', () => {
+  it('BookingDetailsContent_OverrideWithoutAssignedSlot_Expect_EffectiveAppointmentWithoutOriginalReference', async () => {
+    // Arrange
+    const appointment = '2099-12-01T18:15:00.000Z';
+    const bookingWithOverride: AdminBooking = {
+      ...booking,
+      confirmation: {
+        id: 'confirmation',
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: appointment,
+        confirmation_sent: false,
+      },
+    };
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    // Act
+    render(BookingDetailsContent, {
+      ...bookingProps,
+      booking: bookingWithOverride,
+      bookings: [bookingWithOverride],
+    });
+
+    // Assert
+    await expect.element(page.getByTestId('effective-appointment')).toBeVisible();
+    await expect
+      .element(page.getByTestId('effective-appointment'))
+      .toHaveTextContent(formatAdminDateTime(appointment, timeZone));
+    await expect.element(page.getByTestId('original-slot-reference')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('confirmation-status'))
+      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+    await expect
+      .element(page.getByRole('link', { name: 'Bestätigung vorbereiten' }))
+      .not.toBeInTheDocument();
+  });
+
   it('BookingDetailsContent_DocumentIdWithSpecialCharacters_Expect_EncodedKeyboardAccessibleHistoryLink', async () => {
     // Arrange
     const history = page.getByRole('link', { name: 'Buchungsverlauf anzeigen' });
