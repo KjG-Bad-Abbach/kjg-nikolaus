@@ -23,16 +23,19 @@ export const COMPLETION_CHOICES = ['empty', 'partial', 'complete'] as const;
 export const GIFT_CHOICES = ['empty', 'filled'] as const;
 export const ASSIGNMENT_CHOICES = ['unassigned', 'assigned'] as const;
 export const DELIVERY_CHOICES = ['notSent', 'sent'] as const;
+export const HINT_PRESENCE_CHOICES = ['withoutHint', 'withHint'] as const;
 
 export type Completion = (typeof COMPLETION_CHOICES)[number];
 type Gift = (typeof GIFT_CHOICES)[number];
 type Assignment = (typeof ASSIGNMENT_CHOICES)[number];
 type Delivery = (typeof DELIVERY_CHOICES)[number];
-export type BookingFilterChoice = Completion | Gift | Assignment | Delivery;
+type HintPresence = (typeof HINT_PRESENCE_CHOICES)[number];
+export type BookingFilterChoice = Completion | Gift | Assignment | Delivery | HintPresence;
 
 export interface BookingSearches {
   name: string;
   email: string;
+  hint: string;
 }
 
 export interface BookingFilters extends BookingSearches {
@@ -45,6 +48,11 @@ export interface BookingFilters extends BookingSearches {
   details: Completion[];
   assignment: Assignment[];
   delivery: Delivery[];
+  hintPresence: HintPresence[];
+}
+
+function createHintFilters(): Pick<BookingFilters, 'hint' | 'hintPresence'> {
+  return { hint: '', hintPresence: [...HINT_PRESENCE_CHOICES] };
 }
 
 export function createBookingFilters(): BookingFilters {
@@ -60,11 +68,11 @@ export function createBookingFilters(): BookingFilters {
     details: [...COMPLETION_CHOICES],
     assignment: [...ASSIGNMENT_CHOICES],
     delivery: [...DELIVERY_CHOICES],
+    ...createHintFilters(),
   };
 }
 
-function isBookingFilterRecord(value: unknown): value is BookingFilters {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+function isBookingFilterRecord(value: object): value is BookingFilters {
   const record = value as Record<string, unknown>;
   const defaults = Object.entries(createBookingFilters());
   return (
@@ -88,7 +96,13 @@ export function parseStoredBookingFilters(raw: string | null): BookingFilters | 
   if (raw === null) return null;
   try {
     const value: unknown = JSON.parse(raw);
-    return isBookingFilterRecord(value) ? value : null;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    // Only the pre-hint shape is migrated; partially missing or malformed current records stay invalid.
+    const record =
+      !Object.hasOwn(value, 'hint') && !Object.hasOwn(value, 'hintPresence')
+        ? { ...value, ...createHintFilters() }
+        : value;
+    return isBookingFilterRecord(record) ? record : null;
   } catch {
     return null;
   }
@@ -105,6 +119,7 @@ const SORT_COLUMNS = [
   'status',
   'assignment',
   'delivery',
+  'hint',
 ] as const;
 
 export type BookingSortColumn = (typeof SORT_COLUMNS)[number];
@@ -182,6 +197,7 @@ interface BookingColumns extends ReturnType<typeof getPlanningColumns> {
   details: Completion;
   assignment: Assignment;
   delivery: Delivery;
+  hint: string;
 }
 
 export function getBookingColumns(booking: AdminBooking, maxTimeSlots: number): BookingColumns {
@@ -195,6 +211,7 @@ export function getBookingColumns(booking: AdminBooking, maxTimeSlots: number): 
     areChildrenAnyFilled(booking.children, booking.additional_notes),
     areChildrenComplete(booking.children),
   );
+  const hint = booking.confirmation?.additional_hint_text;
   return {
     ...planningColumns,
     contact,
@@ -204,6 +221,7 @@ export function getBookingColumns(booking: AdminBooking, maxTimeSlots: number): 
     details: combineCompletion([contact, gift === 'filled' ? 'complete' : 'empty', children]),
     assignment: booking.confirmation?.assigned_time_slot ? 'assigned' : 'unassigned',
     delivery: booking.confirmation?.confirmation_sent ? 'sent' : 'notSent',
+    hint: hint != null && isFilled(hint) ? hint : '',
   };
 }
 
@@ -231,6 +249,14 @@ export function normalizeBookingSearch(query: string): string {
   return trim(query).toLowerCase();
 }
 
+export function flattenHintLineBreaks(hint: string): string {
+  return hint.replace(/\r\n|[\n\r\u2028\u2029]/g, ' ');
+}
+
+export function normalizeHintSearch(hint: string): string {
+  return normalizeBookingSearch(flattenHintLineBreaks(hint)).replace(/\s+/g, ' ');
+}
+
 export function matchesBookingFilters(
   booking: AdminBooking,
   columns: BookingColumns,
@@ -240,6 +266,7 @@ export function matchesBookingFilters(
   return (
     getOverviewBookingName(booking).toLowerCase().includes(searches.name) &&
     (booking.contact_person?.email ?? '').toLowerCase().includes(searches.email) &&
+    (!searches.hint || normalizeHintSearch(columns.hint).includes(searches.hint)) &&
     matchesChoice(columns.address, filters.address, COMPLETION_CHOICES) &&
     matchesChoice(columns.timeSlots, filters.timeSlots, COMPLETION_CHOICES) &&
     matchesChoice(columns.contact, filters.contact, COMPLETION_CHOICES) &&
@@ -248,7 +275,12 @@ export function matchesBookingFilters(
     matchesChoice(columns.planning, filters.planning, COMPLETION_CHOICES) &&
     matchesChoice(columns.details, filters.details, COMPLETION_CHOICES) &&
     matchesChoice(columns.assignment, filters.assignment, ASSIGNMENT_CHOICES) &&
-    matchesChoice(columns.delivery, filters.delivery, DELIVERY_CHOICES)
+    matchesChoice(columns.delivery, filters.delivery, DELIVERY_CHOICES) &&
+    matchesChoice(
+      columns.hint ? 'withHint' : 'withoutHint',
+      filters.hintPresence,
+      HINT_PRESENCE_CHOICES,
+    )
   );
 }
 

@@ -482,6 +482,10 @@ async function withBookingDetails(
   await details.getByRole('button', { name: 'Schließen', exact: true }).click();
 }
 
+function detailValue(details: ReturnType<typeof page.getByTestId>, label: string): Element {
+  return details.getByText(label, { exact: true }).element().nextElementSibling!;
+}
+
 async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>): Promise<void> {
   const conflicts = details.getByTestId('booking-conflicts');
   await expect.element(conflicts).toHaveTextContent(overlapLabel);
@@ -493,7 +497,7 @@ async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>
 describe('AssignmentPage', () => {
   it('AssignmentPage_Details_Expect_ReadOnlySavedConfirmationHint', async () => {
     // Arrange
-    const hint = 'Use the side entrance';
+    const hint = `  Use the  side entrance\n ${'EntranceCode'.repeat(12)}  `;
     const booking = {
       ...requestData.bookings[0],
       confirmation: {
@@ -503,17 +507,22 @@ describe('AssignmentPage', () => {
         additional_hint_text: hint,
       },
     };
-    render(AssignmentPage, { data: { ...requestData, bookings: [booking] } });
 
-    // Act
-    const details = await openBookingDetails('Alex Family', 0);
+    await withAssignmentViewport(375, assignmentViewportHeight_px, async () => {
+      render(AssignmentPage, { data: { ...requestData, bookings: [booking] } });
 
-    // Assert
-    const hintLabel = details.getByText('Bestätigungshinweis', { exact: true });
-    await expect.element(hintLabel).toBeVisible();
-    const hintValue = page.elementLocator(hintLabel.element().nextElementSibling!);
-    await expect.element(hintValue).toBeVisible();
-    expect(hintValue.element().textContent?.trim()).toBe(hint);
+      // Act
+      const details = await openBookingDetails('Alex Family', 0);
+
+      // Assert
+      await expect.element(details.getByText('Bestätigungshinweis', { exact: true })).toBeVisible();
+      const value = detailValue(details, 'Bestätigungshinweis');
+      await expect.element(page.elementLocator(value)).toBeVisible();
+      expect(value.textContent).toBe(hint);
+      const lineHeight_px = parseFloat(getComputedStyle(value).lineHeight);
+      expect(value.clientHeight).toBeGreaterThan(2 * lineHeight_px);
+      expect(value.scrollWidth).toBe(value.clientWidth);
+    });
   });
 
   it('AssignmentPage_OverlapRetryAfterOtherAcknowledgment_Expect_CurrentInventoryReevaluationWithoutStaleApproval', async () => {
@@ -6919,11 +6928,8 @@ describe('AssignmentPage', () => {
             name: 'Buchungsdetails: Linus Family',
             exact: true,
           });
-          for (const copy of [
-            'Keine Zeitfenster gewählt',
-            'Long Village Street 12a',
-            'Very helpful',
-          ]) {
+          expect(detailValue(details, 'Gewählte Zeitfenster')).toHaveTextContent(/^—$/);
+          for (const copy of ['Long Village Street 12a', 'Very helpful']) {
             await expect.element(details).toHaveTextContent(copy);
           }
           expect(details.element().querySelector('input:not([type="time"]), textarea')).toBeNull();
@@ -7649,7 +7655,7 @@ describe('AssignmentPage', () => {
     await expect.element(chooser).toHaveValue('slot-a');
     await expect.element(checkbox).toBeChecked();
     await expect.element(occupied).toHaveTextContent('(1/1)');
-    await expect.element(details).toHaveTextContent('Keine Zeitfenster gewählt');
+    expect(detailValue(details, 'Gewählte Zeitfenster')).toHaveTextContent(/^—$/);
 
     // Act
     const reloaded = structuredClone(data);
@@ -7746,27 +7752,29 @@ describe('AssignmentPage', () => {
         'Bachweg 2a',
         '12345 Dorf',
         'Behind the blue door',
-        'Sam',
-        'Red jumper',
-        'Helpful at home',
-        'Likes music',
-        'Robin',
-        'Green jumper',
-        'Learning to swim',
         'Please ring quietly',
         'Baby asleep',
       ]) {
         await expect.element(details).toHaveTextContent(value);
       }
       const bookingFields = details.getByRole('region', { name: 'Buchungsangaben', exact: true });
-      for (const requestedSlot of [slot, secondSlot]) {
-        await expect
-          .element(
-            bookingFields.getByText(formatPlanningSlot(requestedSlot, browserTimeZone), {
-              exact: true,
-            }),
-          )
-          .toBeVisible();
+      const childFields = bookingFields.getByText('Name', { exact: true }).elements();
+      expect(
+        childFields.map((label) =>
+          Array.from(label.closest('dl')!.querySelectorAll('dd'), (field) => field.textContent),
+        ),
+      ).toEqual([
+        ['Sam', 'Red jumper', 'Helpful at home\nLikes music'],
+        ['Robin', 'Green jumper', 'Learning to swim'],
+      ]);
+      const preferredRows = Array.from(detailValue(bookingFields, 'Gewählte Zeitfenster').children);
+      expect(preferredRows.map((row) => row.textContent?.trim())).toEqual(
+        [slot, secondSlot].map((requestedSlot) =>
+          formatPlanningSlot(requestedSlot, browserTimeZone),
+        ),
+      );
+      for (const row of preferredRows) {
+        await expect.element(page.elementLocator(row)).toBeVisible();
       }
       expect(
         details
@@ -7852,7 +7860,18 @@ describe('AssignmentPage', () => {
     await expect
       .element(details)
       .toHaveTextContent('Straße fehlt Hausnummer fehlt, PLZ fehlt Ort fehlt');
-    expect(details.getByText('Nicht angegeben', { exact: true }).all()).toHaveLength(7);
+    for (const label of [
+      'E-Mail',
+      'Telefon',
+      'Geschenkablage',
+      'Bestätigungshinweis',
+      'Name',
+      'Erkennungsmerkmal',
+      'Ansprache',
+      'Weitere Hinweise',
+    ]) {
+      expect(detailValue(details, label)).toHaveTextContent(/^—$/);
+    }
     await expect.element(details).not.toHaveTextContent(/null|undefined/);
     await expect.element(details).not.toHaveTextContent(/alex@example.com|Alex-only instructions/);
 
@@ -7872,7 +7891,8 @@ describe('AssignmentPage', () => {
     expect(page.getByTestId('booking-details').all()).toHaveLength(1);
     await expect.element(details).toHaveTextContent('Alex-only instructions');
     await expect.element(details).toHaveTextContent('alex@example.com');
-    await expect.element(details).toHaveTextContent('Keine Kinder angegeben');
+    const children = details.getByRole('heading', { name: 'Kinder', exact: true });
+    expect(children.element().nextElementSibling).toHaveTextContent(/^—$/);
     await expect.element(details).not.toHaveTextContent('Unbenannt');
     expect(fetch).not.toHaveBeenCalled();
     expect(unloadPrevented()).toBe(false);

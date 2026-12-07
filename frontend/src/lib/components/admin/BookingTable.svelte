@@ -3,7 +3,6 @@
   import type { Snippet } from 'svelte';
   import BookingFilterGroup from './BookingFilterGroup.svelte';
   import StatusBadge from './StatusBadge.svelte';
-  import { formatConfirmationHint } from './confirmationHint';
   import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
@@ -14,6 +13,8 @@
     COMPLETION_CHOICES,
     DELIVERY_CHOICES,
     GIFT_CHOICES,
+    HINT_PRESENCE_CHOICES,
+    flattenHintLineBreaks,
     getBookingColumns,
     getDeadlineState,
     getOverviewBookingName,
@@ -94,6 +95,8 @@
   const bookingRows = $derived(
     bookings.map((booking) => ({ booking, columns: getBookingColumns(booking, maxTimeSlots) })),
   );
+  type BookingRow = (typeof bookingRows)[number];
+  const hintCollator = new Intl.Collator('de', { sensitivity: 'accent' });
 
   function getStatusSortValue(booking: AdminBooking): number {
     const status = getBookingStatus(booking, maxTimeSlots);
@@ -101,8 +104,8 @@
   }
 
   function getSortValue(
-    { booking, columns }: (typeof bookingRows)[number],
-    column: BookingSortColumn,
+    { booking, columns }: BookingRow,
+    column: Exclude<BookingSortColumn, 'hint'>,
   ): string | number {
     switch (column) {
       case 'name':
@@ -128,6 +131,13 @@
     }
   }
 
+  function compareRows(a: BookingRow, b: BookingRow, column: BookingSortColumn): number {
+    if (column === 'hint') return hintCollator.compare(a.columns.hint, b.columns.hint);
+    const aVal = getSortValue(a, column);
+    const bVal = getSortValue(b, column);
+    return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+  }
+
   /**
    * Sort the filtered bookings
    */
@@ -138,9 +148,7 @@
 
     items.sort((a, b) => {
       for (const { column, direction } of sortOrder) {
-        const aVal = getSortValue(a, column);
-        const bVal = getSortValue(b, column);
-        const comparison = aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+        const comparison = compareRows(a, b, column);
         if (comparison !== 0) return direction === 'asc' ? comparison : -comparison;
       }
       return 0;
@@ -381,6 +389,16 @@
               bind:selected={filters.delivery}
             />
           {/snippet}
+          {#snippet hintFilter()}
+            <div class="space-y-2">
+              {@render textFilter('hint', 'Bestätigungshinweis')}
+              <BookingFilterGroup
+                label="Bestätigungshinweis"
+                choices={HINT_PRESENCE_CHOICES}
+                bind:selected={filters.hintPresence}
+              />
+            </div>
+          {/snippet}
           {@render columnHeader('Adresse', planningPhase, 'address', addressFilter)}
           {@render columnHeader(
             'Gewählte Zeitfenster',
@@ -396,13 +414,7 @@
           {@render columnHeader('Gesamtstatus', 'normal', 'status', overallFilter)}
           {@render columnHeader('Zugewiesener Zeitslot', 'normal', 'assignment', assignmentFilter)}
           {@render columnHeader('Versandstatus', 'normal', 'delivery', deliveryFilter)}
-          <th
-            class="px-6 py-3 text-left align-top text-xs font-medium tracking-wider text-gray-700 uppercase"
-            scope="col"
-            data-phase="normal"
-          >
-            Bestätigungshinweis
-          </th>
+          {@render columnHeader('Bestätigungshinweis', 'normal', 'hint', hintFilter)}
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-200 bg-white">
@@ -490,13 +502,15 @@
                 <span class="text-gray-400" data-testid="not-confirmed">Nicht versendet</span>
               {/if}
             </td>
-            <td
-              class="max-w-xs min-w-48 px-6 py-4 text-sm wrap-anywhere whitespace-pre-wrap text-gray-700"
-              data-phase="normal"
-            >
-              <span class="cursor-text" data-selectable-value>
-                {formatConfirmationHint(booking.confirmation?.additional_hint_text)}
-              </span>
+            <td class="min-w-48 px-6 py-4 text-sm text-gray-700" data-phase="normal">
+              {#if columns.hint}
+                <span
+                  class="inline-block max-w-xs cursor-text truncate align-top"
+                  data-selectable-value
+                >
+                  {flattenHintLineBreaks(columns.hint)}
+                </span>
+              {/if}
             </td>
           </tr>
         {/each}

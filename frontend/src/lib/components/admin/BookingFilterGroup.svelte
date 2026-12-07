@@ -10,6 +10,8 @@
     assigned: 'Zugewiesen',
     notSent: 'Nicht versendet',
     sent: 'Versendet',
+    withoutHint: 'Ohne Hinweis',
+    withHint: 'Mit Hinweis',
   };
 
   let {

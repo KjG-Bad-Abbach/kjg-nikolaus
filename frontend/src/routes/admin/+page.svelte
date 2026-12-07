@@ -16,6 +16,7 @@
     createBookingFilters,
     createBookingSortOrder,
     normalizeBookingSearch,
+    normalizeHintSearch,
     parseStoredBookingFilters,
     parseStoredBookingSortOrder,
     type BookingFilters,
@@ -29,7 +30,12 @@
   let sortOrder = $state.raw(createBookingSortOrder());
   const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
   const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
-  const searches = $derived({ name: nameSearch.value, email: emailSearch.value });
+  const hintSearch = useDebouncedSearchQuery(() => normalizeHintSearch(filters.hint));
+  const searches = $derived({
+    name: nameSearch.value,
+    email: emailSearch.value,
+    hint: hintSearch.value,
+  });
   // The parent load requires auth for /admin; only /admin/login has a nullable layout user.
   const accountId = $derived(data.user!.id);
   let restoredAccountId: number | undefined;
@@ -74,6 +80,7 @@
     filters = next;
     nameSearch.applyImmediately();
     emailSearch.applyImmediately();
+    hintSearch.applyImmediately();
   }
 
   function resetFilters(): void {

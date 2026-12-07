@@ -7,6 +7,7 @@ import {
   getOverviewBookingName,
   matchesBookingFilters,
   normalizeBookingSearch,
+  normalizeHintSearch,
   parseStoredBookingFilters,
   parseStoredBookingSortOrder,
   type BookingFilters,
@@ -55,6 +56,29 @@ describe('parseStoredBookingFilters', () => {
     expect(restored).toEqual(filters);
   });
 
+  it('ParseStoredBookingFilters_LegacyRecord_Expect_SavedFiltersAndUnrestrictedHint', () => {
+    // Arrange
+    const legacy = {
+      name: '  RoBiN  ',
+      email: '',
+      address: ['complete'],
+      timeSlots: ['empty', 'partial', 'complete'],
+      contact: [],
+      gift: ['empty', 'filled'],
+      children: ['empty', 'partial', 'complete'],
+      planning: ['empty', 'partial', 'complete'],
+      details: ['empty', 'partial', 'complete'],
+      assignment: ['unassigned', 'assigned'],
+      delivery: ['sent'],
+    };
+
+    // Act
+    const restored = parseStoredBookingFilters(JSON.stringify(legacy));
+
+    // Assert
+    expect(restored).toEqual({ ...legacy, hint: '', hintPresence: ['withoutHint', 'withHint'] });
+  });
+
   it.each([
     ['missing', null],
     ['broken JSON', '{'],
@@ -62,8 +86,13 @@ describe('parseStoredBookingFilters', () => {
     ['array', '[]'],
     ['scalar', 'true'],
     ['omitted field', JSON.stringify({ ...createBookingFilters(), email: undefined })],
+    [
+      'partially missing hint filters',
+      JSON.stringify({ ...createBookingFilters(), hint: undefined }),
+    ],
     ['extra field', JSON.stringify({ ...createBookingFilters(), sort: 'name' })],
     ['non-string query', JSON.stringify({ ...createBookingFilters(), name: 7 })],
+    ['invalid hint choice', JSON.stringify({ ...createBookingFilters(), hintPresence: ['empty'] })],
     ['non-array group', JSON.stringify({ ...createBookingFilters(), gift: 'filled' })],
     ['unknown choice', JSON.stringify({ ...createBookingFilters(), delivery: ['complete'] })],
     ['non-string choice', JSON.stringify({ ...createBookingFilters(), assignment: [null] })],
@@ -287,6 +316,73 @@ describe('getDeadlineState', () => {
 });
 
 describe('matchesBookingFilters', () => {
+  it.each([
+    { state: 'Present', confirmation: { additional_hint_text: ' Ring twice. ' }, present: true },
+    { state: 'SoftHyphenOnly', confirmation: { additional_hint_text: ' \u00ad ' }, present: false },
+    { state: 'WhitespaceOnly', confirmation: { additional_hint_text: ' \n\t ' }, present: false },
+    { state: 'Empty', confirmation: { additional_hint_text: '' }, present: false },
+    { state: 'Null', confirmation: { additional_hint_text: null }, present: false },
+    { state: 'MissingConfirmation', confirmation: undefined, present: false },
+  ])(
+    'MatchesBookingFilters_HintPresence_Expect_OnlyMatchingChoice ($state)',
+    ({ confirmation, present }) => {
+      // Arrange
+      const booking = {
+        ...completeBooking,
+        confirmation: confirmation && {
+          id: 'confirmation',
+          confirmation_sent: false,
+          ...confirmation,
+        },
+      };
+      const columns = getBookingColumns(booking, 2);
+      const defaults = createBookingFilters();
+      const searches = { name: '', email: '', hint: '' };
+
+      // Act
+      const withHint = matchesBookingFilters(
+        booking,
+        columns,
+        { ...defaults, hintPresence: ['withHint'] },
+        searches,
+      );
+      const withoutHint = matchesBookingFilters(
+        booking,
+        columns,
+        { ...defaults, hintPresence: ['withoutHint'] },
+        searches,
+      );
+
+      // Assert
+      expect(withHint).toBe(present);
+      expect(withoutHint).toBe(!present);
+    },
+  );
+
+  it.each([
+    { state: 'LineBreaks', hint: 'Bitte\n\nklingeln', query: 'bitte klingeln' },
+    { state: 'SoftHyphenInHint', hint: 'Neben\u00adeingang', query: 'Nebeneingang' },
+    { state: 'SoftHyphenInQuery', hint: 'Nebeneingang', query: 'Neben\u00adeingang' },
+  ])('MatchesBookingFilters_HintText_Expect_NormalizedMatch ($state)', ({ hint, query }) => {
+    // Arrange
+    const booking = {
+      ...completeBooking,
+      confirmation: { id: 'confirmation', confirmation_sent: false, additional_hint_text: hint },
+    };
+    const filters = createBookingFilters();
+    const columns = getBookingColumns(booking, 2);
+
+    // Act
+    const matches = matchesBookingFilters(booking, columns, filters, {
+      name: '',
+      email: '',
+      hint: normalizeHintSearch(query),
+    });
+
+    // Assert
+    expect(matches).toBe(true);
+  });
+
   it('MatchesBookingFilters_CompoundNameWithHtmlWhitespace_Expect_DisplayedNameMatches', () => {
     // Arrange
     const booking = {
@@ -301,6 +397,7 @@ describe('matchesBookingFilters', () => {
     const matches = matchesBookingFilters(booking, columns, filters, {
       name: normalizeBookingSearch('Anna Maria Doe'),
       email: '',
+      hint: '',
     });
 
     // Assert
@@ -387,6 +484,7 @@ describe('matchesBookingFilters', () => {
       const searches = {
         name: normalizeBookingSearch(filters.name),
         email: normalizeBookingSearch(filters.email),
+        hint: normalizeHintSearch(filters.hint),
       };
       const bookings = [emptyBooking, planningOnly, missingGift, complete];
 
@@ -447,7 +545,7 @@ describe('matchesBookingFilters', () => {
     ({ booking, selection, expected }) => {
       // Arrange
       const filters = { ...createBookingFilters(), ...selection };
-      const searches = { name: 'john', email: '' };
+      const searches = { name: 'john', email: '', hint: '' };
       const columns = getBookingColumns(booking, 2);
 
       // Act

@@ -15,8 +15,7 @@
     planningConflictExplanation,
   } from '$lib/utils/bookingPlanning';
   import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
-  import { trim } from '$lib/utils/string';
-  import { formatConfirmationHint } from './confirmationHint';
+  import { isFilled } from '$lib/utils/string';
 
   interface Props {
     booking: AdminBooking | undefined;
@@ -28,6 +27,8 @@
   }
 
   let { booking, bookings, publicBookingBaseUrl, titleId, onClose, controls }: Props = $props();
+
+  const emptyDetail = '—';
 
   type CopyOutcome = 'pending' | 'copied' | 'manual';
   const bookingId = $derived(booking?.documentId);
@@ -61,10 +62,12 @@
   }
 </script>
 
-{#snippet detailField(label: string, value: string | undefined)}
+{#snippet detailField(label: string, value: string | null | undefined)}
   <div>
     <dt class="font-semibold">{label}</dt>
-    <dd class="whitespace-pre-line">{trim(value) || 'Nicht angegeben'}</dd>
+    <dd class="wrap-anywhere whitespace-pre-wrap">
+      {value != null && isFilled(value) ? value : emptyDetail}
+    </dd>
   </div>
 {/snippet}
 
@@ -153,7 +156,7 @@
                 {formatPlanningSlot(slot, timeZone)}
               </p>
             {:else}
-              Keine Zeitfenster gewählt
+              {emptyDetail}
             {/each}
           </dd>
         </div>
@@ -162,12 +165,7 @@
         {@render detailField('Telefon', booking.contact_person?.phone_number)}
         {@render detailField('Adresse', formatBookingAddress(booking.location))}
         {@render detailField('Geschenkablage', booking.present_location)}
-        <div>
-          <dt class="font-semibold">Bestätigungshinweis</dt>
-          <dd class="wrap-anywhere whitespace-pre-wrap">
-            {formatConfirmationHint(confirmation?.additional_hint_text)}
-          </dd>
-        </div>
+        {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
       </dl>
       <h3 class="mt-4 font-semibold text-gray-900">Kinder</h3>
       {#each booking.children as child, index (index)}
@@ -179,7 +177,7 @@
           {@render detailField('Ansprache', child.speech)}
         </dl>
       {:else}
-        <p class="text-sm text-gray-700">Keine Kinder angegeben</p>
+        <p class="text-sm text-gray-700">{emptyDetail}</p>
       {/each}
       <dl class="mt-4 text-sm break-words text-gray-700">
         {@render detailField('Weitere Hinweise', booking.additional_notes)}

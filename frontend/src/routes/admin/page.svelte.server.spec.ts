@@ -108,8 +108,13 @@ describe('Admin dashboard SSR', () => {
     const searchInputs = Array.from(
       table.querySelectorAll<HTMLInputElement>('input[type="search"]'),
     );
-    expect(searchInputs).toHaveLength(2);
-    for (const [index, label] of ['Nach Name suchen', 'Nach E-Mail suchen'].entries()) {
+    const searchLabels = [
+      'Nach Name suchen',
+      'Nach E-Mail suchen',
+      'Nach Bestätigungshinweis suchen',
+    ];
+    expect(searchInputs).toHaveLength(searchLabels.length);
+    for (const [index, label] of searchLabels.entries()) {
       const input = searchInputs[index];
       expect(input.labels).toHaveLength(1);
       expect(input.labels[0].textContent?.replace(/\s+/g, ' ').trim()).toBe(label);

@@ -26,7 +26,7 @@ function render(
 ): ReturnType<typeof renderComponent<typeof BookingTable>> {
   return renderComponent(component, {
     filters: createBookingFilters(),
-    searches: { name: '', email: '' },
+    searches: { name: '', email: '', hint: '' },
     sortOrder: createBookingSortOrder(),
     resetFilters: vi.fn(),
     onOpenDetails: vi.fn(),
@@ -495,7 +495,7 @@ describe('BookingTable', () => {
       render(BookingTable, {
         ...deadlineProps,
         bookings,
-        searches: { name: '', email: '', [field]: normalizeBookingSearch(searchQuery) },
+        searches: { name: '', email: '', hint: '', [field]: normalizeBookingSearch(searchQuery) },
       });
 
       // Assert
@@ -600,15 +600,21 @@ describe('BookingTable', () => {
     { column: 'children', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
     { column: 'assignment', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
     { column: 'delivery', ascending: ['B', 'C', 'A'], descending: ['A', 'B', 'C'] },
+    { column: 'hint', ascending: ['C', 'B', 'A'], descending: ['A', 'B', 'C'] },
   ])(
     'BookingTable_SortColumn_Expect_ColumnValuesInBothDirections ($column)',
     async ({ column, ascending, descending }) => {
       // Arrange
       const savedSlot = mockBooking1.confirmation!.assigned_time_slot!;
       const emptyContact = { first_name: '', last_name: '', email: '' };
+      const hintPrefix = 'Use the side entrance. '.repeat(30);
       const bookings: AdminBooking[] = [
         {
           ...mockBooking1,
+          confirmation: {
+            ...mockBooking1.confirmation!,
+            additional_hint_text: `${hintPrefix}Zulu`,
+          },
           time_slots: [
             ...mockBooking1.time_slots!,
             { ...savedSlot, id: 'fourth', documentId: 'fourth' },
@@ -624,12 +630,18 @@ describe('BookingTable', () => {
             id: 'early',
             confirmation_sent: false,
             assigned_time_slot: { ...savedSlot, start: '2024-12-05T19:45+02:00' },
+            additional_hint_text: `${hintPrefix}aLPHa`,
           },
         },
         {
           id: '3',
           documentId: 'doc-3',
           contact_person: { ...emptyContact, email: 'partial@test.example' },
+          confirmation: {
+            id: 'other-hint',
+            confirmation_sent: false,
+            additional_hint_text: ` ${hintPrefix}Zulu`,
+          },
         },
       ];
       const fixtureOrder = ['A', 'B', 'C'];
@@ -675,6 +687,7 @@ describe('BookingTable', () => {
       { header: 'Gesamtstatus', label: 'Details', choices: completion },
       { label: 'Zugewiesener Zeitslot', choices: ['Nicht zugewiesen', 'Zugewiesen'] },
       { label: 'Versandstatus', choices: ['Nicht versendet', 'Versendet'] },
+      { label: 'Bestätigungshinweis', choices: ['Ohne Hinweis', 'Mit Hinweis'] },
     ];
 
     // Act
@@ -705,6 +718,9 @@ describe('BookingTable', () => {
     const addressSort = page.getByTestId('sort-address').element().getBoundingClientRect();
     const nameSort = page.getByTestId('sort-name').element().getBoundingClientRect();
     const overallSort = page.getByTestId('sort-status').element().getBoundingClientRect();
+    const hintSearch = page.getByRole('searchbox', { name: 'Nach Bestätigungshinweis suchen' });
+    const hintSort = page.getByTestId('sort-hint');
+    const hintGroup = page.getByRole('group', { name: 'Bestätigungshinweis', exact: true });
     const smallGroup = page.getByRole('group', { name: 'Versandstatus', exact: true });
     const notSent = smallGroup.getByRole('checkbox', { name: 'Nicht versendet', exact: true });
 
@@ -716,15 +732,20 @@ describe('BookingTable', () => {
     const addressBox = address.element().getBoundingClientRect();
     const planningBox = planning.element().getBoundingClientRect();
     const deliveryBox = smallGroup.element().getBoundingClientRect();
+    const hintSearchBox = hintSearch.element().getBoundingClientRect();
+    const hintGroupBox = hintGroup.element().getBoundingClientRect();
 
     // Assert
     expect(scrollRegion.scrollWidth).toBeGreaterThan(scrollRegion.clientWidth);
     expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth);
-    for (const box of [searchBox, addressBox, planningBox, deliveryBox]) {
+    for (const box of [searchBox, addressBox, planningBox, deliveryBox, hintGroupBox]) {
       expect(box.bottom).toBeLessThanOrEqual(headerBox.bottom);
     }
     expect(addressSort.top).toBe(nameSort.top);
     expect(nameSort.top).toBe(overallSort.top);
+    expect(hintSort.element().getBoundingClientRect().top).toBe(nameSort.top);
+    expect(hintSearchBox.bottom).toBeLessThan(hintGroupBox.top);
+    expect(hintGroupBox.bottom).toBeCloseTo(deliveryBox.bottom);
     expect(searchBox.bottom).toBeGreaterThan(planningBox.bottom);
     expect(addressBox.bottom).toBeCloseTo(planningBox.bottom);
     expect(deliveryBox.bottom).toBeCloseTo(planningBox.bottom);
@@ -1069,7 +1090,7 @@ describe('BookingTable', () => {
       .element(secondTable.getByTestId('booking-count'))
       .toHaveTextContent('1 von 2 Buchungen');
     await expect.element(secondTable.getByTestId('sort-name')).toHaveTextContent('↑');
-    await first.rerender({ searches: { name: 'jane', email: '' } });
+    await first.rerender({ searches: { name: 'jane', email: '', hint: '' } });
     await expect
       .element(firstTable.getByTestId('booking-count'))
       .toHaveTextContent('1 von 2 Buchungen');
@@ -1117,7 +1138,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: 'john', email: '' },
+      searches: { name: 'john', email: '', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1129,7 +1150,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: '', email: 'jane@example.com' },
+      searches: { name: '', email: 'jane@example.com', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1183,7 +1204,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: 'nonexistent', email: '' },
+      searches: { name: 'nonexistent', email: '', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1294,7 +1315,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1],
-      searches: { name: normalizeBookingSearch('JOHN'), email: '' },
+      searches: { name: normalizeBookingSearch('JOHN'), email: '', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1421,7 +1442,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: 'jane', email: '' },
+      searches: { name: 'jane', email: '', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1432,7 +1453,7 @@ describe('BookingTable', () => {
     const { container } = render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: 'smith', email: '' },
+      searches: { name: 'smith', email: '', hint: '' },
       maxTimeSlots: 3,
     });
 
@@ -1713,7 +1734,7 @@ describe('BookingTable', () => {
     render(BookingTable, {
       ...deadlineProps,
       bookings: [mockBooking1, mockBooking2],
-      searches: { name: 'john', email: '' },
+      searches: { name: 'john', email: '', hint: '' },
       maxTimeSlots: 3,
     });
 

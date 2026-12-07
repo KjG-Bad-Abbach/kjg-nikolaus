@@ -34,7 +34,7 @@ describe('BookingTable SSR', () => {
           routePlanningDeadline: '2026-12-01T18:00:00Z',
           finalDeadline: '2026-12-03T18:00:00Z',
           filters: createBookingFilters(),
-          searches: { name: '', email: '' },
+          searches: { name: '', email: '', hint: '' },
           sortOrder: createBookingSortOrder(),
           resetFilters: vi.fn(),
           onOpenDetails: vi.fn(),

@@ -197,7 +197,9 @@ Completion labels prove only complete required data, assigned slots or recorded 
 Admin navigation, status labels, warnings and recovery instructions use German.
 Names, account identities, saved customizations, configured previews and native diagnostics retain their original content.
 The `Versandstatus` column reports the persisted sent flag, not family acceptance or email receipt.
-Next to it, `Bestätigungshinweis` shows the saved confirmation email hint as read-only plain text, regardless of sent status or deadlines.
+Next to it, `Bestätigungshinweis` shows a single-line preview of the saved confirmation email hint, regardless of sent status or deadlines.
+The preview replaces line breaks with spaces and shows an ellipsis when the text does not fit.
+Missing or whitespace-only hints leave the cell blank.
 
 ## Both admin pages share booking details without sharing edit state
 
@@ -208,7 +210,9 @@ Closing returns focus to the row's `Details` button, or to the booking overview 
 Both pages render `BookingDetailsContent` inside `ConfirmDialog`, which owns the native dialog lifecycle.
 The shared content formats saved appointments, time conflicts and family information in the browser's time zone where applicable.
 Both popups show the same `Bestätigungshinweis`, separately from the family's `Weitere Hinweise`.
-The column and both popups show `—` when no hint is saved or the hint is blank.
+Plain-text fields in both popups preserve spaces and line breaks and wrap long text.
+Empty plain-text fields (including whitespace-only values) and empty preferred-slot or child lists show `—`.
+Composed fields such as contact names and addresses keep their own formatting and fallbacks.
 The overview injects a link to the assignment page instead of edit controls.
 Opening, inspecting, or closing overview details does not request more data; links load their destinations only when followed.
 The assignment page supplies its own scheduling controls and pending feedback, manages approval and focus, and passes acknowledged booking updates into the open details.
@@ -291,15 +295,21 @@ Queued saves can start and running saves can finish while the destination loads;
 flowchart LR
     Data["Loaded bookings and<br>preference requirement"]
     Completion["Shared completion states"]
+    Hint["Full saved hint"]
     Account["Authenticated account ID"]
     Session["Tab-local sessionStorage"]
     Filters["Overview header filters"]
     History["Ordered sort history"]
-    Search["Applied name and<br>email queries"]
+    Search["Applied name, email,<br>and hint queries"]
     Match["Match all active filters"]
     Sort["Sort matching rows"]
+    Preview["One-line hint preview"]
     Data --> Completion
+    Data --> Hint
     Completion --> Match
+    Hint -->|Search and presence| Match
+    Hint --> Sort
+    Hint -->|Flatten and clip| Preview
     Account --> Session
     Session -->|Validate and restore on mount| Filters
     Filters -->|Save raw edits and Reset| Session
@@ -310,10 +320,13 @@ flowchart LR
     Search --> Match
     Match --> Sort
     History --> Sort
+    Sort --> Preview
 ```
 
 The overview places labelled searches and always-visible checkboxes under their column headings, outside the sort buttons.
 Name matches the displayed full name and email matches only the email address, using trimmed, case-insensitive substrings.
+`Bestätigungshinweis` searches the full hint text the same way, including text clipped in the preview.
+Hint search treats whitespace runs, including line breaks, as a single space in both the query and the saved text.
 Inputs update immediately; the instance-owned debounce helper applies text queries after 300 ms and cancels replaced queries and timers on unmount.
 The email page keeps its own search and matching rules.
 
@@ -321,17 +334,20 @@ Choices combine with OR inside one group and AND across groups and searches.
 Selecting all or clearing every choice leaves that group unrestricted.
 Planning covers street address and preferred slots; Details covers contact, gift location and children.
 Assignment and delivery use the saved assigned-slot relation and sent flag, not email receipt.
-Reset clears both searches and restores every checkbox immediately, including when a search is pending, without changing the sort order.
+`Mit Hinweis` and `Ohne Hinweis` combine with hint search and other filters; whitespace-only hints count as absent.
+Reset clears all searches and restores every checkbox immediately, including when a search is pending, without changing the sort order.
 No matches leave the controls and matching/total count visible.
 
 After mounting, the overview reads separate `sessionStorage` entries for filters and sorting using the authenticated account ID before saving either.
 Navigation and reload in the same tab restore the raw search text, even if a typed query had not yet applied, the exact checkbox choices, and the full sort history.
 Missing or invalid sorting falls back to Name ascending without discarding saved filters.
 Missing or invalid filters use their defaults, and blocked storage shows a notice while leaving both controls usable in memory.
+Preferences saved before hint filters were added retain their previous selections and leave hints unrestricted.
 Booking details and booking records are not stored.
 Search text may contain personal data; session storage is not a secure store.
 
 Sorting never changes filters; the most recently used columns break ties in order and retain their directions.
+Select `Bestätigungshinweis` to sort alphabetically by the full hint, not just the visible preview.
 Only the primary header shows a directional arrow and exposes its direction through `aria-sort`.
 Assigned-slot dates remain neutral during SSR, then use the mounted browser's explicit IANA zone.
 

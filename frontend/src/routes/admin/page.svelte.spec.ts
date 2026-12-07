@@ -173,9 +173,14 @@ describe('AdminPage', () => {
       .element(page.getByRole('link', { name: 'Zu den Buchungen' }))
       .toHaveAttribute('href', '/admin#bookings');
     const bookingsRegion = page.getByRole('region', { name: 'Buchungsübersicht' });
-    expect(bookingsRegion.getByRole('searchbox').elements()).toHaveLength(2);
+    const searchLabels = [
+      'Nach Name suchen',
+      'Nach E-Mail suchen',
+      'Nach Bestätigungshinweis suchen',
+    ];
+    expect(bookingsRegion.getByRole('searchbox').elements()).toHaveLength(searchLabels.length);
     await expect.element(bookingsRegion.getByRole('combobox')).not.toBeInTheDocument();
-    for (const name of ['Nach Name suchen', 'Nach E-Mail suchen']) {
+    for (const name of searchLabels) {
       const search = bookingsRegion.getByRole('searchbox', { name });
       await expect.element(search).toBeVisible();
       await expect.element(search).toHaveAttribute('placeholder', 'Suchen …');

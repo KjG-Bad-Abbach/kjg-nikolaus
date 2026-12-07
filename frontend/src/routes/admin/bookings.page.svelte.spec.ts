@@ -107,10 +107,11 @@ describe('AdminPage bookings', () => {
     const fetchRequests = vi.spyOn(window, 'fetch');
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     const team = { documentId: 'team-a', name: 'Team A', date: '2099-12-01' };
+    const notes = '  Please  ring quietly\n Baby asleep.  ';
     const selected: AdminBooking = {
       ...complete,
       id: '1',
-      additional_notes: 'Please ring quietly',
+      additional_notes: notes,
       confirmation: {
         ...complete.confirmation!,
         confirmation_sent: false,
@@ -176,7 +177,7 @@ describe('AdminPage bookings', () => {
       .toHaveAttribute('href', '/admin/assign-slots');
     const fields = Array.from(dialog.element().querySelectorAll('dt'), (label) => [
       label.textContent,
-      label.nextElementSibling?.textContent?.trim().replace(/\s+/g, ' '),
+      label.nextElementSibling?.textContent,
     ]);
     const preferredWindow = formatPlanningSlot(assignedSlot, timeZone);
     expect(fields).toEqual([
@@ -190,8 +191,14 @@ describe('AdminPage bookings', () => {
       ['Name', 'Child'],
       ['Erkennungsmerkmal', 'Blue scarf'],
       ['Ansprache', 'Very helpful'],
-      ['Weitere Hinweise', 'Please ring quietly'],
+      ['Weitere Hinweise', notes],
     ]);
+    const notesValue = dialog
+      .getByText('Weitere Hinweise', { exact: true })
+      .element().nextElementSibling!;
+    const notesStyle = getComputedStyle(notesValue);
+    expect(notesStyle.whiteSpace).toBe('pre-wrap');
+    expect(notesStyle.overflowWrap).toBe('anywhere');
     expect(dialog.element().querySelectorAll('input, select, textarea, form')).toHaveLength(0);
     expect(dialog.getByRole('button').all()).toHaveLength(2);
 
@@ -240,11 +247,11 @@ describe('AdminPage bookings', () => {
       expected: 'Ring twice',
       deadlinesElapsed: true,
     },
-    { state: 'MissingConfirmation', noConfirmation: true, expected: '—' },
-    { state: 'MissingHint', hint: undefined, expected: '—' },
-    { state: 'NullHint', hint: null, expected: '—' },
-    { state: 'EmptyHint', hint: '', expected: '—' },
-    { state: 'WhitespaceHint', hint: ' \n\t ', expected: '—' },
+    { state: 'MissingConfirmation', noConfirmation: true },
+    { state: 'MissingHint', hint: undefined },
+    { state: 'NullHint', hint: null },
+    { state: 'EmptyHint', hint: '' },
+    { state: 'WhitespaceHint', hint: ' \n\t ' },
   ])(
     'AdminPage_SavedConfirmationHint_Expect_VisibleInOverviewAndDetails ($state)',
     async ({ sent = false, hint, expected, deadlinesElapsed, noConfirmation }) => {
@@ -283,8 +290,12 @@ describe('AdminPage bookings', () => {
       // Assert
       await expect
         .element(page.getByRole('columnheader').nth(hintColumnIndex))
-        .toHaveTextContent(/^Bestätigungshinweis$/);
-      await expect.element(cell.getByText(expected, { exact: true })).toBeVisible();
+        .toHaveAccessibleName('Bestätigungshinweis');
+      if (expected === undefined) {
+        expect(cell.element().textContent?.trim()).toBe('');
+      } else {
+        await expect.element(cell.getByText(expected, { exact: true })).toBeVisible();
+      }
 
       // Act
       await page.getByRole('button', { name: 'Details: Alex Complete' }).click();
@@ -295,9 +306,100 @@ describe('AdminPage bookings', () => {
       await expect.element(hintLabel).toBeVisible();
       const hintValue = page.elementLocator(hintLabel.element().nextElementSibling!);
       await expect.element(hintValue).toBeVisible();
-      expect(hintValue.element().textContent?.trim()).toBe(expected);
+      expect(hintValue.element().textContent).toBe(expected ?? '—');
     },
   );
+
+  it('AdminPage_LongMultilineHint_Expect_OneClippedLineWithLineBreaksFlattened', async () => {
+    // Arrange
+    const prefix = 'Use the side entrance. '.repeat(30).trimEnd();
+    const hint = `${prefix}\r\nRing twice.\rLeave the gate open.\nWait outside.`;
+    const booking = {
+      ...complete,
+      confirmation: { ...complete.confirmation!, additional_hint_text: hint },
+    };
+
+    // Act
+    render(AdminPage, { data: { ...requestData, bookings: [booking] } });
+
+    // Assert
+    const preview = page
+      .getByTestId('booking-row')
+      .getByText(`${prefix} Ring twice. Leave the gate open. Wait outside.`, { exact: true });
+    await expect.element(preview).toBeVisible();
+    const element = preview.element();
+    expect(element.textContent?.trim()).toBe(
+      `${prefix} Ring twice. Leave the gate open. Wait outside.`,
+    );
+    const style = getComputedStyle(element);
+    expect(style.textOverflow).toBe('ellipsis');
+    expect(style.overflowX).toBe('hidden');
+    expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
+    expect(element.clientHeight).toBeCloseTo(parseFloat(style.lineHeight), 0);
+  });
+
+  it('AdminPage_HintControlsAndRemount_Expect_PersistedSearchPresenceAndSort', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const sharedPrefix = 'Use the side entrance. '.repeat(30);
+    const bookings = [
+      {
+        ...routePlanning,
+        confirmation: {
+          ...routePlanning.confirmation!,
+          additional_hint_text: `${sharedPrefix}aLPHa\n\nomEga`,
+        },
+      },
+      {
+        ...complete,
+        confirmation: { ...complete.confirmation!, additional_hint_text: ' \t\n' },
+      },
+    ];
+    const data = { ...requestData, bookings };
+    const first = render(AdminPage, { data });
+    const header = page.getByRole('columnheader', { name: 'Bestätigungshinweis', exact: true });
+    const sort = header.getByRole('button', { name: 'Bestätigungshinweis', exact: true });
+    const search = header.getByRole('searchbox', { name: 'Nach Bestätigungshinweis suchen' });
+    const withHint = header.getByRole('checkbox', { name: 'Mit Hinweis', exact: true });
+    const withoutHint = header.getByRole('checkbox', { name: 'Ohne Hinweis', exact: true });
+    const names = page.getByTestId('booking-name');
+    const rawQuery = '  aLpHa   oMeGa  ';
+    const searchDebounce_ms = 300;
+
+    // Act
+    await withoutHint.click();
+    await sort.click();
+    await sort.click();
+    await search.fill(rawQuery);
+    await vi.advanceTimersByTimeAsync(searchDebounce_ms);
+
+    // Assert
+    await expect.element(names).toHaveTextContent('Robin Complete');
+
+    // Act
+    await first.unmount();
+    render(AdminPage, { data });
+    flushSync();
+
+    // Assert
+    await expect.element(names).toHaveTextContent('Robin Complete');
+    await expect.element(header).toHaveAttribute('aria-sort', 'descending');
+    await expect.element(search).toHaveValue(rawQuery);
+    await expect.element(withHint).toBeChecked();
+    await expect.element(withoutHint).not.toBeChecked();
+
+    // Act
+    await withHint.click();
+
+    // Assert
+    await expect.element(names).toHaveTextContent('Robin Complete');
+
+    // Act
+    await withoutHint.click();
+
+    // Assert
+    await expect.element(page.getByTestId('booking-count')).toHaveTextContent('0 von 2 Buchungen');
+  });
 
   it('AdminPage_UnscheduledBookingWithEmptyDetails_Expect_ReadOnlyFallbacks', async () => {
     // Arrange
@@ -333,12 +435,17 @@ describe('AdminPage bookings', () => {
       .not.toBeInTheDocument();
     await expect.element(dialog.getByTestId('booking-conflicts')).not.toBeInTheDocument();
     await expect.element(dialog.getByTestId('original-slot-reference')).not.toBeInTheDocument();
-    await expect.element(dialog.getByText('Keine Zeitfenster gewählt')).toBeVisible();
-    await expect.element(dialog.getByText('Keine Kinder angegeben')).toBeVisible();
+    const children = dialog.getByRole('heading', { name: 'Kinder', exact: true });
+    const preferredSlots = dialog.getByText('Gewählte Zeitfenster', { exact: true });
+    for (const label of [children, preferredSlots]) {
+      const emptyList = page.elementLocator(label.element().nextElementSibling!);
+      await expect.element(emptyList).toBeVisible();
+      await expect.element(emptyList).toHaveTextContent(/^—$/);
+    }
     for (const label of ['Telefon', 'Geschenkablage', 'Weitere Hinweise']) {
       expect(
         dialog.getByText(label, { exact: true }).element().nextElementSibling,
-      ).toHaveTextContent('Nicht angegeben');
+      ).toHaveTextContent(/^—$/);
     }
   });
 
@@ -717,14 +824,28 @@ describe('AdminPage bookings', () => {
   it('AdminPage_ResetWithPendingSearches_Expect_ImmediateUnfilteredRowsAndSameSort', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const view = render(AdminPage, { data: requestData });
+    const data = {
+      ...requestData,
+      bookings: [
+        complete,
+        {
+          ...routePlanning,
+          confirmation: {
+            ...routePlanning.confirmation!,
+            additional_hint_text: 'Use the side entrance',
+          },
+        },
+      ],
+    };
+    const view = render(AdminPage, { data });
     const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });
     const emailSearch = page.getByRole('searchbox', { name: 'Nach E-Mail suchen' });
+    const hintSearch = page.getByRole('searchbox', { name: 'Nach Bestätigungshinweis suchen' });
     const planning = page.getByRole('group', { name: 'Planung', exact: true });
     const details = page.getByRole('group', { name: 'Details', exact: true });
     const partialDetails = details.getByRole('checkbox', { name: 'Teilweise' });
     const names = page.getByTestId('booking-name');
-    const deliveryHeader = page.getByRole('columnheader', { name: 'Versandstatus' });
+    const hintHeader = page.getByRole('columnheader', { name: 'Bestätigungshinweis' });
     const count = page.getByTestId('booking-count');
     const reset = page.getByRole('button', { name: 'Alle Filter zurücksetzen', exact: true });
     const emptyMessage = page.getByTestId('no-bookings-message');
@@ -732,17 +853,20 @@ describe('AdminPage bookings', () => {
 
     // Act
     await uncheckCompletion('Planung', 'Vollständig');
+    await uncheckCompletion('Bestätigungshinweis', 'Ohne Hinweis');
     (details.getByRole('checkbox', { name: 'Leer' }).element() as HTMLElement).focus();
     await userEvent.tab();
     await expect.element(partialDetails).toHaveFocus();
     expect(getComputedStyle(partialDetails.element()).outlineStyle).toBe('solid');
     await userEvent.keyboard(' ');
-    await page.getByTestId('sort-name').click();
-    await page.getByTestId('sort-delivery').click();
+    await page.getByTestId('sort-hint').click();
+    await page.getByTestId('sort-hint').click();
     await nameSearch.fill('Alex');
+    await hintSearch.fill('side entrance');
     await vi.advanceTimersByTimeAsync(searchDebounce_ms);
     await nameSearch.fill('  Robin ');
     await emailSearch.fill('missing');
+    await hintSearch.fill('pending hint');
     flushSync();
 
     // Assert
@@ -765,11 +889,12 @@ describe('AdminPage bookings', () => {
     await expect.element(reset).toHaveFocus();
     await expect.element(nameSearch).toHaveValue('');
     await expect.element(emailSearch).toHaveValue('');
+    await expect.element(hintSearch).toHaveValue('');
     for (const checkbox of page.getByRole('checkbox').elements()) {
       expect((checkbox as HTMLInputElement).checked).toBe(true);
     }
     expect(page.getByText('Suche aktiv').elements()).toHaveLength(0);
-    await expect.element(deliveryHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect.element(hintHeader).toHaveAttribute('aria-sort', 'descending');
     await expect.element(names.first()).toHaveTextContent('Robin Complete');
 
     // Act
@@ -777,10 +902,11 @@ describe('AdminPage bookings', () => {
 
     // Assert
     expect(count.element().textContent).toContain('2 von 2 Buchungen');
+    await expect.element(names.first()).toHaveTextContent('Robin Complete');
 
     // Act
     await view.unmount();
-    render(AdminPage, { data: requestData });
+    render(AdminPage, { data });
     flushSync();
 
     // Assert
@@ -788,10 +914,11 @@ describe('AdminPage bookings', () => {
 
     await expect.element(nameSearch).toHaveValue('');
     await expect.element(emailSearch).toHaveValue('');
+    await expect.element(hintSearch).toHaveValue('');
     for (const checkbox of page.getByRole('checkbox').elements()) {
       expect((checkbox as HTMLInputElement).checked).toBe(true);
     }
-    await expect.element(deliveryHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect.element(hintHeader).toHaveAttribute('aria-sort', 'descending');
     await expect.element(names.first()).toHaveTextContent('Robin Complete');
   });
 
@@ -978,27 +1105,42 @@ describe('AdminPage bookings', () => {
   it.each([
     ['missing', null],
     ['malformed', '[{"column":"email","direction":"desc"},{"column":"email","direction":"asc"}]'],
-  ])('AdminPage_%sSavedSort_Expect_DefaultSortingAndRestoredFilters', (_, savedSort) => {
-    // Arrange
-    sessionStorage.setItem(
-      firstAccountStorageKey,
-      JSON.stringify({
-        ...createBookingFilters(),
-        name: 'Robin',
-      }),
-    );
-    if (savedSort !== null) sessionStorage.setItem(firstAccountSortKey, savedSort);
+  ])(
+    'AdminPage_%sSavedSortWithLegacyFilters_Expect_DefaultSortAndRestoredFilters',
+    async (_, savedSort) => {
+      // Arrange
+      sessionStorage.setItem(
+        firstAccountStorageKey,
+        JSON.stringify({
+          name: 'Robin',
+          email: '',
+          address: ['empty', 'partial', 'complete'],
+          timeSlots: ['empty', 'partial', 'complete'],
+          contact: ['empty', 'partial', 'complete'],
+          gift: ['empty', 'filled'],
+          children: ['empty', 'partial', 'complete'],
+          planning: ['empty', 'partial', 'complete'],
+          details: ['empty', 'partial', 'complete'],
+          assignment: ['unassigned', 'assigned'],
+          delivery: ['notSent', 'sent'],
+        }),
+      );
+      if (savedSort !== null) sessionStorage.setItem(firstAccountSortKey, savedSort);
 
-    // Act
-    render(AdminPage, { data: requestData });
-    flushSync();
+      // Act
+      render(AdminPage, { data: requestData });
+      flushSync();
 
-    // Assert
-    expect(
-      page.getByRole('columnheader', { name: 'Name' }).element().getAttribute('aria-sort'),
-    ).toBe('ascending');
-    expect(page.getByTestId('booking-name').element().textContent).toContain('Robin Complete');
-  });
+      // Assert
+      expect(
+        page.getByRole('columnheader', { name: 'Name' }).element().getAttribute('aria-sort'),
+      ).toBe('ascending');
+      expect(page.getByTestId('booking-name').element().textContent).toContain('Robin Complete');
+      const hint = page.getByRole('group', { name: 'Bestätigungshinweis', exact: true });
+      await expect.element(hint.getByRole('checkbox', { name: 'Mit Hinweis' })).toBeChecked();
+      await expect.element(hint.getByRole('checkbox', { name: 'Ohne Hinweis' })).toBeChecked();
+    },
+  );
 
   it.each(['access', 'read', 'sort write'] as const)(
     'AdminPage_StorageFailureOn%s_Expect_StatusWithUsableFiltersSortingAndReset',
