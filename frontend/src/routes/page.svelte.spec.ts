@@ -731,11 +731,81 @@ describe('/+page.svelte', () => {
       }
     }
     if (legal && privacy) {
-      await expect.element(footer.getByText('|', { exact: true })).toBeVisible();
+      await expect.element(footer.getByText('·', { exact: true })).toBeVisible();
     } else {
-      await expect.element(footer.getByText('|', { exact: true })).not.toBeInTheDocument();
+      await expect.element(footer.getByText('·', { exact: true })).not.toBeInTheDocument();
     }
   });
+
+  it.each([
+    { link: ' ', email: '\t', subject: 'Ignored', pageHref: null, emailHref: null },
+    {
+      link: ' https://example.org/contact ',
+      email: null,
+      subject: null,
+      pageHref: 'https://example.org/contact',
+      emailHref: null,
+    },
+    {
+      link: null,
+      email: ' team@example.org ',
+      subject: ' ',
+      pageHref: null,
+      emailHref: 'mailto:team@example.org',
+    },
+    {
+      link: 'https://example.org/contact',
+      email: 'team+booking@example.org',
+      subject: ' Nikolaus & Fragen ',
+      pageHref: 'https://example.org/contact',
+      emailHref: 'mailto:team+booking@example.org?subject=Nikolaus%20%26%20Fragen',
+    },
+    {
+      link: 'file:///contact',
+      email: 'team@example.org?subject=wrong',
+      subject: null,
+      pageHref: null,
+      emailHref: null,
+    },
+  ])(
+    'Footer_OrganizerContact($link, $email)_Expect_OnlyUsableLinksEvenWhenRegistrationClosed',
+    async ({ link, email, subject, pageHref, emailHref }) => {
+      // Arrange
+      vi.mocked(sendRequest).mockResolvedValueOnce({
+        data: {
+          ...config,
+          route_planning_deadline: '2000-01-01T00:00:00Z',
+          organizer_contact_link: link,
+          organizer_contact_email: email,
+          organizer_contact_subject: subject,
+        },
+      });
+
+      // Act
+      render(Page, { data: pageData });
+
+      // Assert
+      await expect.element(page.getByText(/Neue Anmeldungen sind geschlossen/)).toBeVisible();
+      const footer = page.getByRole('contentinfo');
+      for (const [name, href] of [
+        ['Kontaktseite', pageHref],
+        ['E-Mail schreiben', emailHref],
+      ] as const) {
+        const contactLink = footer.getByRole('link', { name, exact: true });
+        if (href) {
+          await expect.element(contactLink).toHaveAttribute('href', href);
+        } else {
+          await expect.element(contactLink).not.toBeInTheDocument();
+        }
+      }
+      const label = footer.getByText('Kontakt zum Orga-Team:', { exact: true });
+      const separator = footer.getByText('·', { exact: true });
+      if (pageHref || emailHref) await expect.element(label).toBeVisible();
+      else await expect.element(label).not.toBeInTheDocument();
+      if (pageHref && emailHref) await expect.element(separator).toBeVisible();
+      else await expect.element(separator).not.toBeInTheDocument();
+    },
+  );
 
   it('Initialization_FailureThenRetry_Expect_ConfigReloadedAndFormRestored', async () => {
     // Arrange

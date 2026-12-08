@@ -17,6 +17,9 @@ export interface Options {
   introduction_text: RichTextNode[];
   privacy_policy_link: string | null;
   legal_notice_link: string | null;
+  organizer_contact_link: string | null;
+  organizer_contact_email: string | null;
+  organizer_contact_subject: string | null;
 }
 
 class OptionsStore {
@@ -30,6 +33,9 @@ class OptionsStore {
   introduction_text = $state<RichTextNode[]>([]);
   privacy_policy_link = $state<string | null>(null);
   legal_notice_link = $state<string | null>(null);
+  organizer_contact_link = $state<string | null>(null);
+  organizer_contact_email = $state<string | null>(null);
+  organizer_contact_subject = $state<string | null>(null);
 
   /**
    * Update all options from API response
@@ -47,6 +53,12 @@ class OptionsStore {
     if (data.introduction_text !== undefined) this.introduction_text = data.introduction_text;
     if (data.privacy_policy_link !== undefined) this.privacy_policy_link = data.privacy_policy_link;
     if (data.legal_notice_link !== undefined) this.legal_notice_link = data.legal_notice_link;
+    if (data.organizer_contact_link !== undefined)
+      this.organizer_contact_link = data.organizer_contact_link;
+    if (data.organizer_contact_email !== undefined)
+      this.organizer_contact_email = data.organizer_contact_email;
+    if (data.organizer_contact_subject !== undefined)
+      this.organizer_contact_subject = data.organizer_contact_subject;
   }
 
   /**
@@ -63,6 +75,9 @@ class OptionsStore {
     this.introduction_text = [];
     this.privacy_policy_link = null;
     this.legal_notice_link = null;
+    this.organizer_contact_link = null;
+    this.organizer_contact_email = null;
+    this.organizer_contact_subject = null;
   }
 }
 

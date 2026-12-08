@@ -74,6 +74,9 @@ export interface Config {
   introduction_text: RichTextNode[];
   privacy_policy_link: string | null;
   legal_notice_link: string | null;
+  organizer_contact_link?: string | null;
+  organizer_contact_email?: string | null;
+  organizer_contact_subject?: string | null;
   api_token?: string;
   external_frontend_url?: string | null;
   external_api_base_url?: string | null;

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { PageData } from './$types';
   import { SvelteDate } from 'svelte/reactivity';
+  import { normalizePublicHttpUrl } from '@kjg/booking-completion/booking-link';
   import DeadlineBanner from '$lib/components/DeadlineBanner.svelte';
   import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import IntroSection from '$lib/components/IntroSection.svelte';
@@ -61,6 +62,16 @@
   );
   const showBookingWizard = $derived(Boolean(uiStore.bookingId) || canRegister);
   const registrationClosed = $derived(configLoaded && !showBookingWizard);
+  const organizerContactLink = $derived(
+    normalizePublicHttpUrl(optionsStore.organizer_contact_link),
+  );
+  const organizerEmailLink = $derived.by(() => {
+    const address = optionsStore.organizer_contact_email?.trim();
+    if (!address || !/^[\w.+-]+@[a-z\d.-]+\.[a-z\d-]+$/i.test(address)) return null;
+
+    const subject = optionsStore.organizer_contact_subject?.replace(/[\r\n]+/g, ' ').trim();
+    return `mailto:${address}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
+  });
 
   // Create store context for handlers
   const storeContext = {
@@ -323,6 +334,22 @@
   <!-- Footer -->
   <footer class="mt-8 w-full p-4 text-center text-sm text-gray-700">
     <p>© {new SvelteDate().getFullYear()} KjG Bad Abbach</p>
+    {#if organizerContactLink || organizerEmailLink}
+      <p>
+        <strong>Kontakt zum Orga-Team:</strong>
+        {#if organizerContactLink}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a href={organizerContactLink} class="underline">Kontaktseite</a>
+        {/if}
+        {#if organizerContactLink && organizerEmailLink}
+          <span aria-hidden="true"> · </span>
+        {/if}
+        {#if organizerEmailLink}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a href={organizerEmailLink} class="underline">E-Mail schreiben</a>
+        {/if}
+      </p>
+    {/if}
     <div>
       {#if optionsStore.legal_notice_link}
         <!-- CMS links are external URLs, not application routes. -->
@@ -332,7 +359,7 @@
         </a>
       {/if}
       {#if optionsStore.legal_notice_link && optionsStore.privacy_policy_link}
-        <span class="mx-2">|</span>
+        <span aria-hidden="true"> · </span>
       {/if}
       {#if optionsStore.privacy_policy_link}
         <!-- CMS links are external URLs, not application routes. -->

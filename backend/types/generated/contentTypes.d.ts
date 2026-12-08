@@ -602,6 +602,9 @@ export interface ApiConfigConfig extends Struct.SingleTypeSchema {
         number
       > &
       Schema.Attribute.DefaultTo<3>;
+    organizer_contact_email: Schema.Attribute.String;
+    organizer_contact_link: Schema.Attribute.String;
+    organizer_contact_subject: Schema.Attribute.String;
     privacy_policy_link: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
     registration_start: Schema.Attribute.DateTime;

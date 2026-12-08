@@ -574,6 +574,45 @@ it(
 );
 
 it(
+  "PublicConfig_SavedOrganizerContact_Expect_AllContactFieldsInResponse",
+  async () => {
+    // Arrange
+    const fixture = await createHistoryFixture();
+    try {
+      const app = await fixture.load();
+      app.server.mount();
+      const configs = app.documents("api::config.config");
+      const config = await configs.findFirst();
+      const contactFields = {
+        organizer_contact_link: "https://example.invalid/contact",
+        organizer_contact_email: "team@example.invalid",
+        organizer_contact_subject: "Nikolaus & Fragen",
+      };
+      await configs.update({
+        documentId: config.documentId,
+        data: contactFields,
+      });
+
+      // Act
+      const response = await mountedRequest(
+        app,
+        "GET",
+        "/api/config?populate=*",
+      );
+
+      // Assert
+      expect(response).toMatchObject({
+        status: 200,
+        body: { data: contactFields },
+      });
+    } finally {
+      await fixture.destroy();
+    }
+  },
+  timeout_ms,
+);
+
+it(
   "Public booking creation opens exactly at registration start without blocking earlier edits",
   async () => {
     // Arrange

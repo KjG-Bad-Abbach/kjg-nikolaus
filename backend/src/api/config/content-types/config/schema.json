@@ -73,6 +73,15 @@
     "legal_notice_link": {
       "type": "string"
     },
+    "organizer_contact_link": {
+      "type": "string"
+    },
+    "organizer_contact_email": {
+      "type": "string"
+    },
+    "organizer_contact_subject": {
+      "type": "string"
+    },
     "verification_email_subject_template": {
       "type": "string",
       "required": true
