@@ -224,6 +224,13 @@ function formatDeadline(value: unknown, timeZone: string): string {
   return parts ? `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute} Uhr` : '';
 }
 
+function formatLabeledHint(hint: string, label: string | undefined): string {
+  if (label === undefined) return hint;
+  if (!isFilled(hint)) return '';
+  const labelAtJoin = label.trimEnd();
+  return labelAtJoin ? `${labelAtJoin} ${hint.trimStart()}` : hint;
+}
+
 export function renderConfirmationEmail(
   booking: any,
   customization: ConfirmationCustomization,
@@ -350,6 +357,10 @@ export function renderConfirmationEmail(
     subjectTemplate: templates.confirmation_email_subject_template,
     bodyTemplate: templates.confirmation_email_body_template,
     parameters,
+    bodyTextOverrides: {
+      additional_hint: (_placeholder, label: string | undefined): string =>
+        formatLabeledHint(parameters.additional_hint, label),
+    },
     bookingUrl,
     buttonLabel: 'Buchung ansehen',
     css,

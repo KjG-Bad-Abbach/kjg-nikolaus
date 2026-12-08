@@ -41,10 +41,10 @@ Goal: Let the confirmation template supply its own label using `{{additional_hin
 
 #### Acceptance criteria (AC)
 
-- [ ] Join a nonblank label and hint with one space, trimming whitespace at the join and retaining internal line breaks and normal escaping; an empty label gives the hint alone, and a blank hint emits neither label nor value.
-- [ ] Preserve the bare hint and existing button behavior; allow the labeled body placeholder to use Phase 2 modifiers.
-- [ ] Include the labeled placeholder in its own paragraph in the German default confirmation body and author guide without replacing populated saved templates.
-- [ ] Preview and delivery using the default agree in both formats with and without a hint.
+- [x] Join a nonblank label and hint with one space, trimming whitespace at the join and retaining internal line breaks and normal escaping; an empty label gives the hint alone, and a blank hint emits neither label nor value.
+- [x] Preserve the bare hint and existing button behavior; allow the labeled body placeholder to use Phase 2 modifiers.
+- [x] Include the labeled placeholder in its own paragraph in the German default confirmation body and author guide without replacing populated saved templates.
+- [x] Preview and delivery using the default agree in both formats with and without a hint.
 
 ## Out of Scope
 
@@ -61,3 +61,8 @@ Keep the labeled hint confirmation-specific like its bare value; unlike the shar
 ## Notes / risks / open questions
 
 Keep replacement data literal: do not parse a recipient’s hint as another template.
+
+## Test changes
+
+Renderer and confirmation-pipeline tests cover paragraph omission, directional trimming, preservation of adjacent nonblank values, and default labeled hints in preview and delivery.
+No tests deleted or merged.

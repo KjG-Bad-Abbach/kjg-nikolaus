@@ -57,21 +57,19 @@ export function* substituteString<T>(
 export function replaceStringParts<T>(
   input: string,
   parameters: { [key: string]: T | Function }
-): { parts: (string | T)[]; hasPlaceholder: boolean } {
+): (string | T)[] {
   const parts: (string | T)[] = [];
-  let hasPlaceholder = false;
   for (const segment of substituteString(input, parameters, "scalar")) {
     parts.push(segment.value);
-    hasPlaceholder ||= segment.kind === "placeholder";
   }
-  return { parts, hasPlaceholder };
+  return parts;
 }
 
 function replaceInString(
   input: string,
   parameters: { [key: string]: string | Function }
 ): string {
-  return replaceStringParts(input, parameters).parts.map(String).join("");
+  return replaceStringParts(input, parameters).map(String).join("");
 }
 
 function replaceInAny(

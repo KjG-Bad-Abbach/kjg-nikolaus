@@ -38,7 +38,7 @@ function renderScalar(value: string | RichContent): string {
 }
 
 function replaceScalar(input: string, parameters: TemplateParameters): string {
-  return replaceStringParts(input, parameters).parts.map(renderScalar).join("");
+  return replaceStringParts(input, parameters).map(renderScalar).join("");
 }
 
 function hasMeaningfulParagraphContent(nodes: any[]): boolean {
@@ -84,10 +84,19 @@ function splitBlocks(node: any, children: any[]): any[] {
   return result;
 }
 
-function trimTrailingText(nodes: { text: string }[]): void {
+type InlineText = { text: string; replacementEnd: number };
+
+function trimTextEnd(chunk: InlineText): void {
+  const { text, replacementEnd } = chunk;
+  // Only the suffix after the last nonblank replacement can be trimmed.
+  chunk.text =
+    text.slice(0, replacementEnd) + text.slice(replacementEnd).trimEnd();
+}
+
+function trimTrailingText(nodes: InlineText[]): void {
   while (nodes.length) {
     const last = nodes[nodes.length - 1];
-    last.text = last.text.trimEnd();
+    trimTextEnd(last);
     if (last.text) break;
     nodes.pop();
   }
@@ -95,41 +104,46 @@ function trimTrailingText(nodes: { text: string }[]): void {
 
 function substituteNodes(
   nodes: any[],
-  parameters: TemplateParameters
+  parameters: { text: TemplateParameters; url: TemplateParameters }
 ): { blocks: any[]; hasPlaceholder: boolean } {
   if (!Array.isArray(nodes)) return { blocks: [], hasPlaceholder: false };
   let hasPlaceholder = false;
   let trimAfter = false;
   const blocks: any[] = [];
   // Only siblings in this run can be changed by an adjacent modifier.
-  const inline: { text: string }[] = [];
+  const inline: (InlineText & { source: any })[] = [];
   const finishInlineRun = (): void => {
-    for (const node of inline) blocks.push(node);
+    for (const { source, text } of inline) blocks.push({ ...source, text });
     inline.length = 0;
     trimAfter = false;
   };
   for (const node of nodes) {
     if (!node) continue;
     if (node.text !== undefined) {
-      let text = "";
+      const current: InlineText = { text: "", replacementEnd: 0 };
       const flush = (): void => {
-        if (text) inline.push({ ...node, text });
-        text = "";
+        if (current.text) inline.push({ source: node, ...current });
+        current.text = "";
+        current.replacementEnd = 0;
       };
-      for (const part of substituteString(node.text, parameters, "body")) {
+      for (const part of substituteString(node.text, parameters.text, "body")) {
         const { value } = part;
         const structured = RichContent.nodes(value);
+        const isNonblankReplacement =
+          part.kind === "placeholder" &&
+          typeof value === "string" &&
+          value.trim() !== "";
         hasPlaceholder ||= part.kind === "placeholder";
         if (
           part.kind === "placeholder" &&
           (part.trimBefore || part.trimAfter) &&
           (structured
             ? !hasMeaningfulParagraphContent(structured)
-            : typeof value === "string" && !value.trim())
+            : typeof value === "string" && !isNonblankReplacement)
         ) {
           if (part.trimBefore) {
-            text = text.trimEnd();
-            if (!text) trimTrailingText(inline);
+            trimTextEnd(current);
+            if (!current.text) trimTrailingText(inline);
           }
           trimAfter ||= part.trimAfter;
         } else if (structured) {
@@ -139,8 +153,11 @@ function substituteNodes(
             for (const block of structured) blocks.push(block);
           }
         } else if (typeof value === "string") {
-          const addition = trimAfter ? value.trimStart() : value;
-          text += addition;
+          const addition =
+            trimAfter && !isNonblankReplacement ? value.trimStart() : value;
+          current.text += addition;
+          if (isNonblankReplacement)
+            current.replacementEnd = current.text.length;
           if (addition) trimAfter = false;
         }
       }
@@ -150,7 +167,7 @@ function substituteNodes(
     finishInlineRun();
     const replaced = { ...node };
     if (typeof node.url === "string") {
-      replaced.url = replaceScalar(node.url, parameters);
+      replaced.url = replaceScalar(node.url, parameters.url);
     }
     const children = substituteNodes(node.children, parameters);
     hasPlaceholder ||= children.hasPlaceholder;
@@ -173,6 +190,7 @@ export function renderRichTextEmail({
   subjectTemplate,
   bodyTemplate,
   parameters,
+  bodyTextOverrides,
   bookingUrl,
   buttonLabel,
   css,
@@ -180,6 +198,10 @@ export function renderRichTextEmail({
   subjectTemplate: string;
   bodyTemplate: any[];
   parameters: EmailParameters;
+  bodyTextOverrides?: Record<
+    string,
+    (placeholder: string, ...args: string[]) => string
+  >;
   bookingUrl: string;
   buttonLabel: string;
   css: string;
@@ -203,7 +225,10 @@ export function renderRichTextEmail({
       ]),
   };
   // render html
-  const { blocks } = substituteNodes(bodyTemplate, bodyParameters);
+  const { blocks } = substituteNodes(bodyTemplate, {
+    text: { ...bodyParameters, ...bodyTextOverrides },
+    url: bodyParameters,
+  });
   const innerHtml = new RichTextBlocksToHtmlRenderer(blocks, {
     extend: {
       heading1: "text-calypso",

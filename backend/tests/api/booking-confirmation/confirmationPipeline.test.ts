@@ -222,6 +222,9 @@ describe('Canonical confirmation pipeline', () => {
     expect(ctx.body.html).toContain('<ul');
     expect(ctx.body.text).not.toMatch(/<\/?(?:br|ul|ol|li|div|p|h[1-6])\b/);
     expect(ctx.body.text).toContain('Saved hint\nSecond line');
+    expect(ctx.body.html).toContain('Saved hint<br />Second line');
+    expect(ctx.body.html).not.toContain('Zusätzlicher Hinweis:');
+    expect(ctx.body.text).not.toContain('Zusätzlicher Hinweis:');
     expect(ctx.body.html).toContain('<p class="mb-4">See your booking details.</p>');
     expect(ctx.body.text).toContain('\r\nSee your booking details.\r\n');
   });
@@ -666,6 +669,7 @@ describe('Canonical confirmation pipeline', () => {
       { source: 'null', body: null },
       { source: 'empty', body: [] },
       { source: 'blank', body: [paragraph(' \n ')] },
+      { source: 'missing without hint', body: undefined },
       { source: 'saved', body: defaults.confirmation_email_body_template },
     ].flatMap(({ source, body }) =>
       [
@@ -703,6 +707,8 @@ describe('Canonical confirmation pipeline', () => {
       f.config.confirmation_email_body_template = body;
       f.booking.confirmation.assigned_time_slot.end = '2026-12-06T00:00:00.000Z';
       f.booking.confirmation.assigned_time_slot_overwrite = appointment;
+      const hasHint = source !== 'missing without hint';
+      if (!hasHint) delete f.booking.confirmation.additional_hint_text;
       const original = structuredClone(f.config);
       const ctx = f.context({ bookingId: 'booking', timeZone: zone });
       // Act
@@ -717,7 +723,6 @@ describe('Canonical confirmation pipeline', () => {
         'Buchung bestätigt!',
         'Hallo Alex Example,',
         'vielen Dank für deine Buchung. Die geplante Ankunft des Nikolaus ist ungefähr:',
-        'Die Uhrzeit ist keine feste Zusage. Die tatsächliche Ankunft kann abweichen.',
         expected,
         defaults.confirmation_email_body_template.at(-1)!.children[0].text,
       ]) {
@@ -738,6 +743,19 @@ describe('Canonical confirmation pipeline', () => {
         ...ctx.body,
       });
       expect(f.config).toEqual(original);
+      const uncertainty =
+        'Die Uhrzeit ist keine feste Zusage. Die tatsächliche Ankunft kann abweichen.';
+      const reminder =
+        'Bitte stelle sicher, dass du alle erforderlichen Felder für eine erfolgreiche Buchung ausfüllst.';
+      const hint = 'Zusätzlicher Hinweis: Saved hint';
+      expect(ctx.body.html).toContain(
+        `<p class="mb-4">${uncertainty}</p>` +
+          (hasHint ? `<p class="mb-4">${hint}<br />Second line</p>` : '') +
+          `<p class="mb-4">${reminder}</p>`
+      );
+      expect(ctx.body.text).toContain(
+        `${uncertainty}\r\n\r\n${hasHint ? `${hint}\nSecond line\r\n\r\n` : ''}${reminder}`
+      );
       expect(ctx.body.html).toMatch(
         /<a\b[^>]*href="https:\/\/booking\.example\.invalid\/\?id=booking"[^>]*>Buchung ansehen<\/a>/
       );
@@ -1250,6 +1268,7 @@ describe('Canonical confirmation pipeline', () => {
   it('PreviewAndSend_FormattedHint_Expect_TemplateFormattingAndIndependentNewlines', async () => {
     // Arrange
     const f = setup();
+    f.booking.confirmation.additional_hint_text = ' \tSaved hint\nSecond line\t ';
     f.config.confirmation_email_body_template = [
       {
         type: 'paragraph',
@@ -1262,10 +1281,141 @@ describe('Canonical confirmation pipeline', () => {
     await f.service.sendConfirmationEmails({ bookingIds: ['booking'], timeZone });
     // Assert
     expect(ctx.body.html).toContain(
-      '<strong class="font-bold">Saved hint<br />Second line</strong>'
+      '<strong class="font-bold"> \tSaved hint<br />Second line\t </strong>'
     );
-    expect(ctx.body.text).toContain('**Saved hint\nSecond line**');
+    expect(ctx.body.text).toContain('** \tSaved hint\nSecond line\t **');
     expect(f.send.mock.calls[0][0]).toMatchObject(ctx.body);
+  });
+
+  it.each([
+    {
+      state: 'right trim within one node',
+      children: [{ text: 'Before{{missing!}}\t{{unused}}\n{{additional_hint}}After', bold: true }],
+      expectedHtml: '<strong class="font-bold">Before<br />First<br />Second<br />After</strong>',
+      expectedText: '**Before\nFirst\nSecond\nAfter**',
+    },
+    {
+      state: 'left trim within one node',
+      children: [{ text: 'Before{{additional_hint}}\n{{unused}}\t{{!missing}}After', bold: true }],
+      expectedHtml: '<strong class="font-bold">Before<br />First<br />Second<br />After</strong>',
+      expectedText: '**Before\nFirst\nSecond\nAfter**',
+    },
+    {
+      state: 'right trim across formatted nodes',
+      children: [
+        { text: 'Before{{missing!}}\t' },
+        { text: '{{unused}}\n', italic: true },
+        { text: '\t{{additional_hint}}\tAfter', bold: true },
+      ],
+      expectedHtml: 'Before<strong class="font-bold"><br />First<br />Second<br />\tAfter</strong>',
+      expectedText: 'Before**\nFirst\nSecond\n\tAfter**',
+    },
+    {
+      state: 'left trim across formatted nodes',
+      children: [
+        { text: 'Before\t{{additional_hint}}\t', bold: true },
+        { text: '\n{{unused}}', italic: true },
+        { text: '\t{{!missing}}After' },
+      ],
+      expectedHtml: '<strong class="font-bold">Before\t<br />First<br />Second<br /></strong>After',
+      expectedText: '**Before\t\nFirst\nSecond\n**After',
+    },
+  ])(
+    'RenderConfirmationEmail_BareMultilineHintWith($state)_Expect_OnlyAuthoredWhitespaceTrimmed',
+    ({ children, expectedHtml, expectedText }) => {
+      // Arrange
+      const f = setup();
+      f.config.confirmation_email_body_template = [{ type: 'paragraph', children }];
+      // Act
+      const result = renderConfirmationEmail(
+        f.booking,
+        { additional_hint_text: '\nFirst\nSecond\n' },
+        f.config,
+        '',
+        'https://booking.example.invalid/'
+      );
+      // Assert
+      expect.soft(result.html).toContain(`<p class="mb-4">${expectedHtml}</p>`);
+      expect(result.text).toBe(`\r\n${expectedText}\r\n`);
+    }
+  );
+
+  it.each([
+    {
+      state: 'nonblank multiline hint',
+      label: '<Note>:\t\n',
+      hint: '\n\tR&D {{first_name}}\n`Second` line',
+      expectedHtml: 'Before \t&lt;Note&gt;: R&amp;D {{first_name}}<br />`Second` line<br /> After',
+      expectedText: 'Before \t<Note>: R&D {{first_name}}\n\\`Second\\` line\n After',
+    },
+    {
+      state: 'empty label',
+      label: '',
+      hint: 'First\nSecond',
+      expectedHtml: 'Before \tFirst<br />Second<br /> After',
+      expectedText: 'Before \tFirst\nSecond\n After',
+    },
+    {
+      state: 'whitespace-only hint',
+      label: 'Note:',
+      hint: '\n\t ',
+      expectedHtml: 'BeforeAfter',
+      expectedText: 'BeforeAfter',
+    },
+    {
+      state: 'soft-hyphen-only hint',
+      label: 'Note:',
+      hint: ' \u00ad ',
+      expectedHtml: 'BeforeAfter',
+      expectedText: 'BeforeAfter',
+    },
+  ])(
+    'RenderConfirmationEmail_LabeledHintWith($state)_Expect_LiteralBodyTextWithModifiers',
+    ({ label, hint, expectedHtml, expectedText }) => {
+      // Arrange
+      const f = setup();
+      f.config.confirmation_email_body_template = [
+        paragraph(`Before \t{{!additional_hint('${label}')!}}\n After`),
+      ];
+      // Act
+      const result = renderConfirmationEmail(
+        f.booking,
+        { additional_hint_text: hint },
+        f.config,
+        '',
+        'https://booking.example.invalid/'
+      );
+      // Assert
+      expect(result.html).toContain(`<p class="mb-4">${expectedHtml}</p>`);
+      expect(result.text).toBe(`\r\n${expectedText}\r\n`);
+    }
+  );
+
+  it('RenderConfirmationEmail_HintArgumentsInSubjectAndUrl_Expect_ExistingScalarSubstitution', () => {
+    // Arrange
+    const f = setup();
+    const hint = "{{additional_hint('Note:')}}";
+    f.config.confirmation_email_subject_template = `Subject ${hint}`;
+    f.config.confirmation_email_body_template = [
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'link', url: `https://example.invalid/${hint}`, children: [{ text: hint }] },
+        ],
+      },
+    ];
+    // Act
+    const result = renderConfirmationEmail(
+      f.booking,
+      { additional_hint_text: 'Draft' },
+      f.config,
+      '',
+      'https://booking.example.invalid/'
+    );
+    // Assert
+    expect(result.subject).toBe('Subject Draft');
+    expect(result.html).toMatch(/href="https:\/\/example\.invalid\/Draft"[^>]*>Note: Draft<\/a>/);
+    expect(result.text).toBe('\r\n[Note: Draft](https://example.invalid/Draft)\r\n');
   });
 
   it.each([

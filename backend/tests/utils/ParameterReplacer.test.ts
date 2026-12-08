@@ -9,12 +9,11 @@ describe("ParameterReplacer", () => {
     const structured = { nodes: [{ text: "safe AST" }] };
     const callback = (_match: string, label: string) => ({ label });
     // Act
-    const { parts, hasPlaceholder } = replaceStringParts(
+    const parts = replaceStringParts(
       "Before {{value}} between {{button('Open')}} after",
       { value: structured, button: callback }
     );
     // Assert
-    expect(hasPlaceholder).toBe(true);
     expect(parts).toEqual([
       "Before ",
       structured,
@@ -41,10 +40,7 @@ describe("ParameterReplacer", () => {
     );
     // Assert
     expect(result).toBe("||||undefined|");
-    expect(replaceStringParts(undefined, {})).toEqual({
-      parts: [""],
-      hasPlaceholder: false,
-    });
+    expect(replaceStringParts(undefined, {})).toEqual([""]);
   });
 
   it("ParameterReplacer_BodyModifiersInConfigText_Expect_LeftLiteral", () => {

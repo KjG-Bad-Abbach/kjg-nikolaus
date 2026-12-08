@@ -99,6 +99,15 @@
       "children": [
         {
           "type": "text",
+          "text": "{{additional_hint('Zusätzlicher Hinweis:')}}"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
           "text": "Bitte stelle sicher, dass du alle erforderlichen Felder für eine erfolgreiche Buchung ausfüllst."
         }
       ]

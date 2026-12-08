@@ -24,6 +24,7 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{children_names}}`                                          | -             | Subject, Body | Comma-separated child names                                                 |
 | `{{children_list}}`                                           | -             | Subject, Body | Generated list of child names                                               |
 | `{{additional_hint}}`                                         | -             | Subject, Body | Confirmation's additional hint text                                         |
+| `{{additional_hint('Zusätzlicher Hinweis:')}}`                | -             | Body          | Additional hint with an optional label                                      |
 | `{{booking_status}}`                                          | -             | Subject, Body | Completion status based on required booking information                     |
 | `{{missing_info_warning}}`                                    | -             | Subject, Body | General warning when required information is missing; otherwise empty       |
 | `{{route_planning_deadline}}`, `{{final_deadline}}`           | -             | Subject, Body | Formatted Config deadlines                                                  |
@@ -93,13 +94,23 @@ Body paragraphs:
 Hello {{first_name}} {{last_name}},
 Approximate planned arrival: {{assigned_time_slot}}
 This is not a fixed appointment; actual arrival may differ.
+{{additional_hint('Zusätzlicher Hinweis:')}}
 {{todo_list}}
 {{button('View booking')}}
 ```
 
 ## Empty placeholder paragraphs disappear from both body formats
 
-Put an optional placeholder such as `{{additional_hint}}` in its own paragraph if you want the paragraph to disappear when the value is missing.
+The German confirmation default puts `{{additional_hint('Zusätzlicher Hinweis:')}}` in its own paragraph.
+Populated saved confirmation templates are unchanged.
+To opt in, add that placeholder in its own paragraph in your saved confirmation body.
+The label syntax works only in confirmation body text, not in subjects or link URLs.
+Use single quotes around the label, with no apostrophe inside it.
+A nonblank label and hint are joined by one space, with any whitespace at the join removed and internal line breaks preserved.
+An empty label shows only the hint, and a missing or blank hint shows neither the label nor the hint.
+Use `{{additional_hint}}` for the hint without a label.
+
+Put any optional placeholder in its own paragraph if you want the paragraph to disappear when the value is missing.
 The email omits a paragraph only if it contained a recognized placeholder and nothing but whitespace remains after substitution.
 Blank paragraphs without placeholders stay, as do paragraphs with text, links, buttons, or other meaningful content.
 
@@ -117,6 +128,7 @@ For example, `Hello {{first_name!}} again` becomes `Hello again` when the name i
 Trimming also removes tabs and line breaks across adjacent formatted text in the same paragraph.
 It stops at other content, such as a link, or at a paragraph break.
 If the value is not blank, the modifier leaves its spacing unchanged.
+You can also use modifiers with a labeled hint, for example `{{!additional_hint('Note:')!}}`.
 For example, `{{button('Open')!}}` still shows the button and preserves the spaces after it.
 Do not use these modifiers in subjects or link URLs.
 
