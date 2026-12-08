@@ -3,6 +3,8 @@ FROM node:22.23.5-alpine
 RUN apk update && apk add --no-cache build-base gcc autoconf automake zlib-dev libpng-dev nasm bash vips-dev git
 ARG NODE_ENV=development
 ENV NODE_ENV=${NODE_ENV}
+ENV PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error \
+    pnpm_config_verify_deps_before_run=error
 
 WORKDIR /opt/
 COPY backend/package.json backend/pnpm-lock.yaml backend/pnpm-workspace.yaml ./
