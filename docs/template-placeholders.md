@@ -103,6 +103,23 @@ Put an optional placeholder such as `{{additional_hint}}` in its own paragraph i
 The email omits a paragraph only if it contained a recognized placeholder and nothing but whitespace remains after substitution.
 Blank paragraphs without placeholders stay, as do paragraphs with text, links, buttons, or other meaningful content.
 
+## Body placeholders can trim spaces when their value is empty
+
+Put `!` just inside the braces to remove whitespace on that side when the value is empty or contains only whitespace:
+
+| Body syntax             | Whitespace removed |
+| ----------------------- | ------------------ |
+| `{{!additional_hint}}`  | Before             |
+| `{{additional_hint!}}`  | After              |
+| `{{!additional_hint!}}` | Both sides         |
+
+For example, `Hello {{first_name!}} again` becomes `Hello again` when the name is missing.
+Trimming also removes tabs and line breaks across adjacent formatted text in the same paragraph.
+It stops at other content, such as a link, or at a paragraph break.
+If the value is not blank, the modifier leaves its spacing unchanged.
+For example, `{{button('Open')!}}` still shows the button and preserves the spaces after it.
+Do not use these modifiers in subjects or link URLs.
+
 ## Other Config text is not an email template
 
 `introduction_text` displays rich text without placeholder substitution.

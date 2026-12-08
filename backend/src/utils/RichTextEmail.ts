@@ -1,4 +1,4 @@
-import { replaceStringParts } from "./ParameterReplacer";
+import { replaceStringParts, substituteString } from "./ParameterReplacer";
 import {
   escapeHtml,
   RichTextBlocksToHtmlRenderer,
@@ -84,35 +84,70 @@ function splitBlocks(node: any, children: any[]): any[] {
   return result;
 }
 
+function trimTrailingText(nodes: { text: string }[]): void {
+  while (nodes.length) {
+    const last = nodes[nodes.length - 1];
+    last.text = last.text.trimEnd();
+    if (last.text) break;
+    nodes.pop();
+  }
+}
+
 function substituteNodes(
   nodes: any[],
   parameters: TemplateParameters
 ): { blocks: any[]; hasPlaceholder: boolean } {
   if (!Array.isArray(nodes)) return { blocks: [], hasPlaceholder: false };
   let hasPlaceholder = false;
-  const blocks = nodes.flatMap((node) => {
-    if (!node) return [];
+  let trimAfter = false;
+  const blocks: any[] = [];
+  // Only siblings in this run can be changed by an adjacent modifier.
+  const inline: { text: string }[] = [];
+  const finishInlineRun = (): void => {
+    for (const node of inline) blocks.push(node);
+    inline.length = 0;
+    trimAfter = false;
+  };
+  for (const node of nodes) {
+    if (!node) continue;
     if (node.text !== undefined) {
-      const result: any[] = [];
       let text = "";
       const flush = (): void => {
-        if (text) result.push({ ...node, text });
+        if (text) inline.push({ ...node, text });
         text = "";
       };
-      const replacement = replaceStringParts(node.text, parameters);
-      hasPlaceholder ||= replacement.hasPlaceholder;
-      for (const part of replacement.parts) {
-        const structured = RichContent.nodes(part);
-        if (structured) {
+      for (const part of substituteString(node.text, parameters, "body")) {
+        const { value } = part;
+        const structured = RichContent.nodes(value);
+        hasPlaceholder ||= part.kind === "placeholder";
+        if (
+          part.kind === "placeholder" &&
+          (part.trimBefore || part.trimAfter) &&
+          (structured
+            ? !hasMeaningfulParagraphContent(structured)
+            : typeof value === "string" && !value.trim())
+        ) {
+          if (part.trimBefore) {
+            text = text.trimEnd();
+            if (!text) trimTrailingText(inline);
+          }
+          trimAfter ||= part.trimAfter;
+        } else if (structured) {
           flush();
-          result.push(...structured);
-        } else if (typeof part === "string") {
-          text += part;
+          if (structured.length) {
+            finishInlineRun();
+            for (const block of structured) blocks.push(block);
+          }
+        } else if (typeof value === "string") {
+          const addition = trimAfter ? value.trimStart() : value;
+          text += addition;
+          if (addition) trimAfter = false;
         }
       }
       flush();
-      return result;
+      continue;
     }
+    finishInlineRun();
     const replaced = { ...node };
     if (typeof node.url === "string") {
       replaced.url = replaceScalar(node.url, parameters);
@@ -124,10 +159,13 @@ function substituteNodes(
       children.hasPlaceholder &&
       !hasMeaningfulParagraphContent(children.blocks)
     ) {
-      return [];
+      continue;
     }
-    return splitBlocks(replaced, children.blocks);
-  });
+    for (const block of splitBlocks(replaced, children.blocks)) {
+      blocks.push(block);
+    }
+  }
+  finishInlineRun();
   return { blocks, hasPlaceholder };
 }
 

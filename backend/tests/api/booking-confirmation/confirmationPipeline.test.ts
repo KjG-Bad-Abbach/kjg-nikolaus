@@ -161,6 +161,9 @@ describe('Canonical confirmation pipeline', () => {
   it('PreviewAndSend_EqualInputs_Expect_IdenticalContentWithoutPreviewEffects', async () => {
     // Arrange
     const f = setup();
+    f.config.confirmation_email_body_template.push(
+      paragraph('See {{missing_info_warning!}}\t\n your booking details.')
+    );
     const original = structuredClone(f.booking);
     const ctx = f.context({ bookingId: 'booking', timeZone });
     // Act
@@ -219,6 +222,8 @@ describe('Canonical confirmation pipeline', () => {
     expect(ctx.body.html).toContain('<ul');
     expect(ctx.body.text).not.toMatch(/<\/?(?:br|ul|ol|li|div|p|h[1-6])\b/);
     expect(ctx.body.text).toContain('Saved hint\nSecond line');
+    expect(ctx.body.html).toContain('<p class="mb-4">See your booking details.</p>');
+    expect(ctx.body.text).toContain('\r\nSee your booking details.\r\n');
   });
 
   it.each([

@@ -47,6 +47,17 @@ describe("ParameterReplacer", () => {
     });
   });
 
+  it("ParameterReplacer_BodyModifiersInConfigText_Expect_LeftLiteral", () => {
+    // Arrange
+    const input = {
+      label: "{{!name}} / {{name!}} / {{!name!}} / {{name}}",
+    };
+    // Act
+    const result = ParameterReplacer(input, { name: "Alex" });
+    // Assert
+    expect(result.label).toBe("{{!name}} / {{name!}} / {{!name!}} / Alex");
+  });
+
   it("replaces placeholders in strings and leaves unknown keys empty", () => {
     const template =
       "Hello {{user}}, welcome to {{city}}! Missing -> {{missing}}";

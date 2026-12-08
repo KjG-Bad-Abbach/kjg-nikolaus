@@ -216,6 +216,7 @@ describe("RichTextEmail", () => {
     ["empty string", "{{hint}}", { hint: "" }],
     ["whitespace string", "{{hint}}", { hint: " \r\n\t" }],
     ["empty structured value", "{{hint}}", { hint: richContent([]) }],
+    ["modified missing name", "{{!missing!}}", {}],
     [
       "blank structured paragraph",
       "{{hint}}",
@@ -288,6 +289,167 @@ describe("RichTextEmail", () => {
     expect(result.html).toContain('<p class="mb-4">  {{ hint }} </p>');
     expect(result.html).toContain('<p class="mb-4"> {{missing}} </p>');
     expect(result.text).toBe("\r\n  {{ hint }} \r\n\r\n {{missing}} \r\n");
+  });
+
+  it.each([
+    ["{{!hint}}", { hint: " \t\r\n" }, false, true],
+    ["{{hint!}}", { hint: "" }, true, false],
+    ["{{!hint!}}", { hint: richContent([]) }, false, false],
+    ["{{!hint('Open')!}}", {}, false, false],
+    ["{{hint}}", { hint: "" }, true, true],
+  ] satisfies [string, EmailParameters, boolean, boolean][])(
+    "renderRichTextEmail_InlineEmptyReplacement_%s_Expect_OnlyRequestedWhitespaceRemoved",
+    (placeholder, parameters, keepBefore, keepAfter) => {
+      // Arrange
+      const bodyTemplate = [
+        {
+          type: "paragraph",
+          children: [
+            { text: "A \t", bold: true },
+            { text: "\n", italic: true },
+            { text: placeholder },
+            { text: "\r\n", italic: true },
+            { text: "\t B", bold: true },
+          ],
+        },
+      ];
+      // Act
+      const result = renderEmail({ bodyTemplate, parameters });
+      // Assert
+      const expectedLeft = keepBefore
+        ? '<strong class="font-bold">A \t</strong><em class="italic"><br /></em>'
+        : '<strong class="font-bold">A</strong>';
+      const expectedRight = keepAfter
+        ? '<em class="italic"><br /></em><strong class="font-bold">\t B</strong>'
+        : '<strong class="font-bold">B</strong>';
+      expect(result.html).toContain(
+        `<p class="mb-4">${expectedLeft}${expectedRight}</p>`
+      );
+      expect(result.text).toBe(
+        `\r\n${keepBefore ? "**A \t***\n*" : "**A**"}${keepAfter ? "*\r\n***\t B**" : "**B**"}\r\n`
+      );
+    }
+  );
+
+  it.each([
+    ["empty string", ""],
+    [
+      "whitespace-only structured paragraph",
+      richContent([
+        { type: "paragraph", children: [{ text: " \t\n", bold: true }] },
+      ]),
+    ],
+  ] satisfies [string, EmailParameters[string]][])(
+    "renderRichTextEmail_TrimReachesMeaningfulTextWith%s_Expect_LaterSpacingPreserved",
+    (_description, hint) => {
+      // Arrange
+      const bodyTemplate = [
+        {
+          type: "paragraph",
+          children: [{ text: "A  {{!hint!}} \tB  " }, { text: " C" }],
+        },
+      ];
+      // Act
+      const result = renderEmail({ bodyTemplate, parameters: { hint } });
+      // Assert
+      expect(result.html).toContain('<p class="mb-4">AB   C</p>');
+      expect(result.text).toBe("\r\nAB   C\r\n");
+    }
+  );
+
+  it("renderRichTextEmail_TrimAtLinksAndParagraphEdges_Expect_WhitespaceOnOtherSidePreserved", () => {
+    // Arrange
+    const link = {
+      type: "link",
+      url: "https://example.com/",
+      children: [{ text: " " }],
+    };
+    const bodyTemplate = [
+      { type: "paragraph", children: [{ text: "Previous \t" }] },
+      {
+        type: "paragraph",
+        children: [
+          { text: "{{!missing}}A \t" },
+          link,
+          { text: " \n{{!missing}}B{{missing!}}\t" },
+          link,
+          { text: "\n C{{missing!}}" },
+        ],
+      },
+      { type: "paragraph", children: [{ text: " \tNext" }] },
+    ];
+    // Act
+    const result = renderEmail({ bodyTemplate });
+    // Assert
+    expect(result.html.match(/<p class="mb-4">[\s\S]*?<\/p>/g)).toEqual([
+      '<p class="mb-4">Previous \t</p>',
+      expect.stringMatching(
+        /^<p class="mb-4">A \t<a [^>]+> <\/a>B<a [^>]+> <\/a><br \/> C<\/p>$/
+      ),
+      '<p class="mb-4"> \tNext</p>',
+    ]);
+    expect(result.text).toBe(
+      "\r\nPrevious \t\r\n\r\nA \t[ ](https://example.com/)B[ ](https://example.com/)\n C\r\n\r\n \tNext\r\n"
+    );
+  });
+
+  it("renderRichTextEmail_ModifiedNonblankValues_Expect_LiteralDataAndSpacingAndQuotedButton", () => {
+    // Arrange
+    const bodyTemplate = [
+      {
+        type: "paragraph",
+        children: [{ text: "A  {{!hint!}}  {{hint!!}}  B" }],
+      },
+      {
+        type: "paragraph",
+        children: [{ text: "Before  {{button('Open! now')!}}  after" }],
+      },
+    ];
+    // Act
+    const result = renderEmail({
+      bodyTemplate,
+      parameters: { hint: " {{!missing!}} <note> " },
+    });
+    // Assert
+    expect(result.html).toContain(
+      '<p class="mb-4">A   {{!missing!}} &lt;note&gt;   {{hint!!}}  B</p>'
+    );
+    expect(result.html).toContain(
+      '<p class="mb-4">Before  </p><div class="mt-6"><a '
+    );
+    expect(result.html).toContain(
+      '>Open! now</a></div><p class="mb-4">  after</p>'
+    );
+    expect(result.text).toBe(
+      "\r\nA   {{!missing!}} <note>   {{hint!!}}  B\r\n\r\nBefore  \r\n\r\n\r\n[Open! now](https://example.com/?id=booking-1)\r\n\r\n\r\n  after\r\n"
+    );
+  });
+
+  it("renderRichTextEmail_ModifiersInSubjectAndUrl_Expect_LeftLiteral", () => {
+    // Arrange
+    const subjectTemplate = "{{!name}} {{name}} {{name!}}";
+    const bodyTemplate = [
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "link",
+            url: "https://example.com/?name={{name}}&optional={{!name!}}",
+            children: [{ text: "Read" }],
+          },
+        ],
+      },
+    ];
+    // Act
+    const result = renderEmail({ subjectTemplate, bodyTemplate });
+    // Assert
+    expect(result.subject).toBe("{{!name}} Alex {{name!}}");
+    expect(result.html).toContain(
+      'href="https://example.com/?name=Alex&amp;optional={{!name!}}"'
+    );
+    expect(result.text).toBe(
+      "\r\n[Read](https://example.com/?name=Alex&optional={{!name!}})\r\n"
+    );
   });
 
   it("renderRichTextEmail_ParagraphsWithBlankTextAndStructure_Expect_LinksButtonsAndListItemsPreserved", () => {

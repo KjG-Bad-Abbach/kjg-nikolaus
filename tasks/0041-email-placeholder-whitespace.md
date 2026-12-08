@@ -31,9 +31,9 @@ Goal: Let authors control spacing around empty replacements in body text.
 
 #### Acceptance criteria (AC)
 
-- [ ] For an empty or whitespace-only replacement, discard the replacement and the indicated adjacent whitespace, including tabs and newlines across adjacent formatted text nodes in the paragraph.
-- [ ] Stop at meaningful content or a paragraph boundary; preserve spacing around nonblank replacements and retain ordinary inline spacing without modifiers.
-- [ ] Accept quoted arguments, e.g. `{{button('Open')!}}`, and document the syntax in the template author guide.
+- [x] For an empty or whitespace-only replacement, discard the replacement and the indicated adjacent whitespace, including tabs and newlines across adjacent formatted text nodes in the paragraph.
+- [x] Stop at meaningful content or a paragraph boundary; preserve spacing around nonblank replacements and retain ordinary inline spacing without modifiers.
+- [x] Accept quoted arguments, e.g. `{{button('Open')!}}`, and document the syntax in the template author guide.
 
 ### Phase 3: Include a labeled hint in confirmations
 
