@@ -23,6 +23,8 @@ Complete these steps before opening bookings:
    Optional `PUBLIC_EXTERNAL_API_TOKEN` is browser-public; an empty override adopts `Config.api_token`, never an admin token or backend secret.
 3. Set both `route_planning_deadline` and `final_deadline` in Config.
    Booking creation and editing remain closed while either deadline is unset; startup warnings identify the missing setup.
+   New registrations close at the route-planning deadline.
+   Families with an existing booking can still use their email link to complete the remaining details until the final deadline.
 4. Review Config and the email templates, configure the [SMTP settings](backend/config/plugins.ts), and [create this season's time slots](#-create-the-time-slots).
    Set `SMTP_DEFAULT_FROM` and `SMTP_DEFAULT_REPLY_TO` in your root `.env` for Compose (see [`.env.example`](.env.example)) or in the standalone backend environment.
    To copy outgoing emails, also set `SMTP_DEFAULT_CC` and/or `SMTP_DEFAULT_BCC` there.

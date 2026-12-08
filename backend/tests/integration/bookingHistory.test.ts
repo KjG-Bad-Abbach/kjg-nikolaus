@@ -619,6 +619,38 @@ it(
         },
       );
       expect(sameValue.status).toBe(200);
+
+      // Arrange: close registration while leaving the final deadline in the future.
+      await app.documents("api::config.config").update({
+        documentId: config.documentId,
+        data: { route_planning_deadline: "2000-01-01T00:00:00Z" },
+      });
+      const bookingCount = await bookings.count();
+      const historyCount = await history.count();
+
+      // Act
+      const rejected = await request(
+        "POST",
+        "/api/bookings",
+        config.api_token,
+        {
+          contact_person: { ...contact, email: "new-family@example.invalid" },
+        },
+      );
+
+      // Assert
+      expect(rejected).toMatchObject({
+        status: 403,
+        body: {
+          error: {
+            message: "The registration deadline has passed or is invalid.",
+          },
+        },
+      });
+      expect(await bookings.count()).toBe(bookingCount);
+      expect(await history.count()).toBe(historyCount);
+
+      // Act: edit the existing booking with registration still closed.
       const changed = await request(
         "PUT",
         `/api/bookings/${bookingId}`,
@@ -627,7 +659,11 @@ it(
           additional_notes: "Persisted synthetic notes",
         },
       );
+      // Assert
       expect(changed.status).toBe(200);
+      expect(await bookings.findOne({ documentId: bookingId })).toMatchObject({
+        additional_notes: "Persisted synthetic notes",
+      });
       const unrelated = await bookings.create({
         data: { contact_person: contact },
       });

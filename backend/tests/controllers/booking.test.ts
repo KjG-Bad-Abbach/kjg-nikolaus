@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import createBookingController from "@/api/booking/controllers/booking";
 
 vi.mock("@strapi/strapi", () => ({
@@ -6,6 +6,12 @@ vi.mock("@strapi/strapi", () => ({
     createCoreController: (_uid: string, extension: unknown) => extension,
   },
 }));
+
+const routePlanningDeadline = "2026-12-01T00:00:00.000Z";
+const routePlanningDeadline_ms = Date.parse(routePlanningDeadline);
+const finalDeadline = "2026-12-05T00:00:00.000Z";
+
+afterEach(() => vi.useRealTimers());
 
 function createHarness(config: Record<string, unknown> | null) {
   const core = {
@@ -40,8 +46,8 @@ describe.each(["create", "update"] as const)("%s", (action) => {
   it.each([
     null,
     { route_planning_deadline: null, final_deadline: null },
-    { route_planning_deadline: null, final_deadline: "2099-12-05" },
-    { route_planning_deadline: "2099-12-01", final_deadline: null },
+    { route_planning_deadline: null, final_deadline: finalDeadline },
+    { route_planning_deadline: routePlanningDeadline, final_deadline: null },
   ])(
     "bookingWrite_UnsetDeadlines_Expect_ForbiddenBeforeMutation",
     async (config) => {
@@ -59,14 +65,17 @@ describe.each(["create", "update"] as const)("%s", (action) => {
       });
       expect(core[action]).not.toHaveBeenCalled();
       expect(service.clean).not.toHaveBeenCalled();
-    }
+    },
   );
 
-  it("bookingWrite_ConfiguredDeadlines_Expect_CleanedSaveThroughCoreController", async () => {
+  it("bookingWrite_ConfiguredDeadlinesAndOpenAction_Expect_CleanedSaveThroughCoreController", async () => {
     // Arrange
+    const offset_ms = action === "create" ? -1 : 1;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(routePlanningDeadline_ms + offset_ms);
     const { controller, core, ctx, service } = createHarness({
-      route_planning_deadline: "2099-12-01",
-      final_deadline: "2099-12-05",
+      route_planning_deadline: routePlanningDeadline,
+      final_deadline: finalDeadline,
     });
 
     // Act
@@ -74,6 +83,36 @@ describe.each(["create", "update"] as const)("%s", (action) => {
 
     // Assert
     expect(core[action]).toHaveBeenCalledExactlyOnceWith(ctx);
-    expect(service.clean).toHaveBeenCalledExactlyOnceWith(ctx.request.body.data);
+    expect(service.clean).toHaveBeenCalledExactlyOnceWith(
+      ctx.request.body.data,
+    );
   });
 });
+
+it.each([
+  { state: "ExactlyAtDeadline", deadline: routePlanningDeadline, offset_ms: 0 },
+  { state: "AfterDeadline", deadline: routePlanningDeadline, offset_ms: 1 },
+  { state: "InvalidDeadline", deadline: "invalid date", offset_ms: -1 },
+])(
+  "create_$state_Expect_ForbiddenBeforeMutation",
+  async ({ deadline, offset_ms }) => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(routePlanningDeadline_ms + offset_ms);
+    const { controller, core, ctx, service } = createHarness({
+      route_planning_deadline: deadline,
+      final_deadline: finalDeadline,
+    });
+
+    // Act
+    const result = controller.create(ctx);
+
+    // Assert
+    await expect(result).rejects.toMatchObject({
+      status: 403,
+      message: "The registration deadline has passed or is invalid.",
+    });
+    expect(core.create).not.toHaveBeenCalled();
+    expect(service.clean).not.toHaveBeenCalled();
+  },
+);

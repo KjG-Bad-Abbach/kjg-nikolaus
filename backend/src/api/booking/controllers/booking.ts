@@ -8,7 +8,7 @@ import { withBookingHistoryChange } from "../../../utils/bookingHistory";
 async function requireConfiguredDeadlines(
   strapi: Core.Strapi,
   ctx: { throw(status: number, message: string): never }
-): Promise<void> {
+): Promise<string | Date> {
   const config = await strapi.documents("api::config.config").findFirst();
   if (!config?.route_planning_deadline || !config?.final_deadline) {
     ctx.throw(
@@ -16,6 +16,7 @@ async function requireConfiguredDeadlines(
       "Booking and editing are closed until both deadlines are configured."
     );
   }
+  return config.route_planning_deadline;
 }
 
 export default factories.createCoreController(
@@ -32,7 +33,13 @@ export default factories.createCoreController(
     },
 
     async create(ctx) {
-      await requireConfiguredDeadlines(strapi, ctx);
+      const deadline_ms = new Date(
+        await requireConfiguredDeadlines(strapi, ctx)
+      ).getTime();
+      if (!Number.isFinite(deadline_ms) || Date.now() >= deadline_ms) {
+        ctx.throw(403, "The registration deadline has passed or is invalid.");
+      }
+
       const data = (await this.sanitizeInput(ctx.request.body.data, ctx)) as {
         time_slots?: any[];
       };

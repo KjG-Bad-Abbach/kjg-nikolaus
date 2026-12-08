@@ -287,6 +287,11 @@ describe('/+page.svelte', () => {
     try {
       await expect.element(page.getByTestId('qa-loading')).toBeVisible();
       expect(sendRequest).toHaveBeenCalledWith({ url: configUrl });
+      await expect.element(page.getByTestId('qa-intro-start')).not.toBeInTheDocument();
+      await expect.element(page.getByTestId('qa-contact-form')).not.toBeInTheDocument();
+      await expect
+        .element(page.getByText(/Neue Anmeldungen sind geschlossen/))
+        .not.toBeInTheDocument();
     } finally {
       configReady.resolve();
     }
@@ -399,11 +404,12 @@ describe('/+page.svelte', () => {
   });
 
   it.each(['route_planning_deadline', 'final_deadline'] as const)(
-    'Deadlines_Unset%s_Expect_AllFormsClosedAndBlankDatesExplained',
+    'Deadlines_ResumedBookingWithUnset%s_Expect_ReadOnlyFormsAndBlankDatesExplained',
     async (deadline) => {
       // Arrange
+      arrangeResume(savedBooking([timeSlots[0]], []), config);
       render(Page, { data: pageData });
-      await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+      await expect.element(page.getByTestId('qa-time-slot-form')).toBeVisible();
 
       // Act
       optionsStore.update({ [deadline]: null });
@@ -796,41 +802,45 @@ describe('/+page.svelte', () => {
     await expect.element(page.getByTestId('qa-step-time-slot').getByRole('button')).toBeDisabled();
   });
 
-  it('Deadlines_OpenPage_Expect_LiveRestrictionsAndClockCleanup', async () => {
+  it('Registration_RoutePlanningDeadlineWhileFormIsOpen_Expect_ClosureAndClockCleanup', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    const initialTime_ms = Date.parse('2099-11-30T23:59:59Z');
+    const clockInterval_ms = 1000;
+    const routeDeadline_ms = Date.parse(config.route_planning_deadline);
+    const initialTime_ms = routeDeadline_ms - clockInterval_ms;
     vi.setSystemTime(initialTime_ms);
     const clock = vi.spyOn(derivedStores, 'setCurrentTime');
+    vi.mocked(sendRequest).mockResolvedValueOnce({
+      data: {
+        ...config,
+        final_deadline: new Date(routeDeadline_ms + clockInterval_ms).toISOString(),
+      },
+    });
     const { unmount } = await render(Page, { data: pageData });
     await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
-    optionsStore.update({
-      route_planning_deadline: new SvelteDate(initialTime_ms + 1000),
-      final_deadline: new SvelteDate(initialTime_ms + 2000),
-    });
     expect(clock).toHaveBeenCalledWith(initialTime_ms);
 
     // Act
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(clockInterval_ms);
 
     // Assert
+    await expect.element(page.getByText(/Neue Anmeldungen sind geschlossen/)).toBeVisible();
+    await expect.element(page.getByTestId('qa-contact-form')).not.toBeInTheDocument();
     await expect
       .element(page.getByTestId('qa-deadline-route-planning'))
       .toHaveClass(/line-through/);
-    await expect.element(page.getByTestId('qa-contact-first-name')).not.toHaveAttribute('readonly');
+    await expect.element(page.getByTestId('qa-deadline-final')).not.toHaveClass(/line-through/);
 
     // Act
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(clockInterval_ms);
 
     // Assert
     await expect.element(page.getByTestId('qa-deadline-final')).toHaveClass(/line-through/);
-    await expect.element(page.getByTestId('qa-contact-first-name')).toHaveAttribute('readonly');
-    await expect.element(page.getByTestId('qa-contact-submit')).not.toBeInTheDocument();
 
     // Act
     await unmount();
     clock.mockClear();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(clockInterval_ms);
 
     // Assert
     expect(clock).not.toHaveBeenCalled();
@@ -903,14 +913,38 @@ describe('/+page.svelte', () => {
     expect(sendRequest).not.toHaveBeenCalled();
   });
 
-  async function createNewBooking(): Promise<void> {
-    render(Page, { data: pageData });
-    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
-    vi.mocked(sendRequest).mockResolvedValue({ data: { documentId: 'new-booking' } });
+  async function fillNewBookingContact(): Promise<void> {
     await page.getByTestId('qa-contact-first-name').fill('Alex');
     await page.getByTestId('qa-contact-last-name').fill('Example');
     await page.getByTestId('qa-contact-email').fill('alex@example.com');
     await page.getByTestId('qa-contact-phone').fill('+49 123 456789');
+  }
+
+  it('Registration_SubmitAtRoutePlanningDeadlineBeforeClockTick_Expect_ClosureWithoutRequest', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const routeDeadline_ms = Date.parse(config.route_planning_deadline);
+    const timeBeforeDeadline_ms = 1;
+    vi.setSystemTime(routeDeadline_ms - timeBeforeDeadline_ms);
+    render(Page, { data: pageData });
+    await fillNewBookingContact();
+    vi.mocked(sendRequest).mockClear();
+
+    // Act
+    vi.setSystemTime(routeDeadline_ms);
+    await page.getByTestId('qa-contact-submit').click();
+
+    // Assert
+    expect(sendRequest).not.toHaveBeenCalled();
+    await expect.element(page.getByText(/Neue Anmeldungen sind geschlossen/)).toBeVisible();
+    await expect.element(page.getByTestId('qa-contact-form')).not.toBeInTheDocument();
+  });
+
+  async function createNewBooking(): Promise<void> {
+    render(Page, { data: pageData });
+    await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+    vi.mocked(sendRequest).mockResolvedValue({ data: { documentId: 'new-booking' } });
+    await fillNewBookingContact();
     await page.getByTestId('qa-contact-submit').click();
     await expect.element(page.getByTestId('qa-email-verification')).toBeVisible();
   }

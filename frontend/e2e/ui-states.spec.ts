@@ -11,6 +11,43 @@ import { expectDeadlinesEditable, expectDeadlinesLocked } from './utils/deadline
 import { WizardPage } from './pages/wizardPage';
 
 test.describe('UI States & Edge Cases', () => {
+  test('closes new registrations at the route planning deadline but still opens existing links', async ({
+    page,
+  }) => {
+    // Arrange
+    const scenario = createResumeScenario();
+    await registerScenario(page, scenario);
+    await freezeDate(page, scenario.config.route_planning_deadline);
+    const wizard = new WizardPage(page);
+    const closedNotice = page.getByText(/Neue Anmeldungen sind geschlossen/);
+
+    // Act
+    await wizard.goto();
+
+    // Assert
+    await expect(closedNotice).toBeVisible();
+    await expect(closedNotice).toContainText('Link aus deiner E-Mail');
+    await expect(wizard.introStartButton()).toHaveCount(0);
+    await expect(wizard.contactStep().form()).toHaveCount(0);
+
+    // Act
+    await wizard.resume(scenario.bookings[0].documentId);
+    await wizard.jumpToStep('address');
+
+    // Assert
+    await expect(closedNotice).toHaveCount(0);
+    await expect(page.getByTestId('qa-address-street')).toHaveValue(
+      scenario.bookings[0].location.street,
+    );
+    await wizard.addressStep().expectReadonly();
+
+    // Act
+    await wizard.jumpToStep('children');
+
+    // Assert
+    await expect(page.getByTestId('qa-additional-notes')).toBeEditable();
+  });
+
   test('prompts about unsaved changes when navigating steps in resume flow', async ({ page }) => {
     // Arrange
     const scenario = createResumeScenario();

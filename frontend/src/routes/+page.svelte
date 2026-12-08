@@ -51,6 +51,10 @@
    */
 
   let { data }: { data: PageData } = $props();
+  const configLoaded = $derived(optionsStore.id !== null);
+  const canRegister = $derived(configLoaded && derivedStores.canEditRoutePlanning);
+  const showBookingWizard = $derived(Boolean(uiStore.bookingId) || canRegister);
+  const registrationClosed = $derived(configLoaded && !showBookingWizard);
 
   // Create store context for handlers
   const storeContext = {
@@ -89,6 +93,11 @@
 
   // Bind submit handlers with context
   const wrappedSubmitContactDetails = (contact: ContactPerson): Promise<void> => {
+    if (!uiStore.bookingId) {
+      // The form may still be visible until the next clock tick.
+      derivedStores.setCurrentTime(Date.now());
+      if (!canRegister) return Promise.resolve();
+    }
     handleContactChange(contact, bookingStore);
     return submitContactDetails(submitContext);
   };
@@ -124,14 +133,21 @@
 <div class="mx-auto w-full max-w-3xl text-center" data-testid="qa-booking-root">
   <!-- Header -->
   <h1 class="mx-2 mb-4 text-4xl font-bold text-calypso">KjG Nikolaus Buchung</h1>
-  <p class="mx-2 text-lg text-calypso">
-    Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
-  </p>
+  {#if registrationClosed}
+    <p class="mx-2 text-lg text-calypso" role="status">
+      Neue Anmeldungen sind geschlossen. Für deine bestehende Anmeldung nutze den Link aus deiner
+      E-Mail.
+    </p>
+  {:else}
+    <p class="mx-2 text-lg text-calypso">
+      Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
+    </p>
+  {/if}
 
   <TimeZoneNotice mailTimeZone={optionsStore.time_zone} />
 
   <!-- Introduction View -->
-  {#if uiStore.view === 'intro'}
+  {#if uiStore.view === 'intro' && showBookingWizard}
     <IntroSection introductionText={optionsStore.introduction_text} onStart={wrappedHandleStart} />
   {/if}
 
@@ -147,7 +163,7 @@
   <LoadingOverlay isLoading={uiStore.isLoading} />
 
   <!-- Steps View -->
-  {#if uiStore.view === 'steps'}
+  {#if uiStore.view === 'steps' && showBookingWizard}
     <div data-testid="qa-view-steps">
       <StepContainer
         currentStep={uiStore.step}
