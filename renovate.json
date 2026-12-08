@@ -42,6 +42,15 @@
   "separateMultipleMajor": true,
   "packageRules": [
     {
+      "matchPackageNames": [
+        "mcr.microsoft.com/playwright",
+        "@playwright/test",
+        "playwright",
+        "playwright-core"
+      ],
+      "groupName": "Playwright"
+    },
+    {
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "matchCurrentVersion": "!/^0/",
       "automerge": true
