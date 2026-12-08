@@ -3,6 +3,7 @@ import {
   hasRichTextContent,
   renderRichTextEmail,
   richContent,
+  type EmailParameters,
 } from "@/utils/RichTextEmail";
 
 function renderEmail(
@@ -206,17 +207,117 @@ describe("RichTextEmail", () => {
     );
   });
 
-  it("renderRichTextEmail_EmptyParagraphs_Expect_PreservedParagraphBreaks", () => {
+  it.each([
+    [
+      "unbound names with quoted arguments",
+      "{{missing('label')}} {{other}}",
+      {},
+    ],
+    ["empty string", "{{hint}}", { hint: "" }],
+    ["whitespace string", "{{hint}}", { hint: " \r\n\t" }],
+    ["empty structured value", "{{hint}}", { hint: richContent([]) }],
+    [
+      "blank structured paragraph",
+      "{{hint}}",
+      {
+        hint: richContent([
+          { type: "paragraph", children: [{ text: " \n", bold: true }] },
+        ]),
+      },
+    ],
+  ] satisfies [string, string, EmailParameters][])(
+    "renderRichTextEmail_BlankPlaceholderParagraph_%s_Expect_OmittedInBothBodies",
+    (_description, placeholder, parameters) => {
+      // Arrange
+      const bodyTemplate = [
+        { type: "paragraph", children: [{ text: "Before" }] },
+        {
+          type: "paragraph",
+          children: [
+            { text: "\t ", italic: true },
+            { text: placeholder, bold: true },
+            { text: "\n " },
+          ],
+        },
+        { type: "paragraph", children: [{ text: "After" }] },
+      ];
+      // Act
+      const result = renderEmail({ bodyTemplate, parameters });
+      // Assert
+      expect(result.html.match(/<p class="mb-4">[\s\S]*?<\/p>/g)).toEqual([
+        '<p class="mb-4">Before</p>',
+        '<p class="mb-4">After</p>',
+      ]);
+      expect(result.text).toBe("\r\nBefore\r\n\r\nAfter\r\n");
+    }
+  );
+
+  it("renderRichTextEmail_AuthoredBlankParagraphs_Expect_PreservedParagraphBreaks", () => {
     // Arrange
     const bodyTemplate = [
-      { type: "paragraph", children: [{ text: "{{missing}}" }] },
       { type: "paragraph" },
+      { type: "paragraph", children: [{ text: "\t " }] },
     ];
     // Act
     const result = renderEmail({ bodyTemplate });
     // Assert
-    expect(result.html.match(/<p class="mb-4"><\/p>/g)).toHaveLength(2);
-    expect(result.text).toBe("\r\n\r\n\r\n\r\n");
+    expect(result.html).toContain(
+      '<p class="mb-4"></p><p class="mb-4">\t </p>'
+    );
+    expect(result.text).toBe("\r\n\r\n\r\n\t \r\n");
+  });
+
+  it("renderRichTextEmail_NonblankParagraphs_Expect_MalformedSyntaxAndReplacementDataStayLiteral", () => {
+    // Arrange
+    const bodyTemplate = [
+      {
+        type: "paragraph",
+        children: [{ text: " {{missing}} {{ hint }} " }],
+      },
+      {
+        type: "paragraph",
+        children: [{ text: " {{hint}} " }],
+      },
+    ];
+    // Act
+    const result = renderEmail({
+      bodyTemplate,
+      parameters: { hint: "{{missing}}" },
+    });
+    // Assert
+    expect(result.html).toContain('<p class="mb-4">  {{ hint }} </p>');
+    expect(result.html).toContain('<p class="mb-4"> {{missing}} </p>');
+    expect(result.text).toBe("\r\n  {{ hint }} \r\n\r\n {{missing}} \r\n");
+  });
+
+  it("renderRichTextEmail_ParagraphsWithBlankTextAndStructure_Expect_LinksButtonsAndListItemsPreserved", () => {
+    // Arrange
+    const bodyTemplate = [
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "link",
+            url: "{{booking_url}}",
+            children: [{ text: "{{missing}}" }],
+          },
+        ],
+      },
+      { type: "paragraph", children: [{ text: "{{button(' ')}}" }] },
+      { type: "paragraph", children: [{ text: "{{list}}" }] },
+    ];
+    const list = richContent([
+      { type: "list", children: [{ type: "list-item", children: [] }] },
+    ]);
+    // Act
+    const result = renderEmail({ bodyTemplate, parameters: { list } });
+    // Assert
+    expect(result.html).toContain('<p class="mb-4"><a href=');
+    expect(result.html).toContain('<div class="mt-6"><a href=');
+    expect(result.html).toContain('<li class="mb-1"></li>');
+    expect(result.text).toContain("[](https://example.com/?id=booking-1)");
+    expect(result.text).toContain("[ ](https://example.com/?id=booking-1)");
+    expect(result.text).toContain("- \r\n");
   });
 
   it.each([

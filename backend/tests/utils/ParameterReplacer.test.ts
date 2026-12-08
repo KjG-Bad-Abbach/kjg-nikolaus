@@ -9,11 +9,12 @@ describe("ParameterReplacer", () => {
     const structured = { nodes: [{ text: "safe AST" }] };
     const callback = (_match: string, label: string) => ({ label });
     // Act
-    const parts = replaceStringParts(
+    const { parts, hasPlaceholder } = replaceStringParts(
       "Before {{value}} between {{button('Open')}} after",
       { value: structured, button: callback }
     );
     // Assert
+    expect(hasPlaceholder).toBe(true);
     expect(parts).toEqual([
       "Before ",
       structured,
@@ -40,7 +41,10 @@ describe("ParameterReplacer", () => {
     );
     // Assert
     expect(result).toBe("||||undefined|");
-    expect(replaceStringParts(undefined, {})).toEqual([""]);
+    expect(replaceStringParts(undefined, {})).toEqual({
+      parts: [""],
+      hasPlaceholder: false,
+    });
   });
 
   it("replaces placeholders in strings and leaves unknown keys empty", () => {

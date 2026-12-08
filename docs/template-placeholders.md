@@ -97,6 +97,12 @@ This is not a fixed appointment; actual arrival may differ.
 {{button('View booking')}}
 ```
 
+## Empty placeholder paragraphs disappear from both body formats
+
+Put an optional placeholder such as `{{additional_hint}}` in its own paragraph if you want the paragraph to disappear when the value is missing.
+The email omits a paragraph only if it contained a recognized placeholder and nothing but whitespace remains after substitution.
+Blank paragraphs without placeholders stay, as do paragraphs with text, links, buttons, or other meaningful content.
+
 ## Other Config text is not an email template
 
 `introduction_text` displays rich text without placeholder substitution.
@@ -105,9 +111,11 @@ They are not variables and are not filled from the deadlines or time slots.
 
 ## Preview before sending
 
-Unknown or unavailable names with valid placeholder syntax are replaced with empty text, not reported as errors.
+Unknown or unavailable names that match the placeholder syntax are replaced with empty text, not reported as errors.
 For example, `{{assigned_time_slot}}` has no value in a verification email.
-Malformed syntax may remain visible; use the exact forms above.
+Text that does not match the placeholder syntax stays as written.
+Existing templates can match forms beyond the examples, such as a trailing comma in an argument list.
+Use the exact forms above.
 
 Preview confirmation emails in the admin portal and check both HTML and plain text.
 For verification emails, run a test booking and inspect the delivered message; use Mailhog in the development stack.

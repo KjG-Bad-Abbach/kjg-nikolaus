@@ -16,8 +16,8 @@ Goal: Omit unused paragraphs before rendering either body.
 
 #### Acceptance criteria (AC)
 
-- [ ] Remove a paragraph if its text contained valid placeholder syntax and substitution leaves only whitespace, including unbound names and empty structured values; malformed syntax stays literal.
-- [ ] Preserve authored blank paragraphs without placeholders, nonblank text, links, buttons and other meaningful structured content.
+- [x] Remove a paragraph if its text contained valid placeholder syntax and substitution leaves only whitespace, including unbound names and empty structured values; malformed syntax stays literal.
+- [x] Preserve authored blank paragraphs without placeholders, nonblank text, links, buttons and other meaningful structured content.
 
 ### Phase 2: Trim whitespace on request
 

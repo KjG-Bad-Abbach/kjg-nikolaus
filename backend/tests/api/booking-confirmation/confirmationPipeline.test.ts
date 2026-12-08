@@ -597,6 +597,24 @@ describe('Canonical confirmation pipeline', () => {
     expect(f.send.mock.calls[0][0]).toMatchObject(ctx.body);
   });
 
+  it('PreviewAndSend_CompleteBooking_Expect_EmptyWarningParagraphOmitted', async () => {
+    // Arrange
+    const f = setup();
+    f.config.confirmation_email_body_template = [
+      paragraph('Before'),
+      paragraph('{{missing_info_warning}}'),
+      paragraph('After'),
+    ];
+    const ctx = f.context({ bookingId: 'booking', timeZone });
+    // Act
+    await f.controller.previewEmail(ctx);
+    await f.service.sendConfirmationEmails({ bookingIds: ['booking'], timeZone });
+    // Assert
+    expect(ctx.body.html).toContain('<p class="mb-4">Before</p><p class="mb-4">After</p>');
+    expect(ctx.body.text).toBe('\r\nBefore\r\n\r\nAfter\r\n');
+    expect(f.send).toHaveBeenCalledExactlyOnceWith({ to: 'alex@example.invalid', ...ctx.body });
+  });
+
   it.each([
     [0, 2],
     [1, 2],

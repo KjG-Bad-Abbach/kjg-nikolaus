@@ -37,8 +37,26 @@ function renderScalar(value: string | RichContent): string {
       : "";
 }
 
-function replaceScalar(input: string, parameters: EmailParameters): string {
-  return replaceStringParts(input, parameters).map(renderScalar).join("");
+function replaceScalar(input: string, parameters: TemplateParameters): string {
+  return replaceStringParts(input, parameters).parts.map(renderScalar).join("");
+}
+
+function hasMeaningfulParagraphContent(nodes: any[]): boolean {
+  if (!Array.isArray(nodes)) return false;
+  return nodes.some((node) => {
+    if (!node) return false;
+    if (node.text !== undefined) return String(node.text).trim() !== "";
+    switch (node.type) {
+      case "link":
+      case "button":
+      case "heading":
+      case "list":
+      case "list-item":
+        return true;
+      default:
+        return hasMeaningfulParagraphContent(node.children);
+    }
+  });
 }
 
 function splitBlocks(node: any, children: any[]): any[] {
@@ -66,9 +84,13 @@ function splitBlocks(node: any, children: any[]): any[] {
   return result;
 }
 
-function substituteNodes(nodes: any[], parameters: TemplateParameters): any[] {
-  if (!Array.isArray(nodes)) return [];
-  return nodes.flatMap((node) => {
+function substituteNodes(
+  nodes: any[],
+  parameters: TemplateParameters
+): { blocks: any[]; hasPlaceholder: boolean } {
+  if (!Array.isArray(nodes)) return { blocks: [], hasPlaceholder: false };
+  let hasPlaceholder = false;
+  const blocks = nodes.flatMap((node) => {
     if (!node) return [];
     if (node.text !== undefined) {
       const result: any[] = [];
@@ -77,7 +99,9 @@ function substituteNodes(nodes: any[], parameters: TemplateParameters): any[] {
         if (text) result.push({ ...node, text });
         text = "";
       };
-      for (const part of replaceStringParts(node.text, parameters)) {
+      const replacement = replaceStringParts(node.text, parameters);
+      hasPlaceholder ||= replacement.hasPlaceholder;
+      for (const part of replacement.parts) {
         const structured = RichContent.nodes(part);
         if (structured) {
           flush();
@@ -91,12 +115,20 @@ function substituteNodes(nodes: any[], parameters: TemplateParameters): any[] {
     }
     const replaced = { ...node };
     if (typeof node.url === "string") {
-      replaced.url = replaceStringParts(node.url, parameters)
-        .map(renderScalar)
-        .join("");
+      replaced.url = replaceScalar(node.url, parameters);
     }
-    return splitBlocks(replaced, substituteNodes(node.children, parameters));
+    const children = substituteNodes(node.children, parameters);
+    hasPlaceholder ||= children.hasPlaceholder;
+    if (
+      node.type === "paragraph" &&
+      children.hasPlaceholder &&
+      !hasMeaningfulParagraphContent(children.blocks)
+    ) {
+      return [];
+    }
+    return splitBlocks(replaced, children.blocks);
   });
+  return { blocks, hasPlaceholder };
 }
 
 export function renderRichTextEmail({
@@ -133,7 +165,7 @@ export function renderRichTextEmail({
       ]),
   };
   // render html
-  const blocks = substituteNodes(bodyTemplate, bodyParameters);
+  const { blocks } = substituteNodes(bodyTemplate, bodyParameters);
   const innerHtml = new RichTextBlocksToHtmlRenderer(blocks, {
     extend: {
       heading1: "text-calypso",

@@ -1,7 +1,7 @@
 export function replaceStringParts<T>(
   input: string,
   parameters: { [key: string]: T | Function }
-): (string | T)[] {
+): { parts: (string | T)[]; hasPlaceholder: boolean } {
   const keyRegex =
     /{{(?<key>[\w\-_]+)(?:\((?:'(?<param>[^']*)'(?:,\s*)?)*\))?}}/g;
   const paramRegex = /'([^']*)'/g;
@@ -32,14 +32,14 @@ export function replaceStringParts<T>(
   }
   parts.push(input.slice(position));
 
-  return parts;
+  return { parts, hasPlaceholder: position > 0 };
 }
 
 function replaceInString(
   input: string,
   parameters: { [key: string]: string | Function }
 ): string {
-  return replaceStringParts(input, parameters).map(String).join("");
+  return replaceStringParts(input, parameters).parts.map(String).join("");
 }
 
 function replaceInAny(
