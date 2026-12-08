@@ -19,9 +19,12 @@ COPY backend/ .
 COPY LICENSE ./LICENSE
 COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
 RUN node /tmp/image-inventory.cjs /opt /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
-RUN chown -R node:node /opt/app
+# Strapi develop regenerates build output and types and can edit schemas and migrations.
+RUN mkdir -p .strapi dist node_modules/.strapi .tmp public/uploads \
+    && chown node:node .strapi dist node_modules/.strapi .tmp public/uploads \
+    && chown -R node:node types src/api src/components src/extensions database/migrations
 USER node
 RUN ["pnpm", "run", "build"]
 EXPOSE 1337
-VOLUME [ "/opt/app/public/uploads" ]
+VOLUME [ "/opt/app/public/uploads", "/opt/app/.tmp" ]
 CMD ["pnpm", "run", "develop"]

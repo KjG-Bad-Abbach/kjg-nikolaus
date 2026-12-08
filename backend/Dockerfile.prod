@@ -34,7 +34,7 @@ COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
 RUN node /tmp/image-inventory.cjs /opt /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
 ENV PATH=/opt/app/node_modules/.bin:$PATH
 
-RUN chown -R node:node /opt/app
+RUN mkdir -p public/uploads && chown node:node public/uploads
 USER node
 EXPOSE 1337
 VOLUME [ "/opt/app/public/uploads" ]
