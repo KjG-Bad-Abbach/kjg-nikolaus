@@ -44,6 +44,11 @@
   import BookingDetailsContent from '$lib/components/admin/BookingDetailsContent.svelte';
   import BookingSlotChooser from '$lib/components/admin/BookingSlotChooser.svelte';
   import BookingSchedulingControls from '$lib/components/admin/BookingSchedulingControls.svelte';
+  import {
+    refreshPlanningAssignment,
+    savePlanningAssignment,
+    useVisitDrafts,
+  } from '$lib/components/admin/EmailCustomizer.svelte';
   import type {
     AdminBooking,
     AssignmentInput,
@@ -59,6 +64,19 @@
   }
 
   let { data }: Props = $props();
+  const visitDrafts = useVisitDrafts();
+  const assignmentOwnerId = untrack(() => (visitDrafts ? (data.user?.id ?? null) : null));
+  const unsubscribeVisits = visitDrafts?.subscribe((id, saved) => {
+    if (saved) acknowledgeAssignment(saved);
+    else {
+      const booking = bookings.find((item) => item.documentId === id);
+      if (booking) booking.confirmation = undefined;
+    }
+  });
+  onDestroy(() => unsubscribeVisits?.());
+  let slotChoice = $state<{ bookingId: string; slotId: string; teamId: string | undefined } | null>(
+    null,
+  );
 
   const bookings = $state<AdminBooking[]>(untrack(() => structuredClone(data.bookings)));
   let teams = $state<DailyTeam[] | null>(untrack(() => structuredClone(data.teams)));
@@ -102,9 +120,14 @@
     open: false,
     bookingId: null,
   });
-  const isRemovingVisit = $derived(
-    confirmDialogState.bookingId !== null &&
-      schedulingInputs.get(confirmDialogState.bookingId)?.patch.assigned_time_slot === null,
+  const slotRemoval = $derived.by(() => {
+    const bookingId = confirmDialogState.bookingId;
+    const booking = bookings.find((item) => item.documentId === bookingId);
+    const patch = bookingId === null ? undefined : schedulingInputs.get(bookingId)?.patch;
+    return booking && patch ? getSlotRemoval(booking, patch) : null;
+  });
+  const slotRemovalLabel = $derived(
+    slotRemoval === 'release-slot' ? 'Zeitslot freigeben' : 'Besuchstermin entfernen',
   );
 
   const saveError =
@@ -151,10 +174,12 @@
   });
 
   function acknowledgeAssignment(saved: SavedAssignment): void {
-    const booking = bookings.find((booking) => booking.documentId === saved.bookingId)!;
+    const booking = bookings.find((booking) => booking.documentId === saved.bookingId);
+    if (!booking) return;
     // Saved metadata is authoritative, but the scheduler alone acknowledges edit identities.
     // The acknowledged team catalog may be newer than this booking response.
     booking.confirmation = {
+      ...booking.confirmation,
       id: saved.documentId,
       documentId: saved.documentId,
       assigned_time_slot: saved.assigned_time_slot,
@@ -162,6 +187,7 @@
         teams?.find((team) => team.documentId === saved.assigned_team?.documentId) ??
         saved.assigned_team,
       assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+      assigned_visit_duration_ms: saved.assigned_visit_duration_ms ?? null,
       additional_hint_text: saved.additional_hint_text,
       confirmation_sent: saved.confirmationSent,
     };
@@ -189,31 +215,15 @@
         message = capacityError;
         throw new Error(message);
       }
-      const body = new FormData();
-      body.set('bookingId', bookingId);
-      if ('assigned_time_slot' in patch) body.set('timeSlotId', patch.assigned_time_slot ?? '');
-      if (patch.assigned_time_slot && capacityOverrides.has(patch.assigned_time_slot)) {
-        body.set('allow_capacity_override', JSON.stringify(true));
-      }
-      if ('assigned_team' in patch) body.set('teamId', patch.assigned_team ?? '');
-      if ('assigned_time_slot_overwrite' in patch) {
-        body.set(
-          'assigned_time_slot_overwrite',
-          JSON.stringify(patch.assigned_time_slot_overwrite),
-        );
-      }
-      const response = await fetch('?/saveAssignment', { method: 'POST', body });
-      const result = deserialize<
-        {
-          assignment: SavedAssignment;
-        },
-        { error: string }
-      >(await response.text());
-      if (result.type !== 'success') {
-        if (result.type === 'failure') message = result.data!.error;
-        throw new Error(message);
-      }
-      acknowledgeAssignment(result.data!.assignment);
+      acknowledgeAssignment(
+        await savePlanningAssignment(
+          '?/saveAssignment',
+          bookingId,
+          patch,
+          !!patch.assigned_time_slot && capacityOverrides.has(patch.assigned_time_slot),
+          assignmentOwnerId,
+        ),
+      );
       schedulingInputs.delete(bookingId);
 
       // Show success indicator briefly
@@ -223,7 +233,7 @@
       schedulingInputs.set(bookingId, {
         ...schedulingInputs.get(bookingId)!,
         phase: 'failed',
-        error: message,
+        error: cause instanceof Error ? cause.message : message,
       });
       throw cause;
     } finally {
@@ -279,7 +289,14 @@
 
   // Handle assignment changes
   function handleAssign(bookingId: string, timeSlotId: string | null): void {
-    if (!canEdit || schedulingInputs.has(bookingId)) return;
+    if (
+      !canEdit ||
+      schedulingInputs.has(bookingId) ||
+      visitDrafts?.work.has(bookingId) ||
+      slotChoice
+    )
+      return;
+    if (askSlotTime(bookingId, timeSlotId, undefined)) return;
     if ((assignments.get(bookingId) ?? null) === timeSlotId) return;
     stageAssignment(bookingId, { assigned_time_slot: timeSlotId }, null, undefined);
   }
@@ -289,7 +306,14 @@
     timeSlotId: string | null,
     teamId: string | null,
   ): void {
-    if (!canEdit || schedulingInputs.has(bookingId)) return;
+    if (
+      !canEdit ||
+      schedulingInputs.has(bookingId) ||
+      visitDrafts?.work.has(bookingId) ||
+      slotChoice
+    )
+      return;
+    if (askSlotTime(bookingId, timeSlotId, teamId)) return;
     if (teamId === null) {
       const booking = bookings.find((booking) => booking.documentId === bookingId)!;
       if (booking.confirmation?.assigned_team) {
@@ -298,11 +322,60 @@
       return;
     }
     if (timeSlotId === null) return;
+    const confirmation = bookings.find((booking) => booking.documentId === bookingId)?.confirmation;
+    if (confirmation?.assigned_time_slot?.documentId === timeSlotId) {
+      if (confirmation.assigned_team?.documentId !== teamId)
+        stageAssignment(bookingId, { assigned_team: teamId }, timeSlotId, undefined);
+      return;
+    }
     stageAssignment(
       bookingId,
       { assigned_time_slot: timeSlotId, assigned_team: teamId },
       timeSlotId,
       undefined,
+    );
+  }
+
+  function askSlotTime(
+    bookingId: string,
+    slotId: string | null,
+    teamId: string | null | undefined,
+  ): boolean {
+    if (!visitDrafts) return false;
+    const confirmation = bookings.find((item) => item.documentId === bookingId)?.confirmation;
+    if (
+      slotId &&
+      confirmation?.assigned_time_slot?.documentId !== slotId &&
+      teamId !== null &&
+      confirmation?.assigned_time_slot_overwrite != null
+    ) {
+      slotChoice = { bookingId, slotId, teamId };
+      return true;
+    }
+    return false;
+  }
+
+  function chooseSlotTime(clearOverride: boolean): void {
+    const choice = slotChoice;
+    slotChoice = null;
+    if (!choice || !canEdit || data.error) return;
+    const confirmation = bookings.find(
+      (booking) => booking.documentId === choice.bookingId,
+    )?.confirmation;
+    const override = confirmation?.assigned_time_slot_overwrite;
+    if (!override) return;
+    stageAssignment(
+      choice.bookingId,
+      {
+        assigned_time_slot: choice.slotId,
+        assigned_time_slot_overwrite: clearOverride ? null : override,
+        ...(choice.teamId && choice.teamId !== confirmation.assigned_team?.documentId
+          ? { assigned_team: choice.teamId }
+          : {}),
+      },
+      choice.teamId ? choice.slotId : null,
+      undefined,
+      true,
     );
   }
 
@@ -317,7 +390,7 @@
       ('assigned_time_slot' in patch || 'assigned_team' in patch)
         ? data.timeSlots.find((slot) => slot.documentId === sourceSlotId)
         : undefined;
-    const candidate = planningCandidate(booking, patch, data.timeSlots, teams ?? []);
+    const candidate = assignmentCandidate(booking, patch);
     const overlap = planningOverlapWarning(
       candidate,
       bookings,
@@ -328,19 +401,34 @@
     );
   }
 
+  function assignmentCandidate(booking: AdminBooking, patch: AssignmentPatch): AdminBooking {
+    if (patch.assigned_team === null && Object.keys(patch).length === 1 && booking.confirmation) {
+      return { ...booking, confirmation: { ...booking.confirmation, assigned_team: null } };
+    }
+    return planningCandidate(booking, patch, data.timeSlots, teams ?? []);
+  }
+
+  function getSlotRemoval(
+    booking: AdminBooking,
+    patch: AssignmentPatch,
+  ): 'release-slot' | 'remove-visit' | null {
+    if (!booking.confirmation?.assigned_time_slot || patch.assigned_time_slot !== null) return null;
+    return getPlanningAppointment(assignmentCandidate(booking, patch)) === undefined
+      ? 'remove-visit'
+      : 'release-slot';
+  }
+
   function stageAssignment(
     bookingId: string,
     patch: AssignmentPatch,
     sourceSlotId: string | null,
     timeValue: string | undefined,
+    explicitSlotChoice?: true,
   ): void {
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
     const retryRemoval =
       patch.assigned_team === null && schedulingInputs.get(bookingId)?.phase === 'refreshing';
-    if (
-      patch.assigned_team !== null &&
-      ('assigned_time_slot' in patch || 'assigned_team' in patch)
-    ) {
+    if (!explicitSlotChoice && patch.assigned_team !== null && 'assigned_time_slot' in patch) {
       let assignedTeam = booking.confirmation?.assigned_team ?? null;
       if ('assigned_team' in patch) {
         const selectedTeam = teams?.find((team) => team.documentId === patch.assigned_team);
@@ -388,6 +476,7 @@
     if (!isAssignmentWithinCapacity(bookingId, patch)) {
       schedulingInputs.set(bookingId, {
         patch,
+        explicitSlotChoice,
         sourceSlotId,
         timeValue,
         phase: 'failed',
@@ -396,9 +485,10 @@
       return;
     }
 
-    // Check if confirmation has been sent or the selected slot needs exception approval
+    // Detaching a direct visit changes the slot allocation even when the time stays the same.
     if (
       (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) ||
+      getSlotRemoval(booking, patch) === 'release-slot' ||
       ('assigned_time_slot' in patch && isOutsidePreferences(booking, timeSlotId)) ||
       assignmentWarnings(booking, patch, sourceSlotId).length > 0
     ) {
@@ -417,6 +507,7 @@
       // Show confirmation dialog
       schedulingInputs.set(bookingId, {
         patch,
+        explicitSlotChoice,
         sourceSlotId,
         timeValue,
         phase: retryRemoval ? 'retry-approval' : 'approval',
@@ -429,7 +520,13 @@
     }
 
     // Proceed with assignment
-    proceedWithAssignment(bookingId, { patch, sourceSlotId, timeValue, phase: 'saving' });
+    proceedWithAssignment(bookingId, {
+      patch,
+      explicitSlotChoice,
+      sourceSlotId,
+      timeValue,
+      phase: 'saving',
+    });
   }
 
   function proceedWithAssignment(bookingId: string, input: AssignmentInput): void {
@@ -487,7 +584,7 @@
     if (needsConfirmationWarning(booking) && hasFamilyVisiblePlanningChange(booking, patch)) {
       sections.push(confirmationChangeWarning);
     }
-    if (!isRemovingVisit) sections.push('Möchtest du fortfahren?');
+    if (!slotRemoval) sections.push('Möchtest du fortfahren?');
     return sections.filter(Boolean).join('\n\n');
   }
 
@@ -503,7 +600,7 @@
 
   function describeChange(booking: AdminBooking, patch: AssignmentPatch): string {
     const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const candidate = planningCandidate(booking, patch, data.timeSlots, teams ?? []);
+    const candidate = assignmentCandidate(booking, patch);
     const lines: string[] = [];
     const beforeInstant = getPlanningAppointment(booking);
     const afterInstant = getPlanningAppointment(candidate);
@@ -532,6 +629,10 @@
         lines.push('Der Besuch wird einem anderen Zeitslot zugewiesen.');
       } else if (beforeSlotId) {
         lines.push('Der bisherige Zeitslot wird freigegeben.');
+        if (afterInstant !== undefined) {
+          lines.push(`Besuchstermin ohne Zeitslot: ${afterVisit} (bleibt erhalten)`);
+          if (afterTeam) lines.push(`Team: ${formatChangeTeam(afterTeam)} (bleibt zugewiesen)`);
+        }
       } else if (beforeVisit === afterVisit) {
         lines.push('Ein Zeitslot wird zugewiesen.');
       }
@@ -544,20 +645,13 @@
     schedulingInputs.set(bookingId, { ...input, phase: 'refreshing', error: undefined });
     const fallback =
       'Aktueller Buchungsstand konnte nicht geladen werden. Versuche es erneut oder stelle den gespeicherten Wert wieder her.';
-    let message = fallback;
     try {
-      const body = new FormData();
-      body.set('bookingId', bookingId);
-      const response = await fetch('?/refreshAssignment', { method: 'POST', body });
-      const result = deserialize<{ assignment: SavedAssignment | null }, { error: string }>(
-        await response.text(),
+      const saved = await refreshPlanningAssignment(
+        '?/refreshAssignment',
+        bookingId,
+        assignmentOwnerId,
       );
       if (disposed) return;
-      if (result.type !== 'success') {
-        if (result.type === 'failure') message = result.data?.error ?? fallback;
-        throw new Error(message);
-      }
-      const saved = result.data!.assignment;
       const booking = bookings.find((booking) => booking.documentId === bookingId)!;
       if (saved) acknowledgeAssignment(saved);
       else booking.confirmation = undefined;
@@ -566,14 +660,18 @@
         return;
       }
       if (!canEdit) {
-        message =
-          'Die Bearbeitung ist derzeit gesperrt. Stelle den gespeicherten Wert wieder her oder lade die Seite neu.';
-        throw new Error(message);
+        throw new Error(
+          'Die Bearbeitung ist derzeit gesperrt. Stelle den gespeicherten Wert wieder her oder lade die Seite neu.',
+        );
       }
       stageAssignment(bookingId, input.patch, input.sourceSlotId, input.timeValue);
-    } catch {
+    } catch (cause) {
       if (disposed) return;
-      schedulingInputs.set(bookingId, { ...input, phase: 'failed', error: message });
+      schedulingInputs.set(bookingId, {
+        ...input,
+        phase: 'failed',
+        error: cause instanceof Error ? cause.message : fallback,
+      });
     }
   }
 
@@ -585,7 +683,13 @@
       void refreshRemoval(bookingId, input);
       return;
     }
-    stageAssignment(bookingId, input.patch, input.sourceSlotId, input.timeValue);
+    stageAssignment(
+      bookingId,
+      input.patch,
+      input.sourceSlotId,
+      input.timeValue,
+      input.explicitSlotChoice,
+    );
   }
 
   function restoreSaved(bookingId: string): void {
@@ -606,6 +710,7 @@
       return;
     }
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
+    if (visitDrafts?.work.has(bookingId)) return;
     if (!booking.confirmation?.assigned_time_slot) return;
     if (!complete && timeValue === localPlanningTime(booking)) {
       schedulingInputs.delete(bookingId);
@@ -914,6 +1019,11 @@
       {titleId}
       onClose={closeDetails}
       showConfirmationLink
+      planningInventory={{
+        teams,
+        blocked:
+          !!data.error || !!(detailsBooking && schedulingInputs.has(detailsBooking.documentId)),
+      }}
     >
       {#snippet controls(booking, timeZone)}
         {@const bookingId = booking.documentId}
@@ -933,25 +1043,28 @@
               canEdit={canEdit &&
                 !data.bookingsError &&
                 !data.error &&
-                !schedulingInputs.has(bookingId)}
+                !schedulingInputs.has(bookingId) &&
+                !visitDrafts?.work.has(bookingId)}
               onAssign={handleAssign}
             />
-            <BookingSchedulingControls
-              {booking}
-              {bookings}
-              timeSlot={data.timeSlots.find((slot) => slot.documentId === original?.documentId) ??
-                null}
-              slotDate={planningDate(original?.start) ?? undefined}
-              {teams}
-              {teamCounts}
-              {assignments}
-              {input}
-              allowCapacityOverride={!!original && capacityOverrides.has(original.documentId)}
-              canEdit={canEdit && !data.bookingsError && !data.error && !!original}
-              showTeam={true}
-              onAssignTeam={handleAssignTeam}
-              onTimeEdit={handleTimeEdit}
-            />
+            {#if !visitDrafts}
+              <BookingSchedulingControls
+                {booking}
+                {bookings}
+                timeSlot={data.timeSlots.find((slot) => slot.documentId === original?.documentId) ??
+                  null}
+                slotDate={planningDate(original?.start) ?? undefined}
+                {teams}
+                {teamCounts}
+                {assignments}
+                {input}
+                allowCapacityOverride={!!original && capacityOverrides.has(original.documentId)}
+                canEdit={canEdit && !data.bookingsError && !data.error && !!original}
+                showTeam={true}
+                onAssignTeam={handleAssignTeam}
+                onTimeEdit={handleTimeEdit}
+              />
+            {/if}
           {/if}
         </div>
       {/snippet}
@@ -961,10 +1074,41 @@
 
 <ConfirmDialog
   open={confirmDialogState.open}
-  title={isRemovingVisit ? 'Besuchstermin entfernen?' : 'Bestätigung erforderlich'}
+  title={slotRemoval ? `${slotRemovalLabel}?` : 'Bestätigung erforderlich'}
   message={getConfirmMessage()}
-  confirmText={isRemovingVisit ? 'Besuchstermin entfernen' : 'Ja, fortfahren'}
+  confirmText={slotRemoval ? slotRemovalLabel : 'Ja, fortfahren'}
   cancelText="Abbrechen"
   onConfirm={handleConfirmProceed}
   onCancel={handleConfirmCancel}
 />
+
+<ConfirmDialog
+  open={slotChoice !== null}
+  title="Termin beim Slotwechsel"
+  message=""
+  onConfirm={() => chooseSlotTime(false)}
+  onCancel={() => (slotChoice = null)}
+>
+  {#snippet content(titleId)}
+    <div class="w-full max-w-md space-y-4 rounded-lg bg-white p-6">
+      <h2 id={titleId} class="text-xl font-semibold">Termin beim Slotwechsel</h2>
+      <p>
+        Für diesen Besuch gibt es eine abweichende Uhrzeit. Welche Zeit soll nach dem Wechsel
+        gelten?
+      </p>
+      <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" class="rounded border px-3 py-2" onclick={() => (slotChoice = null)}
+          >Abbrechen</button
+        >
+        <button type="button" class="rounded border px-3 py-2" onclick={() => chooseSlotTime(false)}
+          >Abweichenden Termin behalten</button
+        >
+        <button
+          type="button"
+          class="rounded bg-blue-600 px-3 py-2 text-white"
+          onclick={() => chooseSlotTime(true)}>Neuen Zeitslot verwenden</button
+        >
+      </div>
+    </div>
+  {/snippet}
+</ConfirmDialog>

@@ -71,7 +71,11 @@ describe('BookingTable', () => {
       ...mockBooking2,
       confirmation: {
         ...mockBooking2.confirmation!,
-        assigned_time_slot: mockBooking1.confirmation!.assigned_time_slot,
+        assigned_time_slot: {
+          ...mockBooking1.confirmation!.assigned_time_slot!,
+          start: '2024-12-05T19:30:00+01:00',
+        },
+        assigned_team: { documentId: 'team-a', name: 'North', date: '2024-12-05' },
       },
     };
     const sent = mockBooking1;
@@ -108,7 +112,7 @@ describe('BookingTable', () => {
       });
     const selectVisible = page.getByRole('button', { name: 'Alle sichtbaren auswählen' });
     const clear = page.getByRole('button', { name: 'Auswahl aufheben' });
-    const readyLabel = page.getByText(/^➤\s*Bereit zum Senden$/);
+    const readyLabel = page.getByText(/^➤\s*Termin und Team zugewiesen$/);
     const sentLabel = page.getByTestId('confirmed-sent');
 
     // Assert
@@ -756,7 +760,8 @@ describe('BookingTable', () => {
           confirmation: {
             id: 'early',
             confirmation_sent: false,
-            assigned_time_slot: { ...savedSlot, start: '2024-12-05T19:45+02:00' },
+            assigned_time_slot: { ...savedSlot, start: '2024-12-05T19:45:00+02:00' },
+            assigned_team: { documentId: 'team-a', name: 'North', date: '2024-12-05' },
             additional_hint_text: `${hintPrefix}aLPHa`,
           },
         },

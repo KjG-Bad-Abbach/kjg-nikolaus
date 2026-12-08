@@ -35,7 +35,7 @@
   let { booking, timeSlots, timeZone, assignments, capacityOverrides, canEdit, onAssign }: Props =
     $props();
   const sortedSlots = $derived([...timeSlots].sort(compareTimeSlotStarts));
-  const assignedSlotId = $derived(assignments.get(booking.documentId) ?? '');
+  const assignedSlotId = $derived(booking.confirmation?.assigned_time_slot?.documentId ?? '');
 
   function handleChange(select: HTMLSelectElement): void {
     const slotId = select.value || null;

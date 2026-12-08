@@ -535,6 +535,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
         assigned_team: null,
         confirmation_sent: false,
         assigned_time_slot_overwrite: appointmentTimestamp,
+        assigned_visit_duration_ms: 1_800_000,
         additional_hint_text: 'First line\nSecond line',
       },
       meta: {},
@@ -546,7 +547,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.deepEqual((await assigned.json()).data, {
       ...created.data,
       assigned_time_slot: assignedTimeSlot,
-      assigned_time_slot_overwrite: null,
+      assigned_visit_duration_ms: null,
     });
     const cleared = await client.post('', {
       data: { booking: 'admin-booking-grace', additional_hint_text: '' },
@@ -555,12 +556,12 @@ test('customization fixture creates patch-only confirmations, retains omissions 
     assert.deepEqual((await cleared.json()).data, {
       ...created.data,
       assigned_time_slot: assignedTimeSlot,
-      assigned_time_slot_overwrite: null,
+      assigned_visit_duration_ms: null,
       additional_hint_text: '',
     });
     const saved = backend.command({ action: 'snapshot' }).bookings[1].confirmation;
     assert.equal(saved?.assigned_time_slot?.documentId, 'admin-slot-1');
-    assert.equal(saved?.assigned_time_slot_overwrite, null);
+    assert.equal(saved?.assigned_time_slot_overwrite, appointmentTimestamp);
     assert.equal(saved?.additional_hint_text, '');
     // Act
     const resetResponse = await client.post('', {
@@ -573,6 +574,7 @@ test('customization fixture creates patch-only confirmations, retains omissions 
       ...created.data,
       assigned_time_slot: assignedTimeSlot,
       assigned_time_slot_overwrite: null,
+      assigned_visit_duration_ms: null,
       additional_hint_text: '',
     });
     const retained = await client.post('', {
@@ -658,11 +660,7 @@ for (const sent of [false, true]) {
         const slot = scenario.timeSlots[slotChanged ? 0 : 2];
         const team = relation === 'removal' ? null : scenario.teams[relation === 'team' ? 2 : 0];
         const expectedOverride =
-          relation === 'unchanged'
-            ? override
-            : sent
-              ? (override ?? (relation === 'slot' ? previous.assigned_time_slot!.start : null))
-              : null;
+          override ?? (sent && relation === 'slot' ? previous.assigned_time_slot!.start : null);
         const expectedSent = sent && !slotChanged;
         const backend = await startAdminHttpBackend(scenario, 0);
         try {
@@ -693,6 +691,7 @@ for (const sent of [false, true]) {
               ? { documentId: team.documentId, name: team.name, date: team.date }
               : null,
             assigned_time_slot_overwrite: expectedOverride,
+            assigned_visit_duration_ms: null,
             additional_hint_text: null,
             confirmation_sent: expectedSent,
           });
@@ -836,10 +835,14 @@ for (const patch of [
   { assigned_time_slot: null },
   { assigned_time_slot: null, assigned_team: null, assigned_time_slot_overwrite: null },
 ]) {
-  test(`Assignment_${Object.keys(patch).length === 1 ? 'SlotClear' : 'FullClear'}_Expect_AtomicRelationAndOverrideCleanup`, async () => {
+  const retainVisit = Object.keys(patch).length === 1;
+  test(`Assignment_${retainVisit ? 'SlotClear' : 'FullClear'}_Expect_${retainVisit ? 'RetainedDirectVisit' : 'AtomicRelationAndOverrideCleanup'}`, async () => {
     // Arrange
     const scenario = teamAssignmentScenario();
-    scenario.bookings[0].confirmation!.assigned_time_slot_overwrite = appointmentTimestamp;
+    const previous = scenario.bookings[0].confirmation!;
+    previous.assigned_time_slot_overwrite = appointmentTimestamp;
+    const { documentId, name, date } = scenario.teams[0];
+    const duration_ms = 1_800_000;
     const backend = await startAdminHttpBackend(scenario, 0);
     try {
       const client = await emailClient(backend);
@@ -853,17 +856,22 @@ for (const patch of [
       assert.equal(response.status, 201);
       const { data } = await response.json();
       assert.deepEqual(data, {
-        documentId: scenario.bookings[0].confirmation!.documentId,
+        documentId: previous.documentId,
         assigned_time_slot: null,
-        assigned_team: null,
-        assigned_time_slot_overwrite: null,
+        assigned_team: retainVisit ? { documentId, name, date } : null,
+        assigned_time_slot_overwrite: retainVisit ? appointmentTimestamp : null,
+        assigned_visit_duration_ms: retainVisit ? duration_ms : null,
         additional_hint_text: null,
         confirmation_sent: false,
       });
       const snapshot = backend.command({ action: 'snapshot' });
       assert.deepEqual(snapshot.bookings[0].confirmation, {
-        ...scenario.bookings[0].confirmation,
-        ...data,
+        ...previous,
+        assigned_time_slot: null,
+        assigned_team: retainVisit ? previous.assigned_team : null,
+        assigned_time_slot_overwrite: data.assigned_time_slot_overwrite,
+        ...(retainVisit ? { assigned_visit_duration_ms: duration_ms } : {}),
+        confirmation_sent: false,
       });
       assert.deepEqual(snapshot.violations, []);
     } finally {
@@ -872,26 +880,33 @@ for (const patch of [
   });
 }
 
-for (const { name, patch, status } of [
+for (const { name, patch, status, expected } of [
   {
     name: 'SlotClearWithTeam',
-    patch: { assigned_time_slot: null, assigned_team: 'admin-team-2' },
+    patch: {
+      assigned_time_slot: null,
+      assigned_team: 'admin-team-2',
+      assigned_time_slot_overwrite: null,
+    },
     status: 400,
   },
   {
     name: 'SlotClearWithOverride',
     patch: { assigned_time_slot: null, assigned_time_slot_overwrite: appointmentTimestamp },
-    status: 400,
+    status: 201,
+    expected: { assigned_time_slot: null, assigned_visit_duration_ms: 1_800_000 },
   },
   {
     name: 'TeamRemovalWithOverride',
     patch: { assigned_team: null, assigned_time_slot_overwrite: appointmentTimestamp },
-    status: 400,
+    status: 201,
+    expected: { assigned_team: null, assigned_visit_duration_ms: null },
   },
   {
     name: 'TeamRemovalWithOverrideClear',
     patch: { assigned_team: null, assigned_time_slot_overwrite: null },
-    status: 400,
+    status: 201,
+    expected: { assigned_team: null, assigned_visit_duration_ms: null },
   },
   {
     name: 'MissingTeam',
@@ -909,7 +924,7 @@ for (const { name, patch, status } of [
     status: 400,
   },
 ]) {
-  test(`Assignment_${name}_Expect_DomainRejectionWithoutMutationOrContractViolation`, async () => {
+  test(`Assignment_${name}_Expect_${expected ? 'AcknowledgedChange' : 'DomainRejectionWithoutMutation'}`, async () => {
     // Arrange
     const scenario = teamAssignmentScenario();
     const booking = scenario.bookings[name === 'SlotlessTeam' ? 1 : 0];
@@ -923,9 +938,19 @@ for (const { name, patch, status } of [
       // Assert
       assert.equal(response.status, status);
       const result = await response.json();
-      assert.equal(result.error.name, 'AssignmentRejected');
       const snapshot = backend.command({ action: 'snapshot' });
-      assert.deepEqual(snapshot.bookings, scenario.bookings);
+      if (expected) {
+        assert.equal(result.data.assigned_time_slot_overwrite, patch.assigned_time_slot_overwrite);
+        for (const [field, value] of Object.entries(expected))
+          assert.equal(result.data[field], value);
+        assert.equal(
+          snapshot.bookings[0].confirmation?.assigned_time_slot_overwrite,
+          patch.assigned_time_slot_overwrite,
+        );
+      } else {
+        assert.equal(result.error.name, 'AssignmentRejected');
+        assert.deepEqual(snapshot.bookings, scenario.bookings);
+      }
       assert.deepEqual(snapshot.violations, []);
       // Act
       const overridden = await client.post('', {
@@ -933,7 +958,7 @@ for (const { name, patch, status } of [
       });
       // Assert
       assert.equal(overridden.status, status);
-      assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, scenario.bookings);
+      assert.deepEqual(backend.command({ action: 'snapshot' }).bookings, snapshot.bookings);
       assert.deepEqual(backend.command({ action: 'snapshot' }).violations, []);
     } finally {
       await backend.close();
@@ -1109,8 +1134,8 @@ for (const restriction of [
           scenario.teams[0],
           appointmentTimestamp,
         ],
-        [{ assigned_team: 'admin-team-2' }, slot, scenario.teams[1], null],
-        [{ assigned_time_slot: null }, null, null, null],
+        [{ assigned_team: 'admin-team-2' }, slot, scenario.teams[1], appointmentTimestamp],
+        [{ assigned_time_slot: null, assigned_time_slot_overwrite: null }, null, null, null],
       ] as const) {
         // Act
         const edited = await client.post('', {
@@ -1137,6 +1162,7 @@ for (const restriction of [
               }
             : null,
           assigned_time_slot_overwrite: overwrite,
+          assigned_visit_duration_ms: null,
           additional_hint_text: previous.additional_hint_text,
           confirmation_sent: false,
         });

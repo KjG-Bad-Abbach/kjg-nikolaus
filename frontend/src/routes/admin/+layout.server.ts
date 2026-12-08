@@ -2,12 +2,14 @@ import type { LayoutServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { authenticateAdmin, requireAdmin } from '$lib/server/adminAuth';
 import { timeSlotDurationErrorMessage } from '$lib/utils/timeSlotDuration';
-import type { AdminBooking, AdminUser } from '$lib/types/admin';
+import type { AdminBooking, AdminUser, DailyTeam, PlanningTimeSlot } from '$lib/types/admin';
 import type { AdminBusinessConfig } from '$lib/server/adminBookingReads';
 import {
   createAdminReadContext,
   readAdminBookings,
   readAdminConfig,
+  readAdminTeams,
+  readAdminTimeSlots,
 } from '$lib/server/adminBookingReads';
 
 interface AdminLayoutData {
@@ -17,6 +19,7 @@ interface AdminLayoutData {
   config: AdminBusinessConfig | null;
   configError: string | null;
   logoutUnconfirmed: boolean;
+  visitInventory?: { teams: DailyTeam[] | null; slots: PlanningTimeSlot[] };
 }
 
 /**
@@ -57,5 +60,12 @@ export const load: LayoutServerLoad = async (event): Promise<AdminLayoutData> =>
       config: null,
       configError: 'Konfiguration konnte nicht geladen werden. Bitte versuche es erneut.',
     }));
-  return { user, logoutUnconfirmed: false, ...bookingData, ...configData };
+  const data = { user, logoutUnconfirmed: false, ...bookingData, ...configData };
+  if (data.bookingsError || data.configError) return data;
+  if (!['/admin', '/admin/send-emails'].includes(event.url.pathname)) return data;
+  const [teams, slots] = await Promise.all([
+    readAdminTeams(context).catch(() => null),
+    event.url.pathname === '/admin/send-emails' ? readAdminTimeSlots(context).catch(() => []) : [],
+  ]);
+  return { ...data, visitInventory: { teams, slots } };
 };

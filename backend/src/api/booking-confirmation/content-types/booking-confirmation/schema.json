@@ -30,6 +30,11 @@
     "assigned_time_slot_overwrite": {
       "type": "datetime"
     },
+    "assigned_visit_duration_ms": {
+      "type": "float",
+      "min": 1,
+      "max": 9007199254740991
+    },
     "additional_hint_type": {
       "type": "enumeration",
       "required": true,

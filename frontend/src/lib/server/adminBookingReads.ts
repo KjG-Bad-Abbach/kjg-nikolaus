@@ -118,6 +118,7 @@ function normalizeBooking(value: unknown): AdminBooking {
     if (typeof populated.confirmation_sent !== 'boolean') throw new Error('Invalid confirmation');
     confirmation = {
       ...populated,
+      assigned_visit_duration_ms: readVisitDuration_ms(populated.assigned_visit_duration_ms),
       assigned_time_slot:
         populated.assigned_time_slot === null ? null : normalizeSlot(populated.assigned_time_slot),
       assigned_team:
@@ -129,6 +130,14 @@ function normalizeBooking(value: unknown): AdminBooking {
     time_slots: booking.time_slots.map(normalizeSlot),
     confirmation,
   } as unknown as AdminBooking;
+}
+
+export function readVisitDuration_ms(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error('Invalid direct visit duration');
+  }
+  return value;
 }
 
 function collectionPage<T>(

@@ -6,7 +6,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { factories, type Core } from '@strapi/strapi';
 import { trim } from '@kjg/booking-completion/string';
-import { normalizeAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import {
+  isAppointmentTimestamp,
+  normalizeAppointmentTimestamp,
+} from '@kjg/booking-completion/appointment';
 import { lockPlanningConfig } from '../../../utils/planningConfig';
 import { withBookingHistoryChange } from '../../../utils/bookingHistory';
 import { confirmationDeliveryAssignment, hasConfirmationDeliveryChange } from './assignment';
@@ -175,17 +178,19 @@ export default factories.createCoreService(
             };
             continue;
           }
-          if (!booking.confirmation.assigned_time_slot) {
-            results[bookingId] = {
-              success: false,
-              error: 'No time slot assigned',
-            };
-            continue;
-          }
           const savedAppointment = normalizeConfirmationAppointment(
             booking.confirmation,
             booking.documentId
           );
+          if (
+            !isAppointmentTimestamp(savedAppointment ?? booking.confirmation.assigned_time_slot?.start)
+          ) {
+            results[bookingId] = {
+              success: false,
+              error: 'No valid appointment assigned',
+            };
+            continue;
+          }
           const customization = params.customizations?.[bookingId] ?? {};
           if (
             Object.entries(customization).some(([field, value]) =>

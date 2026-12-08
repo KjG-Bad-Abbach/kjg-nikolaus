@@ -2,6 +2,7 @@ import type { Core, Data } from '@strapi/strapi';
 import { withBookingHistoryChange } from '../../../utils/bookingHistory';
 import { isPlanningOpen, lockPlanningConfig } from '../../../utils/planningConfig';
 import {
+  medianSlotDuration_ms,
   normalizeAppointmentTimestamp,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
@@ -40,6 +41,8 @@ type ConfirmationDeliveryAssignment = Pick<
   Required<ConfirmationPatch>,
   'assigned_time_slot' | 'assigned_time_slot_overwrite' | 'additional_hint_text'
 >;
+
+type Allocation = ConfirmationDeliveryAssignment & { assigned_team: string | null };
 
 export function confirmationDeliveryAssignment(
   current: Data.ContentType<typeof confirmationUid> | null
@@ -198,18 +201,30 @@ async function requireAvailableSlot(
   return slot;
 }
 
-async function requireAvailableTeam(
-  strapi: Core.Strapi,
-  teamId: string | null,
-  slotId: string | null
-): Promise<void> {
+async function requireAvailableTeam(strapi: Core.Strapi, allocation: Allocation): Promise<void> {
+  const { assigned_team: teamId, assigned_time_slot, assigned_time_slot_overwrite } = allocation;
   if (teamId === null) return;
-  if (slotId === null) {
-    throw new AssignmentError('badRequest', 'Assign a time slot before assigning a team.');
+  if (!assigned_time_slot && !assigned_time_slot_overwrite) {
+    throw new AssignmentError(
+      'badRequest',
+      'A team needs an appointment. Set a time or explicitly clear the assigned team.'
+    );
   }
   if (!(await strapi.documents('api::team.team').findOne({ documentId: teamId }))) {
     throw new AssignmentError('notFound', 'Team not found. Reload the available teams.');
   }
+}
+
+function removeLinkedSlotPatch(before: Allocation, patch: ConfirmationPatch): ConfirmationPatch {
+  if (before.assigned_time_slot === null || patch.assigned_time_slot !== null) return patch;
+  const appointment =
+    patch.assigned_time_slot_overwrite === undefined
+      ? before.assigned_time_slot_overwrite
+      : patch.assigned_time_slot_overwrite;
+  // Only legacy unassignment that leaves no time can implicitly remove the team.
+  return appointment === null
+    ? resolveAppointmentPatch({ ...patch, assigned_time_slot_overwrite: null })
+    : patch;
 }
 
 function relationAppointmentPatch(
@@ -219,21 +234,38 @@ function relationAppointmentPatch(
 ): ConfirmationPatch {
   const slotChanged =
     (current?.assigned_time_slot?.documentId ?? null) !== (slot?.documentId ?? null);
-  const teamChanged =
-    patch.assigned_team !== undefined &&
-    patch.assigned_team !== (current?.assigned_team?.documentId ?? null);
-  if ((!slotChanged && !teamChanged) || patch.assigned_time_slot_overwrite !== undefined)
+  if (
+    !slot ||
+    !slotChanged ||
+    patch.assigned_time_slot_overwrite !== undefined ||
+    current?.assigned_time_slot_overwrite ||
+    !current?.confirmation_sent
+  ) {
     return patch;
-  if (!current?.confirmation_sent) return { ...patch, assigned_time_slot_overwrite: null };
-  const override = normalizeAppointmentTimestamp(current.assigned_time_slot_overwrite ?? null);
-  const appointment =
-    override ?? normalizeAppointmentTimestamp(current.assigned_time_slot?.start ?? null);
-  return {
-    ...patch,
-    assigned_time_slot_overwrite:
-      override ??
-      (appointment === normalizeAppointmentTimestamp(slot?.start ?? null) ? null : appointment),
-  };
+  }
+  const appointment = normalizeAppointmentTimestamp(current.assigned_time_slot?.start ?? null);
+  return appointment && appointment !== normalizeAppointmentTimestamp(slot.start ?? null)
+    ? { ...patch, assigned_time_slot_overwrite: appointment }
+    : patch;
+}
+
+function isDirectVisit(assignment: ConfirmationDeliveryAssignment): boolean {
+  return assignment.assigned_time_slot === null && assignment.assigned_time_slot_overwrite !== null;
+}
+
+async function directVisitDuration_ms(
+  strapi: Core.Strapi,
+  before: ConfirmationDeliveryAssignment,
+  after: ConfirmationDeliveryAssignment,
+  previousDuration_ms: number | null
+): Promise<number | null> {
+  if (!isDirectVisit(after)) return null;
+  // Null stays unknown once the visit is direct, including for legacy direct visits.
+  if (isDirectVisit(before)) return previousDuration_ms;
+  const slots = await strapi.documents('api::time-slot.time-slot').findMany({
+    fields: ['start', 'end'],
+  });
+  return medianSlotDuration_ms(slots);
 }
 
 export default ({ strapi }: { strapi: Core.Strapi }) => ({
@@ -257,13 +289,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         assigned_team: current?.assigned_team?.documentId ?? null,
         confirmation_sent: current?.confirmation_sent ?? false,
       };
-      let patch: ConfirmationPatch;
-      try {
-        patch = resolveAppointmentPatch(submittedPatch);
-      } catch (error) {
-        if (error instanceof TypeError) throw new AssignmentError('badRequest', error.message);
-        throw error;
-      }
+      let patch = removeLinkedSlotPatch(before, submittedPatch);
       const allocation = { ...before, ...patch };
       const slot = await requireAvailableSlot(
         strapi,
@@ -271,21 +297,38 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         before.assigned_time_slot !== allocation.assigned_time_slot,
         allowCapacityOverride
       );
-      await requireAvailableTeam(strapi, allocation.assigned_team, allocation.assigned_time_slot);
       patch = relationAppointmentPatch(current, patch, slot);
       const after = { ...before, ...patch };
-      const changed = Object.entries(patch).some(([field, value]) => before[field] !== value);
+      await requireAvailableTeam(strapi, after);
+      const previousDuration_ms = current?.assigned_visit_duration_ms ?? null;
+      const duration_ms = await directVisitDuration_ms(strapi, before, after, previousDuration_ms);
+      const durationChanged = duration_ms !== previousDuration_ms;
+      const durationPatch = durationChanged ? { assigned_visit_duration_ms: duration_ms } : {};
+      const changed =
+        durationChanged || Object.entries(patch).some(([field, value]) => before[field] !== value);
       if (hasConfirmationDeliveryChange(before, after)) after.confirmation_sent = false;
 
       const confirmations = strapi.documents(confirmationUid);
       const output = {
-        fields: ['confirmation_sent', 'assigned_time_slot_overwrite', 'additional_hint_text'],
+        fields: [
+          'confirmation_sent',
+          'assigned_time_slot_overwrite',
+          'assigned_visit_duration_ms',
+          'additional_hint_text',
+        ],
         populate: {
           assigned_time_slot: { fields: ['documentId', 'start', 'end'] },
           assigned_team: { fields: ['documentId', 'name', 'date'] },
         },
       } satisfies Pick<Parameters<typeof confirmations.findOne>[0], 'fields' | 'populate'>;
-      const change = { actor, before, after };
+      const change = {
+        actor,
+        before: {
+          ...before,
+          ...(durationChanged ? { assigned_visit_duration_ms: previousDuration_ms } : {}),
+        },
+        after: { ...after, ...durationPatch },
+      };
       if (!current) {
         return withBookingHistoryChange(strapi, confirmationUid, change, () =>
           confirmations.create({
@@ -293,6 +336,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
             data: {
               booking: booking.documentId,
               ...patch,
+              ...durationPatch,
               assigned_time_slot: after.assigned_time_slot,
               assigned_team: after.assigned_team,
               confirmation_sent: false,
@@ -312,7 +356,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         confirmations.update({
           ...output,
           documentId: current.documentId,
-          data: { ...patch, confirmation_sent: after.confirmation_sent },
+          data: { ...patch, ...durationPatch, confirmation_sent: after.confirmation_sent },
         })
       );
     });

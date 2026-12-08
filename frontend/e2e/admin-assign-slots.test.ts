@@ -143,7 +143,7 @@ async function expectBookingDetail(
   field: 'Termin' | 'Team',
   text: string | null,
 ): Promise<void> {
-  const label = details.getByText(field, { exact: true });
+  const label = details.locator('dt').getByText(field, { exact: true });
   await expect(label).toBeVisible();
   const definition = label.locator('..').locator('dd');
   const value =
@@ -420,23 +420,7 @@ adminTest.describe('Persistent assignment', () => {
 
       // Act
       // Home reveals the heading, but the chooser is below the fold at this viewport.
-      const time = dialog.getByLabel('Geplante Uhrzeit: Ada Alpha', { exact: true });
       await page.keyboard.press('Shift+Tab');
-
-      // Assert
-      await expect(time).toBeFocused();
-
-      // Act
-      // The native time input can consume several tabs, even when its host does not match :focus.
-      const maxReverseTabs = 4;
-      for (
-        let tab = 0;
-        tab < maxReverseTabs &&
-        (await time.evaluate((element) => element === document.activeElement));
-        tab++
-      ) {
-        await page.keyboard.press('Shift+Tab');
-      }
 
       // Assert
       await expect(chooser).toBeFocused();
@@ -455,7 +439,8 @@ adminTest.describe('Persistent assignment', () => {
     'popup slot editing retains capacity, stacked approval and saved state through failed save retry',
     async ({ page, adminBackend }) => {
       // Arrange
-      const scenario = assignedGraceScenario();
+      const scenario = teamAssignmentScenario();
+      scenario.bookings[0].confirmation!.assigned_team = scenario.teams[1];
       scenario.timeSlots[0].max_bookings = 1;
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
@@ -824,7 +809,8 @@ adminTest.describe('Persistent assignment', () => {
     'sent appointment change shows acknowledged pending feedback through reload and follows up without selecting or sending',
     async ({ page, adminBackend }) => {
       // Arrange
-      const scenario = assignedGraceScenario();
+      const scenario = teamAssignmentScenario();
+      scenario.bookings[1].confirmation!.assigned_team = scenario.teams[1];
       scenario.bookings[1].confirmation!.confirmation_sent = true;
       await adminBackend({ action: 'reset', scenario });
       await openAssignment(page);
@@ -1342,10 +1328,9 @@ adminTest.describe('Persistent assignment', () => {
       ]) {
         await expect(details).toContainText(field);
       }
-      await expect(details.locator('input:not([type="time"]), textarea')).toHaveCount(0);
-      await expect(
-        details.getByLabel('Geplante Uhrzeit: Ada Alpha', { exact: true }),
-      ).toBeDisabled();
+      await expect(details.locator('input:not([type="datetime-local"]), textarea')).toHaveCount(0);
+      await expect(details.getByLabel('Besuchstermin', { exact: true })).toBeDisabled();
+      await expect(details.getByRole('combobox', { name: 'Team', exact: true })).toBeDisabled();
       await expect(
         details.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true }),
       ).toBeDisabled();

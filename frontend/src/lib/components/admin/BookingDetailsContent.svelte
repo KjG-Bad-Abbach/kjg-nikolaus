@@ -1,9 +1,11 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import { buildBookingUrl } from '@kjg/booking-completion/booking-link';
   import { resolve } from '$app/paths';
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
-  import type { AdminBooking } from '$lib/types/admin';
+  import type { AdminBooking, DailyTeam } from '$lib/types/admin';
+  import { useVisitDrafts, visitEditor } from './EmailCustomizer.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
   import {
     formatBookingAddress,
@@ -11,8 +13,9 @@
     formatPlanningInterval,
     formatPlanningSlot,
     getPlanningAppointment,
-    getPlanningConflicts,
+    getPlanningConflictCheck,
     getPlanningInterval,
+    incompletePlanningConflictCheck,
     planningConflictExplanation,
   } from '$lib/utils/bookingPlanning';
   import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
@@ -25,6 +28,7 @@
     titleId: string;
     onClose: () => void;
     showConfirmationLink: boolean;
+    planningInventory?: { teams: DailyTeam[] | null; blocked: boolean };
     controls?: Snippet<[booking: AdminBooking, timeZone: string]>;
   }
 
@@ -35,10 +39,16 @@
     titleId,
     onClose,
     showConfirmationLink,
+    planningInventory,
     controls,
   }: Props = $props();
 
   const emptyDetail = '—';
+  const draft = useVisitDrafts();
+  let mounted = $state(false);
+  onMount(() => {
+    mounted = true;
+  });
 
   type CopyOutcome = 'pending' | 'copied' | 'manual';
   const bookingId = $derived(booking?.documentId);
@@ -92,17 +102,18 @@
   data-testid="booking-details"
 >
   {#if booking}
-    {@const confirmation = booking.confirmation}
-    {@const original = confirmation?.assigned_time_slot}
+    {@const visit = booking}
+    {@const confirmation = visit.confirmation}
+    {@const planned = confirmation}
+    {@const original = planned?.assigned_time_slot}
     {@const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone}
-    {@const conflicts = getPlanningConflicts(booking, bookings)}
+    {@const { overlaps: conflicts, incomplete } = getPlanningConflictCheck(booking, bookings)}
     <h2 id={titleId} class="mb-4 text-xl font-semibold text-gray-900">
       Buchungsdetails: {getBookingName(booking)}
     </h2>
     {#snippet appointmentValue()}
-      <span data-testid="effective-appointment">{formatPlanningAppointment(booking, timeZone)}</span
-      >
-      {#if original && confirmation?.assigned_time_slot_overwrite && Date.parse(confirmation.assigned_time_slot_overwrite) !== Date.parse(original.start)}
+      <span data-testid="effective-appointment">{formatPlanningAppointment(visit, timeZone)}</span>
+      {#if original && planned?.assigned_time_slot_overwrite && Date.parse(planned.assigned_time_slot_overwrite) !== Date.parse(original.start)}
         <span class="ml-1 text-gray-600" data-testid="original-slot-reference">
           <span class="sr-only">Ursprünglicher Zeitslot: </span>
           <s>{formatPlanningSlot(original, timeZone)}</s>
@@ -110,7 +121,7 @@
       {/if}
     {/snippet}
     {#snippet confirmationStatusValue()}
-      {@const pending = isReadyForConfirmation(booking)}
+      {@const pending = isReadyForConfirmation(visit)}
       <span data-testid="confirmation-status">
         {#if pending || confirmation?.confirmation_sent === true}
           <span
@@ -121,26 +132,41 @@
           >
             {pending ? 'Bestätigung ausstehend' : 'Als gesendet markiert'}
           </span>
+        {:else if isAppointmentTimestamp(getPlanningAppointment(visit))}
+          Besuchstermin ohne Team – nicht in der Standardauswahl für Bestätigungen
         {:else}
-          Vor einer Bestätigung ist ein Zeitslot nötig
+          Vor einer Bestätigung ist ein gültiger Besuchstermin nötig
         {/if}
       </span>
     {/snippet}
     <dl class="space-y-3 text-sm text-gray-700">
       {@render detailField(
         'Termin',
-        getPlanningAppointment(booking) !== undefined ? appointmentValue : null,
+        getPlanningAppointment(visit) !== undefined ? appointmentValue : null,
       )}
       {@render detailField(
         'Team',
-        confirmation?.assigned_team
-          ? `${confirmation.assigned_team.name} (${formatAdminCalendarDate(confirmation.assigned_team.date)})`
+        planned?.assigned_team
+          ? `${planned.assigned_team.name} (${formatAdminCalendarDate(planned.assigned_team.date)})`
           : null,
       )}
       {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
       {@render detailField('Versandstatus', confirmationStatusValue)}
     </dl>
-    {#if showConfirmationLink && isReadyForConfirmation(booking)}
+    {#if draft}
+      <div class="mt-3 border-t border-gray-200 pt-3">
+        {@render visitEditor(
+          visit,
+          draft,
+          planningInventory ? planningInventory.teams : draft.inventory(),
+          draft.canEdit() && !planningInventory?.blocked,
+          mounted,
+          bookings,
+          null,
+        )}
+      </div>
+    {/if}
+    {#if showConfirmationLink && isReadyForConfirmation(visit)}
       <a
         href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(booking.documentId)}`)}
         class="mt-1 inline-block text-sm text-blue-700 underline hover:text-blue-900"
@@ -172,6 +198,11 @@
         </ul>
         <p class="mt-2 text-xs">{planningConflictExplanation}</p>
       </section>
+    {/if}
+    {#if incomplete}
+      <p class="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
+        {incompletePlanningConflictCheck}
+      </p>
     {/if}
     {@render controls?.(booking, timeZone)}
     <!-- Preserve a keyboard scrolling target without making it eligible for initial focus. -->

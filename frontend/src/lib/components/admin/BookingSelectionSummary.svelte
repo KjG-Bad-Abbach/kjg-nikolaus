@@ -1,11 +1,10 @@
 <script lang="ts">
   import type { AdminBooking } from '$lib/types/admin';
+  import { hasPlannedVisit } from '$lib/utils/bookingPlanning';
 
   let { bookings, selectedCount }: { bookings: AdminBooking[]; selectedCount: number } = $props();
 
-  const assignedCount = $derived(
-    bookings.filter((booking) => booking.confirmation?.assigned_time_slot != null).length,
-  );
+  const assignedCount = $derived(bookings.filter(hasPlannedVisit).length);
   const preferredSlotsCount = $derived(
     bookings.filter((booking) => booking.time_slots && booking.time_slots.length > 0).length,
   );

@@ -199,14 +199,20 @@ describe('readAdminBookings', () => {
       time_slots: [],
       confirmation: null,
     };
-    const unassignedBooking = {
+    const directVisit = {
       ...booking,
       documentId: 'booking-c',
-      confirmation: { ...booking.confirmation, assigned_time_slot: null, confirmation_sent: true },
+      confirmation: {
+        ...booking.confirmation,
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: '2026-12-06T18:15:00Z',
+        assigned_visit_duration_ms: 1_800_000,
+        confirmation_sent: true,
+      },
     };
     const readContext = context([
       Response.json(page([booking, sparseBooking], 1, 2, 3)),
-      Response.json(page([unassignedBooking], 2, 2, 3)),
+      Response.json(page([directVisit], 2, 2, 3)),
     ]);
     // Act
     const result = await readAdminBookings(readContext, null);
@@ -220,14 +226,15 @@ describe('readAdminBookings', () => {
           ...booking.confirmation,
           id: booking.confirmation.documentId,
           assigned_time_slot: { ...slot, id: slot.documentId },
+          assigned_visit_duration_ms: null,
         },
       },
       { ...sparseBooking, id: sparseBooking.documentId },
       {
-        ...unassignedBooking,
-        id: unassignedBooking.documentId,
+        ...directVisit,
+        id: directVisit.documentId,
         time_slots: [{ ...slot, id: slot.documentId }],
-        confirmation: { ...unassignedBooking.confirmation, id: booking.confirmation.documentId },
+        confirmation: { ...directVisit.confirmation, id: booking.confirmation.documentId },
       },
     ]);
     expect(readContext.fetch).toHaveBeenCalledTimes(2);

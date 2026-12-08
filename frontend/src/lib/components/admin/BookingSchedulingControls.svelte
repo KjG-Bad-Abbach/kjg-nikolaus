@@ -11,11 +11,10 @@
   import {
     canEditSlotAssignment,
     compareTeamNames,
-    describeTeamRemoval,
     localPlanningTime,
     planningAssignmentPatch,
     planningCandidate,
-    getPlanningConflicts,
+    getPlanningConflictCheck,
   } from '$lib/utils/bookingPlanning';
 
   interface Props {
@@ -90,15 +89,19 @@
   }
 
   function bookingConflictCue(candidate: AdminBooking): string {
-    const count = getPlanningConflicts(candidate, bookings).length;
-    return count > 0 ? ` · Zeitkonflikte: ${count}` : '';
+    const { overlaps, incomplete } = getPlanningConflictCheck(candidate, bookings);
+    const conflicts = overlaps.length ? ` · Zeitkonflikte: ${overlaps.length}` : '';
+    return incomplete ? `${conflicts} · Konfliktprüfung unvollständig` : conflicts;
   }
 
   function teamConflictCue(team: DailyTeam): string {
     if (timeSlot === null) return '';
     let patch: AssignmentPatch;
     try {
-      patch = planningAssignmentPatch(booking, timeSlot, team);
+      patch =
+        booking.confirmation?.assigned_time_slot?.documentId === timeSlot.documentId
+          ? { assigned_team: team.documentId }
+          : planningAssignmentPatch(booking, timeSlot, team);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       return ' · Konfliktprüfung nicht verfügbar';
@@ -159,7 +162,9 @@
               )}
             </option>
           {/if}
-          <option value={null} data-remove-team>{describeTeamRemoval(booking)}</option>
+          <option value={null} data-remove-team
+            >Team entfernen · Termin und Zeitslot bleiben erhalten</option
+          >
         {/if}
         {#each timeSlotId === null ? [] : teamDays as date (date)}
           <optgroup label={formatAdminCalendarDate(date)}>

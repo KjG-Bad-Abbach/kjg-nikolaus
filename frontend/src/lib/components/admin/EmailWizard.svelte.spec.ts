@@ -1,6 +1,6 @@
 import { cdp, page, type Locator } from 'vitest/browser';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import type { ComponentProps } from 'svelte';
+import { flushSync, type ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import type { BeforeNavigate } from '@sveltejs/kit';
 import { render } from 'vitest-browser-svelte';
@@ -23,7 +23,10 @@ import {
 const navigation = vi.hoisted(() => ({
   beforeNavigate: vi.fn<(callback: (navigation: BeforeNavigate) => void) => void>(),
 }));
-vi.mock('$app/navigation', () => ({ beforeNavigate: navigation.beforeNavigate }));
+vi.mock('$app/navigation', () => ({
+  beforeNavigate: navigation.beforeNavigate,
+  invalidateAll: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('$lib/utils/autoSave.svelte', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/utils/autoSave.svelte')>();
   return { ...actual, createAutoSave: vi.fn(actual.createAutoSave) };
@@ -62,6 +65,7 @@ const mockBookings: AdminBooking[] = [
         max_bookings: 4,
       },
       assigned_time_slot_overwrite: null,
+      assigned_visit_duration_ms: null,
       additional_hint_text: null,
       confirmation_sent: false,
     },
@@ -100,6 +104,7 @@ const mockBookings: AdminBooking[] = [
         max_bookings: 4,
       },
       assigned_time_slot_overwrite: null,
+      assigned_visit_duration_ms: null,
       additional_hint_text: null,
       confirmation_sent: false,
     },
@@ -167,8 +172,15 @@ function renderWizard(props: Partial<ComponentProps<typeof EmailWizard>> = {}) {
     EmailWizard,
     Object.defineProperties(defaults, Object.getOwnPropertyDescriptors(props)),
   );
+  // Most editor tests intentionally use teamless appointments so only the warning under test applies.
+  includeTeamlessAppointments(view.container);
   const store = vi.mocked(useEmailSelectionStore).mock.results.at(-1)!.value;
   return { ...view, store };
+}
+
+function includeTeamlessAppointments(container: Document | HTMLElement): void {
+  const choice = container.querySelector<HTMLInputElement>('input[value="teamless"]');
+  if (choice && !choice.checked) flushSync(() => choice.click());
 }
 
 function nextButton() {
@@ -209,6 +221,7 @@ const recipientCheckbox = { name: /^Auswählen:/ };
 
 async function showAllBookings(): Promise<void> {
   await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  includeTeamlessAppointments(document);
 }
 
 async function selectBookings(indexes: number[]): Promise<void> {

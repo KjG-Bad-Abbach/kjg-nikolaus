@@ -26,7 +26,13 @@ const data = {
       present_location: '',
       children: [],
       time_slots: [],
-      confirmation: { id: 'confirmation-a', assigned_time_slot: slot, confirmation_sent: false },
+      confirmation: {
+        id: 'confirmation-a',
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: slot.start,
+        assigned_team: { documentId: 'team-a', name: 'Team A', date: '2026-12-05' },
+        confirmation_sent: false,
+      },
     },
   ],
   bookingsError: null,
@@ -81,8 +87,8 @@ describe('overview work focus', () => {
         .element(page.getByTestId('email-work-focus'))
         .toHaveTextContent(
           assigned
-            ? 'mit Zeitslot: Bestätigungen versenden'
-            : 'Bestätigungen nach der Zeitslot-Zuweisung versenden.',
+            ? 'mit Termin und Team: Bestätigungen versenden'
+            : 'Bestätigungen nach der Termin- und Teamzuweisung versenden.',
         );
       await expect
         .element(page.getByRole('link', { name: 'E-Mails versenden', exact: true }))

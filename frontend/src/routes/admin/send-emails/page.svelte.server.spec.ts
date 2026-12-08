@@ -49,6 +49,7 @@ describe('SendEmailsPage SSR', () => {
       start: '2026-12-06T17:00:00Z',
       end: '2026-12-06T17:30:00Z',
     };
+    const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-06' };
     const firstData: PageData = {
       publicConfig,
       user: null,
@@ -75,6 +76,7 @@ describe('SendEmailsPage SSR', () => {
           confirmation: {
             id: 'confirmation-a',
             assigned_time_slot: slot,
+            assigned_team: team,
             confirmation_sent: false,
           },
         },

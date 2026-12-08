@@ -191,6 +191,8 @@ describe('send emails server load', () => {
       const event = loadRequest([
         Response.json(page([loadedBooking])),
         Response.json({ data: emailConfig }),
+        Response.json(page([], 1, 0)),
+        Response.json(page([], 1, 0)),
       ]);
       if (requestedId !== null) event.url.searchParams.set('bookingId', requestedId);
       // Act
@@ -204,7 +206,7 @@ describe('send emails server load', () => {
       });
       expect(
         vi.mocked(event.fetch).mock.calls.map(([url]) => new URL(String(url)).pathname),
-      ).toEqual(['/api/users/me', '/api/bookings', '/api/config']);
+      ).toEqual(['/api/users/me', '/api/bookings', '/api/config', '/api/teams', '/api/time-slots']);
     },
   );
 
@@ -219,6 +221,8 @@ describe('send emails server load', () => {
           Response.json(verified),
           Response.json(page([], 1, 0)),
           Response.json({ data: emailConfig }),
+          Response.json(page([], 1, 0)),
+          Response.json(page([], 1, 0)),
         ],
         {},
       );
@@ -237,13 +241,14 @@ describe('send emails server load', () => {
         bookingsError: null,
         config: businessConfig,
         configError: null,
+        visitInventory: { teams: [], slots: [] },
       });
       expect(JSON.stringify(result)).not.toMatch(/never-expose|private-jwt|forged-local-jwt/);
       expect(event.locals.user).toEqual({ ...user, id: userId });
       expect(
         vi.mocked(event.fetch).mock.calls.filter(([url]) => String(url).includes('/api/users/me')),
       ).toHaveLength(1);
-      expect(event.fetch).toHaveBeenCalledTimes(3);
+      expect(event.fetch).toHaveBeenCalledTimes(5);
       expect(event.fetch).toHaveBeenCalledWith(
         `${origin}/api/users/me?populate=role`,
         expect.objectContaining({ headers: new Headers({ Authorization: 'Bearer private-jwt' }) }),
@@ -315,6 +320,8 @@ describe('send emails server load', () => {
         Response.json(page([{ ...loadedBooking, id: 100 }], 1, 2)),
         Response.json(page([sparseBooking], 2, 2)),
         Response.json({ data: { ...emailConfig, api_token: 'public-secret' } }),
+        Response.json(page([], 1, 0)),
+        Response.json(page([], 1, 0)),
       ]);
       // Act
       const result = await loadPage(event);
@@ -336,20 +343,24 @@ describe('send emails server load', () => {
               ...loadedBooking.confirmation,
               id: 'confirmation-a',
               assigned_time_slot: { ...slot, id: slot.documentId },
+              assigned_visit_duration_ms: null,
             },
           },
           { ...sparseBooking, id: sparseBooking.documentId },
         ],
         config: businessConfig,
+        visitInventory: { teams: [], slots: [] },
       });
       expect(result?.bookings).toHaveLength(2);
       expect(JSON.stringify(result)).not.toMatch(/private-jwt|public-secret|api_token|Hello|Visit/);
       const calls = vi.mocked(event.fetch).mock.calls;
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(6);
       expect(calls.slice(1).map(([url]) => new URL(String(url)).pathname)).toEqual([
         '/api/bookings',
         '/api/bookings',
         '/api/config',
+        '/api/teams',
+        '/api/time-slots',
       ]);
       for (const [url, options] of calls) {
         expect(new URL(String(url)).origin).toBe(expectedOrigin);
@@ -434,7 +445,12 @@ describe('send emails server load', () => {
     ],
   ])('Load_%s_Expect_EmptyPageInputs', async (_, inventory, configuration) => {
     // Arrange
-    const event = loadRequest([Response.json(inventory), Response.json(configuration)]);
+    const event = loadRequest([
+      Response.json(inventory),
+      Response.json(configuration),
+      Response.json(page([], 1, 0)),
+      Response.json(page([], 1, 0)),
+    ]);
     // Act
     const result = await loadPage(event);
     // Assert
@@ -447,6 +463,7 @@ describe('send emails server load', () => {
       focusBookingId: null,
       bookingFocusError: null,
       bookings: [],
+      visitInventory: { teams: [], slots: [] },
       config: {
         time_zone: emailConfig.time_zone,
         registration_start: null,
@@ -1282,7 +1299,6 @@ describe('save customization action', () => {
       { assigned_time_slot_overwrite: null },
       {
         ...savedConfirmation,
-        assigned_time_slot: null,
         assigned_time_slot_overwrite: null,
         additional_hint_text: 'Retained',
         confirmation_sent: true,
@@ -1317,6 +1333,7 @@ describe('save customization action', () => {
           assigned_time_slot: saved.assigned_time_slot,
           assigned_team: saved.assigned_team,
           assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+          assigned_visit_duration_ms: null,
           additional_hint_text: saved.additional_hint_text,
         },
       });
@@ -1540,6 +1557,7 @@ describe('save customization action', () => {
           confirmationSent: savedConfirmation.confirmation_sent,
           assigned_time_slot: slot,
           assigned_team: savedConfirmation.assigned_team,
+          assigned_visit_duration_ms: null,
           ...customizationPatch,
         },
       });

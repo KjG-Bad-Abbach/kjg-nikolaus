@@ -103,27 +103,24 @@ It does not bypass valid slot capacity, authentication, the planning deadline or
 `assigned_time_slot_overwrite` accepts an ISO timestamp with seconds, an explicit `Z` or numeric UTC offset, and at most millisecond precision, or `null` to clear it.
 Saves normalize timestamps to canonical UTC ISO strings; timezone-less input, empty strings, impossible calendar dates and free text are rejected.
 `additional_hint_text` accepts plain strings, not HTML, blocks, or `null`; `""` clears the hint.
-The resulting slot and team must exist; a team requires an assigned slot.
-An omitted slot is valid when assigning a team only if the booking already has a slot.
-Slot unassignment clears both team and override in the same transaction.
-Combining slot unassignment with a nonnull team or override returns 400 without writes or history.
-A full-clear patch with all three fields explicitly `null` is valid.
+If supplied, the slot and team must exist.
+A direct visit has an explicit appointment and no slot; it can have a team.
+To clear a direct visit's appointment when a team is assigned, send `assigned_time_slot_overwrite: null` and `assigned_team: null` together.
+Removing a linked slot preserves an omitted override and team if the saved override supplies a direct appointment.
+You can also send a timestamp with `assigned_time_slot: null` to set the direct appointment explicitly.
+If removing a linked slot leaves no appointment and no replacement team was requested, the same write clears its team.
+A bare slot clear for an already-slotless visit does not clear a saved appointment.
 
-Without an explicit appointment value, a slot or team relation change preserves the effective appointment when the current persisted `confirmation_sent` flag is true.
-Changing the slot materializes an override when the previous slot start would otherwise move.
-When that flag is false, a relation change clears the old override and follows the resulting slot start.
-Historical sends do not affect this rule.
-Re-selecting unchanged relations does not reset an override.
-Independent explicit appointment edits, including `null`, remain supported alongside relation assignment.
+Team-only changes preserve the appointment, whether sent or unsent.
+When selecting another slot, an explicit timestamp retains or replaces the override and explicit `null` follows the new slot start.
+If the override is omitted, an existing override stays in place.
+For a sent visit without an override, replacing its slot without an explicit appointment stores the previous slot start if it differs from the new one.
 The API validates UTC instants and does not infer a browser timezone or compose an appointment from a team's calendar date.
 
-Submitting `assigned_team: null` without clearing the slot removes only the team.
-It retains the slot and preserves the override only when the current persisted sent flag is true; otherwise it clears the override.
-Combining that team-only removal with any explicit override value, including `null`, returns 400; submit those intents separately.
 Other omitted fields retain saved values.
-Clients cannot set the actor, `confirmation_sent`, `additional_hint_type`, or `additional_hint_rich`.
+Clients cannot set the actor, `confirmation_sent`, `assigned_visit_duration_ms`, `additional_hint_type`, or `additional_hint_rich`.
 
-For example, clear a saved override while retaining assignment and hint:
+For example, clear a saved override to return to the assigned slot time while keeping the parent hint:
 
 ```json
 {
@@ -133,12 +130,13 @@ For example, clear a saved override while retaining assignment and hint:
 }
 ```
 
-To unassign a slot and clear its override together:
+To remove a linked slot and clear its override and team together:
 
 ```json
 {
   "data": {
-    "assigned_time_slot": null
+    "assigned_time_slot": null,
+    "assigned_time_slot_overwrite": null
   }
 }
 ```
@@ -161,7 +159,8 @@ Team-overlap review also belongs to the portal interaction, not a backend capaci
 See the [effective-interval calculation and its limits](../docs/admin-booking-management.md#team-conflicts-use-effective-appointment-intervals).
 Accepting a dialog or requesting preview does not reset sent status.
 
-Successful mutation responses include confirmation `documentId`, `confirmation_sent`, saved customization fields, the populated assigned slot's `documentId`, `start` and `end`, and the populated team's `documentId`, `name` and `date`.
+Successful mutation responses include confirmation `documentId`, `confirmation_sent`, `assigned_visit_duration_ms`, saved customization fields, the populated assigned slot's `documentId`, `start` and `end`, and the populated team's `documentId`, `name` and `date`.
+`assigned_visit_duration_ms` is the [saved direct-visit duration](database/README.md#direct-visit-duration-is-a-snapshot), a positive integer in milliseconds or `null` when unknown or not applicable.
 Each absent relation is `null`.
 Changed writes and no-ops return the same authoritative projection, including any override cleanup; use these saved fields rather than reconstructing the result from the submitted patch.
 Do not assume a full populated booking is returned.
@@ -176,6 +175,7 @@ For example, a saved assigned confirmation has this response shape (native numer
     "documentId": "confirmation-1",
     "confirmation_sent": false,
     "assigned_time_slot_overwrite": null,
+    "assigned_visit_duration_ms": null,
     "additional_hint_text": "Please ring the bell.",
     "assigned_time_slot": {
       "documentId": "slot-1",
@@ -192,7 +192,7 @@ For example, a saved assigned confirmation has this response shape (native numer
 }
 ```
 
-After slot unassignment, `assigned_time_slot`, `assigned_team` and `assigned_time_slot_overwrite` are `null` in this response.
+After slot unassignment without a retained appointment, `assigned_time_slot`, `assigned_team`, `assigned_time_slot_overwrite` and `assigned_visit_duration_ms` are `null` in this response.
 
 ## Preview returns canonical content without saving or sending
 
@@ -222,7 +222,8 @@ Browser-local page dates and inputs remain independent of this email setting.
 Preview/send identifiers accept letters, digits, underscores, and hyphens; unknown body/customization fields are rejected.
 Preview overlays supplied customization in memory using the same omitted/null rules as saved customization.
 Override timestamps render with the full German weekday, zero-padded date including year, and 24-hour time in the configured email zone.
-An unset override falls back to the original slot's existing format; malformed stored overrides require repair rather than appearing as raw text or silently falling back.
+An unset override falls back to the original slot's existing format, or leaves the appointment empty when there is no slot.
+Malformed stored overrides require repair rather than appearing as raw text or silently falling back.
 Incomplete or unassigned bookings are allowed; a missing booking returns 404.
 The operation reads booking/configuration/CSS and returns the canonical renderer's output, without email dispatch or confirmation/history writes.
 
@@ -275,14 +276,14 @@ curl -X POST http://localhost:1337/api/booking-confirmations/send-emails \
 ```
 
 Use only a synthetic booking and local deterministic transport or Mailhog when testing; this endpoint dispatches email.
-The service processes each booking independently and requires a confirmation with an assigned slot.
+The service processes each booking independently and requires a saved appointment, either a direct timestamp or an assigned slot time.
 It renders through the preview's canonical renderer, sends to the booking contact's email, then persists `confirmation_sent: true`.
 
 ```json
 {
   "results": {
     "booking-1": { "success": true },
-    "booking-2": { "success": false, "error": "No time slot assigned" },
+    "booking-2": { "success": false, "error": "Booking not found" },
     "booking-3": {
       "success": false,
       "error": "Email delivery could not be confirmed. Check sent status before retrying.",

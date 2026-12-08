@@ -68,6 +68,7 @@ export interface BookingConfirmation {
   assigned_time_slot?: TimeSlot | null;
   assigned_team?: DailyTeam | null;
   assigned_time_slot_overwrite?: string | null;
+  assigned_visit_duration_ms?: number | null;
   additional_hint_type?: 'text' | 'rich';
   additional_hint_text?: string | null;
   additional_hint_rich?: unknown;
@@ -82,6 +83,7 @@ export interface AssignmentPatch {
 
 export interface AssignmentInput {
   patch: AssignmentPatch;
+  explicitSlotChoice?: true;
   phase: 'input' | 'approval' | 'retry-approval' | 'refreshing' | 'saving' | 'failed';
   sourceSlotId: string | null;
   timeValue?: string;

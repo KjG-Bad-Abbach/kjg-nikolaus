@@ -59,10 +59,34 @@ describe('BookingDetailsContent', () => {
     await expect.element(page.getByTestId('original-slot-reference')).not.toBeInTheDocument();
     await expect
       .element(page.getByTestId('confirmation-status'))
-      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+      .toHaveTextContent('Besuchstermin ohne Team');
     await expect
       .element(page.getByRole('link', { name: 'Bestätigung vorbereiten' }))
       .not.toBeInTheDocument();
+  });
+
+  it('BookingDetailsContent_DirectVisitWithoutSavedDuration_Expect_ExplicitIncompleteConflictCheck', async () => {
+    // Arrange
+    const direct: AdminBooking = {
+      ...booking,
+      confirmation: {
+        id: 'confirmation',
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: '2099-12-01T18:15:00Z',
+        assigned_team: { documentId: 'team-a', name: 'Team A', date: '2099-12-01' },
+        assigned_visit_duration_ms: null,
+        confirmation_sent: false,
+      },
+    };
+
+    // Act
+    render(BookingDetailsContent, { ...bookingProps, booking: direct, bookings: [direct] });
+
+    // Assert
+    await expect
+      .element(page.getByText('Konfliktprüfung unvollständig', { exact: false }))
+      .toBeVisible();
+    await expect.element(page.getByTestId('booking-conflicts')).not.toBeInTheDocument();
   });
 
   it('BookingDetailsContent_DocumentIdWithSpecialCharacters_Expect_EncodedKeyboardAccessibleHistoryLink', async () => {

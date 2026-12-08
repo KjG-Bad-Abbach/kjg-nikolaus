@@ -176,9 +176,13 @@ describe('TimeSlotGrid', () => {
     ]);
     expect(north.element().querySelector('[data-booking-id],input,select')).toBeNull();
     await expect.element(visits[0]).toHaveTextContent('Alex Family');
-    await expect.element(visits[0]).toHaveTextContent('06.12.2026 18:00 Uhr');
+    await expect
+      .element(visits[0].getByTestId('route-appointment'))
+      .toHaveTextContent('06.12.2026 18:00 - 18:30 Uhr');
     await expect.element(visits[0]).toHaveTextContent('Bachweg 12a, 12345 Aachen');
-    await expect.element(visits[1]).toHaveTextContent('07.12.2026 17:15 Uhr');
+    await expect
+      .element(visits[1].getByTestId('route-appointment'))
+      .toHaveTextContent('07.12.2026 17:15 - 17:45 Uhr');
     await expect.element(visits[1]).toHaveTextContent('Abweichung vom Teamtag 06.12.2026');
     await expect.element(visits[1]).toHaveTextContent('Amselweg 3, 54321 Bonn');
     expect(south.getByTestId('team-route-visit').all()).toHaveLength(1);
@@ -586,6 +590,7 @@ describe('TimeSlotGrid', () => {
       confirmation: {
         id: 'confirmation-pending',
         assigned_time_slot: timeSlots[0],
+        assigned_team: { documentId: 'team-a', name: 'Team A', date: '2026-12-06' },
         confirmation_sent: false,
       },
     };
@@ -672,6 +677,47 @@ describe('TimeSlotGrid', () => {
     expect(page.getByRole('link', { name: 'Bestätigung vorbereiten' }).all()).toHaveLength(0);
   });
 
+  it('TimeSlotGrid_DirectVisitWithUnconfiguredPreferenceAndUnknownDuration_Expect_RouteAndIncompleteCheck', async () => {
+    // Arrange
+    const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-06' };
+    const booking: AdminBooking = {
+      ...createMockBooking('direct', 'Direct', 'Family', ['removed-slot']),
+      confirmation: {
+        id: 'confirmation-direct',
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: '2026-12-06T12:00:00Z',
+        assigned_team: team,
+        assigned_visit_duration_ms: null,
+        confirmation_sent: false,
+      },
+    };
+
+    // Act
+    render(TimeSlotGrid, {
+      ...schedulingProps,
+      bookings: [booking],
+      teams: [team],
+      timeSlots: [],
+      assignments: new Map(),
+      loadingBookings: new Set<string>(),
+      canEdit: true,
+      onAssign: vi.fn(),
+      onShowDetails: vi.fn(),
+    });
+    await page.getByRole('button', { name: /Bestätigung ausstehend:/ }).click();
+
+    // Assert
+    const visit = page.getByTestId('team-route-visit');
+    await expect.element(visit).toBeVisible();
+    await expect
+      .element(visit.getByTestId('route-appointment'))
+      .toHaveTextContent(/^06\.12\.2026 12:00 Uhr$/);
+    await expect.element(visit).toHaveTextContent('Konfliktprüfung unvollständig');
+    await expect
+      .element(visit.getByRole('button', { name: 'Details: Direct Family' }))
+      .toHaveFocus();
+  });
+
   it('TimeSlotGrid_SharedAssignmentsAndWork_Expect_UniqueCountsMembershipAndFocusedReveal', async () => {
     // Arrange
     const activeBackground = 'oklch(0.97 0.014 254.604)';
@@ -702,9 +748,24 @@ describe('TimeSlotGrid', () => {
       ),
     );
     const bookings = [
-      createMockBooking('flagged', 'Flagged', 'Family', ['slot-1', 'slot-2']),
+      {
+        ...createMockBooking('flagged', 'Flagged', 'Family', ['slot-1', 'slot-2']),
+        confirmation: {
+          id: 'confirmation-flagged',
+          assigned_time_slot: timeSlots[2],
+          confirmation_sent: false,
+        },
+      },
       createMockBooking('remaining', 'Remaining', 'Family', ['slot-1', 'slot-2']),
-      createMockBooking('optional-assigned', 'Optional', 'Assigned', []),
+      {
+        ...createMockBooking('optional-assigned', 'Optional', 'Assigned', []),
+        confirmation: {
+          id: 'confirmation-optional',
+          assigned_time_slot: timeSlots[1],
+          assigned_team: { documentId: 'team-a', name: 'Team A', date: '2024-12-05' },
+          confirmation_sent: false,
+        },
+      },
       createMockBooking('optional-open', 'Optional', 'Open', []),
     ];
     const onAssign = vi.fn();
@@ -736,7 +797,7 @@ describe('TimeSlotGrid', () => {
     const teamlessGroup = page.getByTestId('teamless-bookings');
     const remainingItem = remainingGroup.getByTestId('planning-work-item');
     await expect.element(remainingGroup).toHaveTextContent('Ohne zugewiesenen Zeitslot (1)');
-    await expect.element(teamlessGroup).toHaveTextContent('Mit Zeitslot, ohne Team (1)');
+    await expect.element(teamlessGroup).toHaveTextContent('Mit Termin, ohne Team (1)');
     expect(remainingGroup.getByTestId('planning-work-item').all()).toHaveLength(1);
     expect(teamlessGroup.getByTestId('planning-work-item').all()).toHaveLength(1);
     for (const group of [remainingGroup, teamlessGroup]) {
@@ -913,7 +974,16 @@ describe('TimeSlotGrid', () => {
     expect(onShowDetails).toHaveBeenCalledExactlyOnceWith('optional-assigned');
 
     // Act
-    await view.rerender({ assignments: new Map([['flagged', 'slot-2']]) });
+    await view.rerender({
+      assignments: new Map([['flagged', 'slot-2']]),
+      bookings: bookings.map((booking) => ({
+        ...booking,
+        confirmation:
+          booking.documentId === 'flagged'
+            ? { ...booking.confirmation!, assigned_time_slot: timeSlots[1] }
+            : undefined,
+      })),
+    });
 
     // Assert
     await expect.element(flagged).toHaveTextContent(': 0');

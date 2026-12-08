@@ -1,9 +1,11 @@
 <script lang="ts">
   import '../../app.css';
   import { resolve } from '$app/paths';
+  import { beforeNavigate } from '$app/navigation';
   import { navigating, page } from '$app/state';
   import type { LayoutData } from './$types';
-  import { flushSync, type Snippet } from 'svelte';
+  import { flushSync, onMount, type Snippet } from 'svelte';
+  import { registerBeforeUnload } from '$lib/utils/beforeUnloadWarning.svelte';
   import {
     clearCustomizationDrafts,
     CUSTOMIZATION_DRAFT_OWNER_KEY,
@@ -18,6 +20,8 @@
   import DeadlineSummary from '$lib/components/admin/DeadlineSummary.svelte';
   import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
+  import { provideVisitDrafts } from '$lib/components/admin/EmailCustomizer.svelte';
+  import { canAdminAssignSlots } from '$lib/stores/derivedBookingStores.svelte';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
 
@@ -26,11 +30,32 @@
   let draftWorkflowRetired = $state(false);
   let localLogoutStarted = $state(false);
   const pendingWork = useAdminPendingWork();
-  useAdminDeadlineClock();
+  const clock = useAdminDeadlineClock();
   let stopWatchingDraftOwner: (() => void) | null = null;
   let retirementChannel: BroadcastChannel | null = null;
   const RETIREMENT_CHANNEL_NAME = 'kjg:admin-customization:retirement';
   const verifiedUserId = $derived(data.user?.id ?? null);
+  const visitDrafts = provideVisitDrafts(
+    () => data.visitInventory?.teams ?? null,
+    () =>
+      verifiedUserId !== null &&
+      !data.bookingsError &&
+      canAdminAssignSlots(data.config?.route_planning_deadline, clock.timestamp_ms),
+    () => data.visitInventory?.slots ?? [],
+    () => data.bookings,
+    () => verifiedUserId,
+  );
+  const hasPendingVisits = (): boolean => visitDrafts.work.size > 0;
+  pendingWork.register(hasPendingVisits);
+  onMount(() => registerBeforeUnload(hasPendingVisits));
+  beforeNavigate((navigation) => {
+    if (
+      !navigation.willUnload &&
+      hasPendingVisits() &&
+      !window.confirm('Nicht gespeicherte Besuchsänderungen. Möchtest du die Seite verlassen?')
+    )
+      navigation.cancel();
+  });
   const overviewHref = resolve('/admin');
   const loadingBookings = $derived(navigating.to?.url.pathname === overviewHref);
   const showOverviewBack = $derived(
@@ -78,6 +103,8 @@
   }
 
   function retireDraftWorkflow(): void {
+    visitDrafts.work.clear();
+    visitDrafts.receipts.clear();
     draftWorkflowRetired = true;
     stopWatchingDraftOwner?.();
     stopWatchingDraftOwner = null;
@@ -168,6 +195,8 @@
 
   $effect.pre(() => {
     const userId = verifiedUserId;
+    visitDrafts.work.clear();
+    visitDrafts.receipts.clear();
     draftWorkflowRetired = false;
     localLogoutStarted = false;
     draftStorageError = false;
@@ -305,7 +334,7 @@
       <TimeZoneNotice mailTimeZone={data.config?.time_zone} />
       <DeadlineSummary
         config={data.config}
-        bookings={data.bookings}
+        bookings={visitDrafts.bookings()}
         bookingsError={data.bookingsError}
       />
       {#if data.bookingsError}
@@ -365,7 +394,9 @@
         Konto gewechselt oder abgemeldet. Lade diese Seite neu, bevor du weiterbearbeitest.
       </p>
     {:else}
-      {@render children()}
+      {#key verifiedUserId}
+        {@render children()}
+      {/key}
     {/if}
   </main>
 </div>

@@ -13,4 +13,7 @@ export function resolveAppointmentPatch<
   assigned_team?: T['assigned_team'] | null;
   assigned_time_slot_overwrite?: string | null;
 };
+export function medianSlotDuration_ms(
+  slots: readonly { start?: unknown; end?: unknown }[],
+): number | null;
 export function formatAppointmentTimestamp(value: string | null, timeZone: string): string;

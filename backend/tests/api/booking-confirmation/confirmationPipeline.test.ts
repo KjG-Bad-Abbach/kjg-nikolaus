@@ -279,7 +279,10 @@ describe('Canonical confirmation pipeline', () => {
       // Arrange
       const f = setup();
       if (missing === 'confirmation') f.booking.confirmation = null;
-      if (missing === 'assignment') f.booking.confirmation.assigned_time_slot = null;
+      if (missing === 'assignment') {
+        f.booking.confirmation.assigned_time_slot = null;
+        f.booking.confirmation.assigned_time_slot_overwrite = null;
+      }
       if (missing === 'relations')
         Object.assign(f.booking, {
           contact_person: null,
@@ -305,12 +308,59 @@ describe('Canonical confirmation pipeline', () => {
         expect(result.results.booking).toEqual({
           success: false,
           error:
-            missing === 'confirmation' ? 'Booking confirmation not found' : 'No time slot assigned',
+            missing === 'confirmation'
+              ? 'Booking confirmation not found'
+              : 'No valid appointment assigned',
         });
         expect(f.send).not.toHaveBeenCalled();
       }
     }
   );
+
+  it.each([null, { documentId: 'team' }])(
+    'PreviewAndSend_DirectVisitWithTeam%j_Expect_SamePersonalizedEmail',
+    async (team) => {
+      // Arrange
+      const f = setup();
+      Object.assign(f.booking.confirmation, {
+        assigned_time_slot: null,
+        assigned_team: team,
+        assigned_visit_duration_ms: null,
+        confirmation_sent: false,
+      });
+      // Act
+      const preview = await f.service.previewConfirmation({ bookingId: 'booking', timeZone });
+      const result = await f.service.sendConfirmationEmails({ bookingIds: ['booking'], timeZone });
+      // Assert
+      expect(preview.text).toContain('Sonntag 06.12.2026 um 19:30 Uhr');
+      expect(preview.text).toContain('Saved hint');
+      expect(f.send).toHaveBeenCalledExactlyOnceWith({ to: 'alex@example.invalid', ...preview });
+      expect(result.results.booking).toEqual({ success: true });
+      expect(f.update).toHaveBeenCalledExactlyOnceWith({
+        documentId: 'confirmation',
+        data: { confirmation_sent: true },
+      });
+    }
+  );
+
+  it('Send_DirectVisitWithUnsavedOverride_Expect_RejectBeforeTransport', async () => {
+    // Arrange
+    const f = setup();
+    f.booking.confirmation.assigned_time_slot = null;
+    // Act
+    const result = await f.service.sendConfirmationEmails({
+      bookingIds: ['booking'],
+      timeZone,
+      customizations: { booking: { assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z' } },
+    });
+    // Assert
+    expect(result.results.booking).toEqual({
+      success: false,
+      error: expect.stringMatching(/differs from saved values/),
+    });
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+  });
 
   it.each([undefined, null, '', ' Europe/Berlin ', 'Europe/Zurich', 12])(
     'PreviewAndSend_InvalidConfiguredZone%j_Expect_ActionableFailureBeforeBookingReads',
@@ -1730,10 +1780,12 @@ describe('Canonical confirmation pipeline', () => {
     ['confirmation identity', { documentId: 'replacement' }],
     ['slot identity', { assigned_time_slot: { documentId: 'new-slot' } }],
     ['appointment override', { assigned_time_slot_overwrite: null }],
+    ['direct appointment', { assigned_time_slot_overwrite: '2026-12-07T18:30:00.000Z' }],
     ['hint text', { additional_hint_text: 'New hint' }],
-  ])('SendEmails_%sChangedBeforePlanningLock_Expect_UncertainWithoutWrites', async (_, patch) => {
+  ])('SendEmails_%sChangedBeforePlanningLock_Expect_UncertainWithoutWrites', async (scenario, patch) => {
     // Arrange
     const f = setup();
+    if (scenario === 'direct appointment') f.booking.confirmation.assigned_time_slot = null;
     let finishSend!: () => void;
     let grantPlanningLock!: () => void;
     f.send.mockImplementationOnce(

@@ -433,7 +433,7 @@ describe('AdminPage bookings', () => {
     const dialog = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Complete' });
     await expect
       .element(dialog.getByTestId('confirmation-status'))
-      .toHaveTextContent('Vor einer Bestätigung ist ein Zeitslot nötig');
+      .toHaveTextContent('Vor einer Bestätigung ist ein gültiger Besuchstermin nötig');
     await expect
       .element(dialog.getByRole('link', { name: 'Bestätigung vorbereiten' }))
       .not.toBeInTheDocument();
@@ -965,14 +965,21 @@ describe('AdminPage bookings', () => {
   it('AdminPage_RemountWithPendingSearches_Expect_ImmediateMatchingAndFullSortHistory', async () => {
     // Arrange
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const assigned = (booking: AdminBooking): AdminBooking => ({
+      ...booking,
+      confirmation: {
+        ...booking.confirmation!,
+        assigned_team: { documentId: 'team-a', name: 'North', date: '2099-12-01' },
+      },
+    });
     const wrongEmail = {
-      ...routePlanning,
+      ...assigned(routePlanning),
       id: 'wrong-email',
       documentId: 'wrong-email',
       contact_person: { ...routePlanning.contact_person, email: 'robin@example.net' },
     };
     const unassigned = {
-      ...routePlanning,
+      ...assigned(routePlanning),
       id: 'unassigned',
       documentId: 'unassigned',
       contact_person: { ...routePlanning.contact_person, last_name: 'Unassigned' },
@@ -983,15 +990,24 @@ describe('AdminPage bookings', () => {
       { last_name: 'Able', email: 'a@example.com' },
       { last_name: 'Zulu', email: 'aa@example.com' },
     ].map(({ last_name, email }) => ({
-      ...routePlanning,
+      ...assigned(routePlanning),
       id: last_name,
       documentId: last_name,
       contact_person: { ...routePlanning.contact_person, last_name, email },
-      confirmation: { ...routePlanning.confirmation!, confirmation_sent: last_name !== 'Zulu' },
+      confirmation: {
+        ...assigned(routePlanning).confirmation!,
+        confirmation_sent: last_name !== 'Zulu',
+      },
     }));
     const data = {
       ...requestData,
-      bookings: [complete, ...tieBreakers, routePlanning, wrongEmail, unassigned],
+      bookings: [
+        assigned(complete),
+        ...tieBreakers,
+        assigned(routePlanning),
+        wrongEmail,
+        unassigned,
+      ],
     };
     const first = render(AdminPage, { data });
     const nameSearch = page.getByRole('searchbox', { name: 'Nach Name suchen' });

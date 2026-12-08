@@ -386,6 +386,134 @@ it("Planning lock acquires the PostgreSQL transaction lock before looking for a 
 });
 
 it(
+  "DirectVisitDuration_NativeWritesAndRestart_Expect_ServerOwnedWideSnapshot",
+  async () => {
+    const fixture = await createHistoryFixture();
+    try {
+      // Arrange
+      let app = await fixture.load();
+      vi.spyOn(app.plugin("email").provider, "send").mockResolvedValue(
+        undefined,
+      );
+      const configUid = "api::config.config";
+      const config = await app.documents(configUid).findFirst();
+      await app.documents(configUid).update({
+        documentId: config.documentId,
+        data: { route_planning_deadline: "2099-12-01T00:00:00Z" },
+      });
+      const booking = await app.documents(bookingUid).create({
+        data: { contact_person: contact },
+      });
+      const duration_ms = 2_147_483_649;
+      const start_ms = Date.parse("2099-12-01T10:00:00Z");
+      const slot = await app.documents(slotUid).create({
+        data: {
+          start: new Date(start_ms).toISOString(),
+          end: new Date(start_ms + duration_ms).toISOString(),
+        },
+      });
+      const appointment = "2099-12-02T10:00:00.000Z";
+      const now = new Date(appointment);
+      const actor = { id: 42 };
+      const assign = (confirmationId: string | null, data: unknown) =>
+        app.service("api::booking-confirmation.assignment").mutate({
+          confirmationId,
+          data,
+          actor,
+          now,
+        });
+
+      // Act
+      const saved = await assign(null, {
+        booking: booking.documentId,
+        assigned_time_slot_overwrite: appointment,
+      });
+      app = await fixture.load();
+      app.server.mount();
+      const documentId = saved.documentId;
+      const confirmations = app.documents(confirmationUid);
+      const refreshed = await confirmations.findOne({ documentId });
+      const native = await nativeSession(app);
+      const url = `/content-manager/collection-types/${confirmationUid}/${documentId}`;
+      const edited = await mountedRequest(app, "PUT", url, native.token, {
+        additional_hint_text: "Saved native hint",
+        assigned_visit_duration_ms: 99.5,
+      });
+      const preserved = await confirmations.findOne({ documentId });
+      const nativeCreated = await confirmations.create({
+        data: {
+          assigned_time_slot_overwrite: appointment,
+          assigned_visit_duration_ms: 99.5,
+        },
+      });
+      const clone = await confirmations.clone({ documentId });
+      const cleared = await mountedRequest(app, "PUT", url, native.token, {
+        assigned_time_slot_overwrite: null,
+        assigned_visit_duration_ms: duration_ms,
+      });
+      const clearedVisit = await confirmations.findOne({ documentId });
+
+      // Assert
+      expect(saved.assigned_visit_duration_ms).toBe(duration_ms);
+      expect(
+        JSON.parse(JSON.stringify(refreshed)).assigned_visit_duration_ms,
+      ).toBe(duration_ms);
+      expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+      expect(preserved).toMatchObject({
+        assigned_visit_duration_ms: duration_ms,
+        additional_hint_text: "Saved native hint",
+      });
+      expect(nativeCreated.assigned_visit_duration_ms).toBeNull();
+      expect(clone.entries).toMatchObject([
+        { assigned_visit_duration_ms: null },
+      ]);
+      expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+      expect(clearedVisit).toMatchObject({
+        assigned_time_slot_overwrite: null,
+        assigned_visit_duration_ms: null,
+      });
+
+      // Act
+      const direct = await assign(documentId, {
+        assigned_time_slot_overwrite: appointment,
+      });
+      const nativeLinked = await confirmations.update({
+        documentId,
+        data: {
+          assigned_time_slot: { set: [{ documentId: slot.documentId }] },
+        },
+        populate: ["assigned_time_slot"],
+      });
+      const detachedAgain = await assign(documentId, {
+        assigned_time_slot: null,
+      });
+      const linked = await assign(documentId, {
+        assigned_time_slot: slot.documentId,
+        assigned_time_slot_overwrite: null,
+      });
+
+      // Assert
+      expect(direct.assigned_visit_duration_ms).toBe(duration_ms);
+      expect(nativeLinked).toMatchObject({
+        assigned_time_slot: { documentId: slot.documentId },
+        assigned_visit_duration_ms: null,
+      });
+      expect(detachedAgain.assigned_visit_duration_ms).toBe(duration_ms);
+      expect(linked).toMatchObject({
+        assigned_time_slot: { documentId: slot.documentId },
+        assigned_visit_duration_ms: null,
+      });
+      expect(await confirmations.findOne({ documentId })).toMatchObject({
+        assigned_visit_duration_ms: null,
+      });
+    } finally {
+      await fixture.destroy();
+    }
+  },
+  timeout_ms,
+);
+
+it(
   "Native document writes record material linked changes and roll back with history",
   async () => {
     const fixture = await createHistoryFixture();

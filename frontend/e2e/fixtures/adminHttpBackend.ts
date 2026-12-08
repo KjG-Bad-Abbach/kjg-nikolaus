@@ -4,6 +4,7 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'nod
 import {
   isAppointmentTimestamp,
   isCalendarDate,
+  medianSlotDuration_ms,
   normalizeAppointmentTimestamp,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
@@ -88,6 +89,7 @@ export interface AdminScenario {
         assigned_team: Pick<AdminScenario['teams'][number], 'documentId' | 'name' | 'date'> | null;
         confirmation_sent: boolean;
         assigned_time_slot_overwrite: string | null;
+        assigned_visit_duration_ms?: number | null;
         additional_hint_text: string | null;
       } | null;
     }
@@ -920,14 +922,7 @@ export async function startAdminHttpBackend(
       } else if (stage === 'assignment') {
         const { allow_capacity_override: allowCapacityOverride, ...patch } =
           body.data as AdminConfirmationPatch & { allow_capacity_override?: boolean };
-        let data = patch;
-        let invalidIntent = false;
-        try {
-          data = resolveAppointmentPatch(data);
-        } catch (error) {
-          if (!(error instanceof TypeError)) throw error;
-          invalidIntent = true;
-        }
+        const data = resolveAppointmentPatch(patch);
         const booking = scenario.bookings.find((entry) => entry.documentId === data.booking);
         const deadline_ms = Date.parse(scenario.config.route_planning_deadline);
         const previous = booking?.confirmation;
@@ -937,12 +932,10 @@ export async function startAdminHttpBackend(
             : data.assigned_time_slot;
         const slot = scenario.timeSlots.find((entry) => entry.documentId === slotId);
         const slotChanged = (previous?.assigned_time_slot?.documentId ?? null) !== slotId;
-        const teamId =
+        let teamId =
           data.assigned_team === undefined
             ? (previous?.assigned_team?.documentId ?? null)
             : data.assigned_team;
-        const team = scenario.teams.find((entry) => entry.documentId === teamId);
-        const teamChanged = (previous?.assigned_team?.documentId ?? null) !== teamId;
         const previousOverwrite = normalizeAppointmentTimestamp(
           previous?.assigned_time_slot_overwrite ?? null,
         );
@@ -950,17 +943,33 @@ export async function startAdminHttpBackend(
           data.assigned_time_slot_overwrite === undefined
             ? previousOverwrite
             : normalizeAppointmentTimestamp(data.assigned_time_slot_overwrite);
-        if ((slotChanged || teamChanged) && data.assigned_time_slot_overwrite === undefined) {
-          const appointment =
-            previousOverwrite ??
-            normalizeAppointmentTimestamp(previous?.assigned_time_slot?.start ?? null);
-          overwrite = previous?.confirmation_sent
-            ? (previousOverwrite ??
-              (appointment === normalizeAppointmentTimestamp(slot?.start ?? null)
-                ? null
-                : appointment))
-            : null;
+        if (
+          slot &&
+          slotChanged &&
+          data.assigned_time_slot_overwrite === undefined &&
+          !previousOverwrite &&
+          previous?.confirmation_sent
+        ) {
+          const appointment = normalizeAppointmentTimestamp(
+            previous.assigned_time_slot?.start ?? null,
+          );
+          if (appointment !== normalizeAppointmentTimestamp(slot.start)) overwrite = appointment;
         }
+        if (
+          previous?.assigned_time_slot &&
+          slotId === null &&
+          overwrite === null &&
+          data.assigned_team === undefined
+        )
+          teamId = null;
+        const team = scenario.teams.find((entry) => entry.documentId === teamId);
+        const directVisit = slotId === null && overwrite !== null;
+        const wasDirectVisit = !previous?.assigned_time_slot && previousOverwrite !== null;
+        const duration_ms = directVisit
+          ? wasDirectVisit
+            ? (previous?.assigned_visit_duration_ms ?? null)
+            : medianSlotDuration_ms(scenario.timeSlots)
+          : null;
         const hint = data.additional_hint_text ?? previous?.additional_hint_text ?? null;
         const changed =
           slotChanged ||
@@ -972,7 +981,6 @@ export async function startAdminHttpBackend(
         if (current!.role !== 'admin') entry.status = 403;
         else if (!(Date.now() > deadline_ms)) entry.status = 403;
         else if (!booking) entry.status = 404;
-        else if (invalidIntent) entry.status = 400;
         else if (slotId !== null && !slot) entry.status = 404;
         else if (
           slot &&
@@ -982,7 +990,7 @@ export async function startAdminHttpBackend(
           entry.status = 400;
         else if (slot && slotChanged && !allowCapacityOverride && occupancy >= slot.max_bookings)
           entry.status = 409;
-        else if (teamId !== null && slotId === null) entry.status = 400;
+        else if (teamId !== null && slotId === null && overwrite === null) entry.status = 400;
         else if (teamId !== null && !team) entry.status = 404;
         else {
           booking.confirmation = {
@@ -992,6 +1000,7 @@ export async function startAdminHttpBackend(
             assigned_team: team ?? null,
             confirmation_sent: changed ? false : (previous?.confirmation_sent ?? false),
             assigned_time_slot_overwrite: overwrite,
+            ...(directVisit ? { assigned_visit_duration_ms: duration_ms } : {}),
             additional_hint_text: hint,
           };
           entry.status = 201;
@@ -1007,6 +1016,7 @@ export async function startAdminHttpBackend(
                 : null,
               confirmation_sent: booking.confirmation.confirmation_sent,
               assigned_time_slot_overwrite: overwrite,
+              assigned_visit_duration_ms: duration_ms,
               additional_hint_text: hint,
             },
             meta: {},

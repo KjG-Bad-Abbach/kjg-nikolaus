@@ -209,6 +209,7 @@ function expectLoadedConfirmation(
                   ? { documentId: team.documentId, name: team.name, date: team.date }
                   : null,
                 assigned_time_slot_overwrite: expected.assigned_time_slot_overwrite,
+                assigned_visit_duration_ms: expected.assigned_visit_duration_ms ?? null,
                 additional_hint_text: expected.additional_hint_text,
                 confirmation_sent: expected.confirmation_sent,
               })
@@ -239,6 +240,7 @@ function assignmentProjection(expectedBookingId: string, expected: Confirmation)
       : null,
     assigned_team: team ? { documentId: team.documentId, name: team.name, date: team.date } : null,
     assigned_time_slot_overwrite: expected.assigned_time_slot_overwrite,
+    assigned_visit_duration_ms: expected.assigned_visit_duration_ms ?? null,
     additional_hint_text: expected.additional_hint_text,
     confirmationSent: expected.confirmation_sent,
   };
@@ -523,7 +525,7 @@ function removalScenario(sent: boolean): AdminScenario {
 }
 
 for (const sent of [true, false]) {
-  test(`team-only removal ${sent ? 'preserves a sent override' : 'clears an unsent override'} and rereads the retained slot`, async ({
+  test(`team-only removal preserves the ${sent ? 'sent' : 'unsent'} override and rereads the retained slot`, async ({
     request,
     baseURL,
   }) => {
@@ -533,7 +535,6 @@ for (const sent of [true, false]) {
     const saved = {
       ...scenario.bookings[1].confirmation!,
       assigned_team: null,
-      assigned_time_slot_overwrite: sent ? removalOverride : null,
     };
     const writes = [{ ...removeTeamWrite, status: 201 }];
     await signIn(request, origin, scenario);
@@ -567,7 +568,7 @@ test('failed team-only removal rereads the independently saved hint twice before
   const original = scenario.bookings[1].confirmation!;
   const hint = { additional_hint_text: 'Independently saved hint' };
   const refreshed = { ...original, ...hint, confirmation_sent: false };
-  const saved = { ...refreshed, assigned_team: null, assigned_time_slot_overwrite: null };
+  const saved = { ...refreshed, assigned_team: null };
   await signIn(request, origin, scenario);
   await controlAdminBackend({
     action: 'fail',
@@ -1850,6 +1851,7 @@ for (const { stage, page: failedPage, outcome } of [
       ['GET', '/api/bookings', '1', 200],
       ['GET', '/api/bookings', '2', 200],
       ['GET', '/api/config', null, 200],
+      ['GET', '/api/teams', '1', 200],
       ...healthyInventoryReads,
     ];
     const before = await controlAdminBackend({ action: 'snapshot' });

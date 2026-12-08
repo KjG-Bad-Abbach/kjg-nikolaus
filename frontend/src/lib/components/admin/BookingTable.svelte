@@ -8,7 +8,11 @@
   import type { AdminBooking } from '$lib/types/admin';
   import { useAdminDeadlineClock } from '$lib/utils/adminDeadlineClock.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
-  import { formatPlanningSlot } from '$lib/utils/bookingPlanning';
+  import {
+    formatPlanningAppointment,
+    formatPlanningSlot,
+    getPlanningAppointment,
+  } from '$lib/utils/bookingPlanning';
   import {
     ASSIGNMENT_CHOICES,
     COMPLETION_CHOICES,
@@ -152,7 +156,9 @@
       case 'gift':
         return GIFT_CHOICES.indexOf(columns.gift);
       case 'assignment': {
-        const start = booking.confirmation?.assigned_time_slot?.start;
+        const start = emailDelivery
+          ? getPlanningAppointment(booking)
+          : booking.confirmation?.assigned_time_slot?.start;
         return start ? Date.parse(start) : Number.NEGATIVE_INFINITY;
       }
       case 'delivery':
@@ -460,7 +466,7 @@
           {/snippet}
           {#snippet assignmentFilter()}
             <BookingFilterGroup
-              label="Zugewiesener Zeitslot"
+              label={emailDelivery ? 'Besuchstermin' : 'Zugewiesener Zeitslot'}
               choices={ASSIGNMENT_CHOICES}
               bind:selected={filters.assignment}
             />
@@ -511,7 +517,12 @@
           {@render columnHeader('Geschenkablage', finalPhase, 'gift', giftFilter)}
           {@render columnHeader('Kinder', finalPhase, 'children', childrenFilter)}
           {@render columnHeader('Gesamtstatus', 'normal', 'status', overallFilter)}
-          {@render columnHeader('Zugewiesener Zeitslot', 'normal', 'assignment', assignmentFilter)}
+          {@render columnHeader(
+            emailDelivery ? 'Besuchstermin' : 'Zugewiesener Zeitslot',
+            'normal',
+            'assignment',
+            assignmentFilter,
+          )}
           {@render columnHeader('Versandstatus', 'normal', 'delivery', deliveryFilter)}
           {@render columnHeader('Bestätigungshinweis', 'normal', 'hint', hintFilter)}
         </tr>
@@ -611,7 +622,11 @@
               <StatusBadge {booking} {maxTimeSlots} />
             </td>
             <td class="px-6 py-4 text-sm whitespace-nowrap text-gray-700" data-phase="normal">
-              {#if booking.confirmation?.assigned_time_slot?.start}
+              {#if emailDelivery && booking.confirmation?.assigned_time_slot_overwrite}
+                <span class="cursor-text" data-selectable-value data-testid="assigned-slot">
+                  {timeZone ? formatPlanningAppointment(booking, timeZone) : ''}
+                </span>
+              {:else if booking.confirmation?.assigned_time_slot?.start}
                 <span class="cursor-text" data-selectable-value data-testid="assigned-slot">
                   {timeZone === null
                     ? ''

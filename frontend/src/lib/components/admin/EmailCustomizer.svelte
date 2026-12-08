@@ -1,14 +1,265 @@
 <script module lang="ts">
+  import { getContext, setContext, type Snippet } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { deserialize } from '$app/forms';
+  import { resolve } from '$app/paths';
+  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+  import type {
+    AdminBooking,
+    AssignmentPatch,
+    DailyTeam,
+    PlanningTimeSlot,
+  } from '$lib/types/admin';
+  import {
+    compareTeamNames,
+    formatPlanningAppointment,
+    getPlanningAppointment,
+    hasFamilyVisiblePlanningChange,
+    planningCandidate,
+    planningDate,
+    planningOverlapWarning,
+    teamDayWarning,
+  } from '$lib/utils/bookingPlanning';
   import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
+  import {
+    assignmentConfirmation,
+    type SavedAssignment,
+  } from '$lib/stores/emailSelectionStore.svelte';
 
   export type CustomizationInputs = Partial<Record<keyof BookingCustomization, string>>;
+  type VisitWork = { patch?: AssignmentPatch; saving?: boolean; error?: string };
+  const draftContext = Symbol('visit-drafts');
+  const assignmentSaveError =
+    'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
+
+  export async function savePlanningAssignment(
+    url: string,
+    bookingId: string,
+    patch: AssignmentPatch,
+    allowCapacityOverride: boolean,
+    expectedOwnerId: number | null,
+  ): Promise<SavedAssignment> {
+    const body = new FormData();
+    body.set('bookingId', bookingId);
+    if (expectedOwnerId !== null) body.set('expectedOwnerId', String(expectedOwnerId));
+    if ('assigned_time_slot' in patch) body.set('timeSlotId', patch.assigned_time_slot ?? '');
+    if ('assigned_team' in patch) body.set('teamId', patch.assigned_team ?? '');
+    if ('assigned_time_slot_overwrite' in patch) {
+      body.set('assigned_time_slot_overwrite', JSON.stringify(patch.assigned_time_slot_overwrite));
+    }
+    if (allowCapacityOverride) body.set('allow_capacity_override', JSON.stringify(true));
+    type SaveResult = ReturnType<
+      typeof deserialize<{ assignment: SavedAssignment }, { error: string }>
+    >;
+    let result: SaveResult;
+    try {
+      const response = await fetch(url, { method: 'POST', body });
+      result = deserialize(await response.text());
+    } catch {
+      throw new Error(assignmentSaveError);
+    }
+    if (result.type === 'success' && result.data?.assignment?.bookingId === bookingId) {
+      return result.data.assignment;
+    }
+    throw new Error((result.type === 'failure' && result.data?.error) || assignmentSaveError);
+  }
+
+  export async function refreshPlanningAssignment(
+    url: string,
+    bookingId: string,
+    expectedOwnerId: number | null,
+  ): Promise<SavedAssignment | null> {
+    const body = new FormData();
+    body.set('bookingId', bookingId);
+    if (expectedOwnerId !== null) body.set('expectedOwnerId', String(expectedOwnerId));
+    const response = await fetch(url, { method: 'POST', body });
+    const result = deserialize<{ assignment: SavedAssignment | null }, { error: string }>(
+      await response.text(),
+    );
+    if (
+      result.type === 'success' &&
+      (result.data?.assignment === null || result.data?.assignment?.bookingId === bookingId)
+    ) {
+      return result.data.assignment;
+    }
+    throw new Error(
+      (result.type === 'failure' && result.data?.error) ||
+        'Der aktuelle Besuchsplan konnte nicht geprüft werden.',
+    );
+  }
+
+  export function appointmentAssignmentPatch(
+    booking: AdminBooking,
+    time: string | null,
+  ): AssignmentPatch {
+    return {
+      assigned_time_slot_overwrite: time,
+      ...(time === null &&
+      !booking.confirmation?.assigned_time_slot &&
+      booking.confirmation?.assigned_team
+        ? { assigned_team: null }
+        : {}),
+    };
+  }
+
+  export function describeCurrentVisit(booking: AdminBooking, timeZone: string): string {
+    const team = booking.confirmation?.assigned_team;
+    return `${formatPlanningAppointment(booking, timeZone)}${team ? ` · ${team.name}` : ''}`;
+  }
+
+  export function provideVisitDrafts(
+    inventory: () => DailyTeam[] | null,
+    canEdit: () => boolean,
+    slots: () => PlanningTimeSlot[],
+    bookings: () => AdminBooking[],
+    owner: () => number | null,
+  ) {
+    const work = new SvelteMap<string, VisitWork>();
+    const receipts = new SvelteMap<
+      string,
+      { saved: SavedAssignment | null; source: AdminBooking[] }
+    >();
+    type Listener = (bookingId: string, saved: SavedAssignment | null) => void;
+    const listeners = new SvelteSet<Listener>();
+    function subscribe(listener: Listener): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }
+    function publish(bookingId: string, saved: SavedAssignment | null): void {
+      receipts.set(bookingId, { saved, source: bookings() });
+      for (const listener of listeners) listener(bookingId, saved);
+    }
+    function acknowledged(booking: AdminBooking): AdminBooking {
+      const receipt = receipts.get(booking.documentId);
+      if (!receipt || receipt.source !== bookings()) return booking;
+      const { saved } = receipt;
+      return { ...booking, confirmation: saved ? assignmentConfirmation(saved) : undefined };
+    }
+    function write(bookingId: string, patch: AssignmentPatch): Promise<SavedAssignment> {
+      return savePlanningAssignment(
+        `${resolve('/admin/assign-slots')}?/saveAssignment`,
+        bookingId,
+        patch,
+        false,
+        owner(),
+      );
+    }
+    function refresh(bookingId: string): Promise<SavedAssignment | null> {
+      return refreshPlanningAssignment(
+        `${resolve('/admin/assign-slots')}?/refreshAssignment`,
+        bookingId,
+        owner(),
+      );
+    }
+    async function save(bookingId: string, patch: AssignmentPatch): Promise<void> {
+      if (!canEdit() || work.get(bookingId)?.saving) return;
+      const current = { patch, saving: true };
+      work.set(bookingId, current);
+      try {
+        const saved = await write(bookingId, patch);
+        if (work.get(bookingId) !== current) return;
+        publish(bookingId, saved);
+        work.delete(bookingId);
+      } catch (error) {
+        if (work.get(bookingId) === current) {
+          work.set(bookingId, {
+            patch,
+            error: error instanceof Error ? error.message : 'Speichern fehlgeschlagen.',
+          });
+        }
+      }
+    }
+    async function retry(
+      booking: AdminBooking,
+      patch: AssignmentPatch,
+      approve: (current: AdminBooking, patch: AssignmentPatch, refreshed: boolean) => boolean,
+    ): Promise<void> {
+      if (patch.assigned_team !== null && patch.assigned_time_slot_overwrite !== null) {
+        approve(booking, patch, false);
+        return;
+      }
+      const id = booking.documentId;
+      const attempt = { patch, saving: true };
+      work.set(id, attempt);
+      let saved: SavedAssignment | null;
+      try {
+        saved = await refresh(id);
+      } catch {
+        if (work.get(id) === attempt) {
+          work.set(id, {
+            patch,
+            error: 'Der aktuelle Besuchsplan konnte nicht geprüft werden. Versuche es erneut.',
+          });
+        }
+        return;
+      }
+      if (work.get(id) !== attempt) return;
+      publish(id, saved);
+      work.delete(id);
+      if (!saved) return;
+      const current = acknowledged(booking);
+      const refreshedPatch =
+        patch.assigned_time_slot_overwrite === null
+          ? appointmentAssignmentPatch(current, null)
+          : patch;
+      if (
+        Object.entries(refreshedPatch).every(([field, value]) => {
+          return field === 'assigned_team'
+            ? (saved.assigned_team?.documentId ?? null) === value
+            : saved.assigned_time_slot_overwrite === value;
+        })
+      )
+        return;
+      approve(current, refreshedPatch, true);
+    }
+    return setContext(draftContext, {
+      work,
+      receipts,
+      acknowledged,
+      inventory,
+      canEdit,
+      slots,
+      bookings: () => bookings().map(acknowledged),
+      save,
+      subscribe,
+      write,
+      refresh,
+      retry,
+      publish,
+    });
+  }
+
+  export function useVisitDrafts(): ReturnType<typeof provideVisitDrafts> | undefined {
+    return getContext(draftContext);
+  }
+
+  function toLocalAppointment(timestamp: string | undefined): string {
+    if (!isAppointmentTimestamp(timestamp)) return '';
+    const date = new Date(timestamp);
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    return `${planningDate(timestamp)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function editVisitTime(target: HTMLInputElement): string | undefined {
+    const date = new Date(target.value);
+    if (
+      !Number.isFinite(date.getTime()) ||
+      !target.validity.valid ||
+      toLocalAppointment(date.toISOString()) !== target.value
+    ) {
+      target.setCustomValidity('Wähle ein gültiges Datum und eine gültige Uhrzeit.');
+      target.reportValidity();
+      return;
+    }
+    return date.toISOString();
+  }
+
+  export { visitEditor };
 </script>
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { SvelteDate, SvelteMap } from 'svelte/reactivity';
-  import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
-  import type { AdminBooking } from '$lib/types/admin';
+  import { SvelteDate } from 'svelte/reactivity';
   import { getBookingName } from '$lib/utils/bookingName';
   import { formatPlanningSlot, isSameLocalMinute } from '$lib/utils/bookingPlanning';
   import type { CustomizationFieldEdits } from '$lib/utils/customizationDrafts';
@@ -46,6 +297,7 @@
   }: Props = $props();
 
   const instanceId = $props.id();
+  const draft = useVisitDrafts();
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | undefined>();
@@ -139,6 +391,144 @@
   }
 </script>
 
+{#snippet visitEditor(
+  booking: AdminBooking,
+  draft: ReturnType<typeof provideVisitDrafts>,
+  teams: DailyTeam[] | null,
+  canEdit: boolean,
+  mounted: boolean,
+  bookings: AdminBooking[],
+  appointmentEditor: Snippet | null,
+)}
+  {@const bookingId = booking.documentId}
+  {@const pending = draft.work.get(bookingId)}
+  {@const confirmation = booking.confirmation}
+  {@const team = confirmation?.assigned_team}
+  {@const edit = (current: AdminBooking, patch: AssignmentPatch, refreshed: boolean) => {
+    const candidate = planningCandidate(current, patch, draft.slots(), teams ?? []);
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const warnings = [
+      patch.assigned_team === null && patch.assigned_time_slot_overwrite === null
+        ? `Besuchstermin und Teamzuweisung entfernen?\n${describeCurrentVisit(current, timeZone)}`
+        : refreshed
+          ? `Änderung für den aktuellen Besuchsplan bestätigen?\n${describeCurrentVisit(current, timeZone)}`
+          : null,
+      current.confirmation?.confirmation_sent && hasFamilyVisiblePlanningChange(current, patch)
+        ? 'Der Besuchstermin ändert sich. Die Bestätigung muss erneut versendet werden.'
+        : null,
+      teamDayWarning(candidate),
+      planningOverlapWarning(candidate, bookings, timeZone),
+    ].filter(Boolean);
+    if (warnings.length && !window.confirm(warnings.join('\n\n'))) return false;
+    void draft.save(bookingId, patch);
+    return true;
+  }}
+  {@const savedTime = mounted ? toLocalAppointment(getPlanningAppointment(booking)) : ''}
+  <div class="space-y-2 text-sm text-gray-700">
+    {#if pending?.saving}
+      <p role="status">Besuchsplanung wird gespeichert …</p>
+    {:else if pending}
+      <div class="space-x-2">
+        {#if pending.error}
+          <p role="alert">{pending.error}</p>
+          <button
+            type="button"
+            class="text-blue-700 underline"
+            disabled={!canEdit}
+            onclick={() => pending.patch && void draft.retry(booking, pending.patch, edit)}
+            >Erneut versuchen</button
+          >
+        {/if}
+        <button
+          type="button"
+          class="text-blue-700 underline"
+          onpointerdown={(event) => event.preventDefault()}
+          onclick={(event) => {
+            const input =
+              !appointmentEditor &&
+              event.currentTarget.closest('.space-y-2')?.querySelector('input');
+            if (input) {
+              input.value = savedTime;
+              input.setCustomValidity('');
+            }
+            draft.work.delete(bookingId);
+          }}
+        >
+          Gespeicherten Termin wiederherstellen
+        </button>
+      </div>
+    {/if}
+    <div class="grid gap-2 sm:grid-cols-2">
+      {#if appointmentEditor}
+        {@render appointmentEditor()}
+      {:else}
+        <div>
+          <label class="block">
+            <span class="mb-1 block font-medium">Besuchstermin</span>
+            <input
+              type="datetime-local"
+              step="60"
+              disabled={!canEdit || !mounted || !!pending?.saving || !!pending?.error}
+              class="block w-full min-w-0 rounded border-gray-300 text-sm"
+              value={pending?.patch?.assigned_time_slot_overwrite
+                ? toLocalAppointment(pending.patch.assigned_time_slot_overwrite)
+                : savedTime}
+              oninput={(event) => {
+                event.currentTarget.setCustomValidity('');
+                if (event.currentTarget.value === savedTime) draft.work.delete(bookingId);
+                else draft.work.set(bookingId, {});
+              }}
+              onchange={(event) => {
+                if (event.currentTarget.value === savedTime) return;
+                const time = editVisitTime(event.currentTarget);
+                if (!time) return;
+                if (!edit(booking, { assigned_time_slot_overwrite: time }, false)) {
+                  event.currentTarget.value = savedTime;
+                  draft.work.delete(bookingId);
+                }
+              }}
+            />
+          </label>
+          {#if confirmation?.assigned_time_slot_overwrite != null}
+            <button
+              type="button"
+              class="mt-1 ml-auto block text-blue-700 underline disabled:text-gray-500"
+              disabled={!canEdit || !!pending}
+              onclick={() => edit(booking, appointmentAssignmentPatch(booking, null), false)}
+            >
+              {confirmation.assigned_time_slot
+                ? 'Zeitslot-Zeit verwenden'
+                : 'Terminüberschreibung löschen'}
+            </button>
+          {/if}
+        </div>
+      {/if}
+      <label class="block">
+        <span class="mb-1 block font-medium">Team</span>
+        <select
+          disabled={!canEdit || teams === null || !!pending || !getPlanningAppointment(booking)}
+          class="block w-full min-w-0 rounded border-gray-300 text-sm"
+          value={team?.documentId ?? ''}
+          onchange={(event) => {
+            const teamId = event.currentTarget.value || null;
+            event.currentTarget.value = team?.documentId ?? '';
+            if (teamId !== (team?.documentId ?? null))
+              edit(booking, { assigned_team: teamId }, false);
+          }}
+        >
+          <option value="">{teams === null ? 'Teams nicht geladen' : 'Ohne Team'}</option>
+          {#if team && !teams?.some(({ documentId }) => documentId === team.documentId)}
+            <option value={team.documentId}>{team.name} · {team.date}</option>
+          {/if}
+          {#each [...(teams ?? [])].sort((a, b) => a.date.localeCompare(b.date) || compareTeamNames(a, b)) as option (option.documentId)}
+            <option value={option.documentId}>{option.name} · {option.date}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+  </div>
+{/snippet}
+
 {#snippet fieldActions(bookingId: string, field: keyof BookingCustomization)}
   {@const failed = failedFields.get(bookingId)?.[field]}
   {@const unfinished = inputs.get(bookingId)?.[field] !== undefined}
@@ -206,51 +596,84 @@
           <!-- Customization fields -->
           <div class="space-y-3">
             <!-- Time slot overwrite -->
-            <div>
-              <label
-                for={'overwrite-' + booking.documentId}
-                class="mb-1 block text-sm font-medium text-gray-700"
-              >
-                Termin überschreiben (optional)
-              </label>
-              <input
-                id={'overwrite-' + booking.documentId}
-                data-testid={'timeslot-overwrite-input-' + booking.documentId}
-                type="datetime-local"
-                step="60"
-                aria-describedby={overwriteHelperId}
-                disabled={!hasAssignedSlot ||
-                  !canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
-                value={inputs.get(booking.documentId)?.assigned_time_slot_overwrite ??
-                  localAppointmentValue(booking)}
-                oninput={(e) =>
-                  onInput(
-                    booking.documentId,
-                    'assigned_time_slot_overwrite',
-                    e.currentTarget.value,
-                  )}
-                onchange={(e) => completeCustomization(booking, e.currentTarget)}
-                onblur={(e) => completeCustomization(booking, e.currentTarget)}
-                aria-invalid={!!appointmentError(booking)}
-                class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
-              />
-              {@render fieldActions(booking.documentId, 'assigned_time_slot_overwrite')}
-              {#if appointmentError(booking)}
-                <p role="alert" class="mt-1 text-sm text-red-800">{appointmentError(booking)}</p>
-              {/if}
-              <p
-                id={overwriteHelperId}
-                data-testid="timeslot-overwrite-helper"
-                class="mt-1 text-xs text-gray-500"
-              >
-                {#if hasAssignedSlot}
-                  Ohne abweichenden Termin gilt der zugewiesene Zeitslot.
-                {:else}
-                  Bitte zuerst auf der Seite „Zeitslot-Zuweisung“ einen Zeitslot zuweisen. Erst
-                  danach kann der Termin hier überschrieben werden.
+            {#snippet appointmentEditor()}
+              <div>
+                <label
+                  for={'overwrite-' + booking.documentId}
+                  class="mb-1 block text-sm font-medium text-gray-700"
+                >
+                  {draft ? 'Besuchstermin' : 'Termin überschreiben (optional)'}
+                </label>
+                <input
+                  id={'overwrite-' + booking.documentId}
+                  data-testid={'timeslot-overwrite-input-' + booking.documentId}
+                  type="datetime-local"
+                  step="60"
+                  aria-describedby={overwriteHelperId}
+                  disabled={(!draft && !hasAssignedSlot) ||
+                    !canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
+                  value={inputs.get(booking.documentId)?.assigned_time_slot_overwrite ??
+                    localAppointmentValue(booking)}
+                  oninput={(e) =>
+                    onInput(
+                      booking.documentId,
+                      'assigned_time_slot_overwrite',
+                      e.currentTarget.value,
+                    )}
+                  onchange={(e) => completeCustomization(booking, e.currentTarget)}
+                  onblur={(e) => completeCustomization(booking, e.currentTarget)}
+                  aria-invalid={!!appointmentError(booking)}
+                  class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                />
+                {#if draft && booking.confirmation?.assigned_time_slot_overwrite != null}
+                  <button
+                    type="button"
+                    class="mt-1 ml-auto block text-blue-700 underline disabled:text-gray-500"
+                    disabled={!canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
+                    onclick={() =>
+                      onCustomizationChange(
+                        booking.documentId,
+                        'assigned_time_slot_overwrite',
+                        null,
+                      )}
+                    >{hasAssignedSlot
+                      ? 'Zeitslot-Zeit verwenden'
+                      : 'Terminüberschreibung löschen'}</button
+                  >
                 {/if}
-              </p>
-            </div>
+                {@render fieldActions(booking.documentId, 'assigned_time_slot_overwrite')}
+                {#if appointmentError(booking)}
+                  <p role="alert" class="mt-1 text-sm text-red-800">{appointmentError(booking)}</p>
+                {/if}
+                <p
+                  id={overwriteHelperId}
+                  data-testid="timeslot-overwrite-helper"
+                  class="mt-1 text-xs text-gray-500"
+                >
+                  {#if hasAssignedSlot}
+                    Ohne abweichenden Termin gilt der zugewiesene Zeitslot.
+                  {:else if !draft}
+                    Bitte zuerst auf der Seite „Zeitslot-Zuweisung“ einen Zeitslot zuweisen. Erst
+                    danach kann der Termin hier überschrieben werden.
+                  {/if}
+                </p>
+              </div>
+            {/snippet}
+            {#if draft}
+              {@render visitEditor(
+                booking,
+                draft,
+                draft.inventory(),
+                draft.canEdit() &&
+                  canEdit(booking.documentId, 'assigned_time_slot_overwrite') &&
+                  inputs.get(booking.documentId)?.assigned_time_slot_overwrite === undefined,
+                !!timeZone,
+                draft.bookings(),
+                appointmentEditor,
+              )}
+            {:else}
+              {@render appointmentEditor()}
+            {/if}
 
             <!-- Additional hint -->
             <div>

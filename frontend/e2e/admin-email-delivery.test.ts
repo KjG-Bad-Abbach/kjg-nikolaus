@@ -12,6 +12,7 @@ const linusId = 'admin-booking-linus';
 const zoeId = 'admin-booking-zoe';
 const sendPath = '/api/booking-confirmations/send-emails';
 const confirmationPath = '/api/booking-confirmations';
+const readyLabel = 'Termin und Team zugewiesen';
 const reconciliationExplanation =
   'Versandstatus bestätigt; daraus lässt sich kein bestimmter Zustellversuch ableiten.';
 
@@ -19,13 +20,15 @@ function deliveryScenario(): ReturnType<typeof createAdminScenario> {
   const scenario = createAdminScenario();
   scenario.config.time_zone = 'Asia/Tokyo';
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00.000Z';
+  const team = { id: 1101, documentId: 'delivery-team', name: 'Delivery team', date: '2030-12-06' };
+  scenario.teams.push(team);
   for (const [index, booking] of scenario.bookings.entries()) {
     if (booking.confirmation) continue;
     booking.confirmation = {
       id: 902 + index,
       documentId: `confirmation-${booking.documentId}`,
       assigned_time_slot: scenario.timeSlots[index - 1],
-      assigned_team: null,
+      assigned_team: team,
       confirmation_sent: false,
       assigned_time_slot_overwrite: null,
       additional_hint_text: null,
@@ -40,10 +43,10 @@ function bookingRow(page: Page, name: string): Locator {
   });
 }
 
-async function filterDelivery(page: Page, label: 'Versendet' | 'Bereit zum Senden'): Promise<void> {
+async function filterDelivery(page: Page, label: 'Versendet' | typeof readyLabel): Promise<void> {
   const delivery = page.getByRole('group', { name: 'Versandstatus' });
   await delivery.getByRole('checkbox', { name: label, exact: true }).check();
-  for (const other of ['Versendet', 'Bereit zum Senden', 'Nicht zugewiesen']) {
+  for (const other of ['Versendet', readyLabel, 'Termin ohne Team', 'Nicht zugewiesen']) {
     if (other !== label)
       await delivery.getByRole('checkbox', { name: other, exact: true }).uncheck();
   }
@@ -72,6 +75,7 @@ async function openCustomization(page: Page, names: string[]): Promise<void> {
   await page.goto('/admin/send-emails');
   // Recovery also exercises bookings that receive an assignment after this page loads.
   await page.getByRole('button', { name: 'Alle Filter zurücksetzen' }).click();
+  await page.getByRole('checkbox', { name: 'Termin ohne Team', exact: true }).check();
   await expect(page.getByTestId('booking-row')).toHaveCount(4);
   await page.clock.pauseAt(new Date('2030-11-16T18:01:00.000Z'));
   for (const name of names) await bookingRow(page, name).getByRole('checkbox').check();
@@ -347,7 +351,7 @@ test.describe('Admin confirmation delivery recovery', () => {
       ),
     ).toBe(true);
     await expectSentSelection(page, ['Ada Alpha', 'Grace Bravo']);
-    await filterDelivery(page, 'Bereit zum Senden');
+    await filterDelivery(page, readyLabel);
     await expect(page.getByTestId('booking-row')).toHaveCount(0);
     expect(navigations).toEqual([]);
     const afterSelection = await adminBackend({ action: 'snapshot' });
@@ -508,7 +512,7 @@ test.describe('Admin confirmation delivery recovery', () => {
     ]);
     expect(final.deliveries[2].customization.additional_hint_text).toBe('Reviewed saved hint');
     await expectSentSelection(page, ['Ada Alpha', 'Grace Bravo', 'Zoe Delta']);
-    await filterDelivery(page, 'Bereit zum Senden');
+    await filterDelivery(page, readyLabel);
     await expect(page.getByTestId('booking-row')).toHaveCount(1);
     await expect(bookingRow(page, 'Linus Charlie').getByRole('checkbox')).toBeEnabled();
     expect(sendBodies(await adminBackend({ action: 'snapshot' }))).toEqual(sendBodies(final));

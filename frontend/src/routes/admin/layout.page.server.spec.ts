@@ -114,11 +114,57 @@ describe('admin layout server load', () => {
       configError: null,
       user,
       logoutUnconfirmed: false,
+      visitInventory: { teams: [], slots: [] },
     });
     expect(vi.mocked(event.fetch).mock.calls[2][0]).toBe(
       `${origin}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone&fields[6]=registration_start`,
     );
   });
+
+  it.each(['teams', 'time-slots'] as const)(
+    'Load_SendEmailsWithFailed%sInventory_Expect_HealthyResourceAndBookingsRetained',
+    async (failedResource) => {
+      // Arrange
+      const event = request('private-jwt', [
+        json(user),
+        json(page([booking('first')])),
+        json({ data: configuration }),
+      ]);
+      event.url.pathname = '/admin/send-emails';
+      const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-05' };
+      const planningSlot = { ...slot, max_bookings: 2 };
+      const fetch = vi.mocked(event.fetch);
+      const fetchCommon = fetch.getMockImplementation()!;
+      fetch.mockImplementation(async (url, options) => {
+        switch (new URL(String(url)).pathname) {
+          case '/api/teams':
+            return failedResource === 'teams' ? json({}, 503) : json(page([team]));
+          case '/api/time-slots':
+            return failedResource === 'time-slots' ? json({}, 503) : json(page([planningSlot]));
+          default:
+            return fetchCommon(url, options);
+        }
+      });
+
+      // Act
+      const result = await load(event);
+
+      // Assert
+      expect(result).toMatchObject({
+        bookings: [{ documentId: 'first' }],
+        bookingsError: null,
+        config: businessConfig,
+        configError: null,
+        visitInventory: {
+          teams: failedResource === 'teams' ? null : [team],
+          slots:
+            failedResource === 'time-slots'
+              ? []
+              : [{ ...planningSlot, id: planningSlot.documentId }],
+        },
+      });
+    },
+  );
 
   it.each([undefined, ''])(
     'Load_UnconfiguredOrigin%s_Expect_RedirectWithoutRequest',
@@ -197,7 +243,7 @@ describe('admin layout server load', () => {
     const calls = vi
       .mocked(event.fetch)
       .mock.calls.filter(([url]) => new URL(String(url)).pathname !== '/api/time-slots');
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     for (const [url, options] of calls) {
       expect(String(url)).toContain(origin);
       expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer private-jwt');
@@ -464,7 +510,7 @@ describe('admin layout server load', () => {
     expect(result?.bookingsError).toBeNull();
     expect(result?.bookings).toHaveLength(2);
     const dataCalls = vi.mocked(event.fetch).mock.calls.slice(4);
-    expect(dataCalls).toHaveLength(3);
+    expect(dataCalls).toHaveLength(4);
     for (const [, options] of dataCalls) {
       expect(new Headers(options?.headers).get('Authorization')).toBe(`Bearer ${renewedJwt}`);
     }
@@ -519,6 +565,7 @@ describe('shared admin layout data', () => {
     expect(paths.filter((path) => path === '/api/users/me')).toHaveLength(1);
     expect(paths.filter((path) => path === '/api/bookings')).toHaveLength(1);
     expect(paths.filter((path) => path === '/api/config')).toHaveLength(1);
+    expect(paths.filter((path) => path === '/api/teams')).toHaveLength(2);
     expect(JSON.stringify([shared, overview, assignment, email])).not.toMatch(
       /private-jwt|private-config|api_token|internalApiBaseUrl/,
     );

@@ -38,26 +38,30 @@ function normalizeAppointmentTimestamp(value) {
 }
 
 function resolveAppointmentPatch(patch) {
-  if (patch.assigned_time_slot !== null) {
-    if (patch.assigned_team === null && patch.assigned_time_slot_overwrite !== undefined) {
-      throw new TypeError(
-        'Cannot remove the assigned team and edit the appointment override together. Submit these as separate edits.',
-      );
-    }
-    return patch;
-  }
-  if (patch.assigned_team !== undefined && patch.assigned_team !== null) {
-    throw new TypeError('Cannot clear the assigned slot and assign a team together.');
-  }
   if (
-    patch.assigned_time_slot_overwrite !== undefined &&
-    patch.assigned_time_slot_overwrite !== null
+    patch.assigned_time_slot === null &&
+    patch.assigned_time_slot_overwrite === null &&
+    (patch.assigned_team === undefined || patch.assigned_team === null)
   ) {
-    throw new TypeError(
-      'Cannot clear the assigned slot and set an appointment override together. Omit the override or set it to null when clearing the slot.',
-    );
+    return { ...patch, assigned_team: null };
   }
-  return { ...patch, assigned_team: null, assigned_time_slot_overwrite: null };
+  return patch;
+}
+
+function medianSlotDuration_ms(slots) {
+  const durations_ms = slots
+    .flatMap(({ start, end }) => {
+      if (!isAppointmentTimestamp(start) || !isAppointmentTimestamp(end)) return [];
+      const duration_ms = Date.parse(end) - Date.parse(start);
+      return Number.isSafeInteger(duration_ms) && duration_ms > 0 ? [duration_ms] : [];
+    })
+    .sort((a, b) => a - b);
+  if (!durations_ms.length) return null;
+  const middle = Math.floor(durations_ms.length / 2);
+  const upper_ms = durations_ms[middle];
+  if (durations_ms.length % 2 !== 0) return upper_ms;
+  const lower_ms = durations_ms[middle - 1];
+  return lower_ms + Math.round((upper_ms - lower_ms) / 2);
 }
 
 function formatAppointmentTimestamp(value, timeZone) {
@@ -84,4 +88,5 @@ exports.isAppointmentTimestamp = isAppointmentTimestamp;
 exports.isCalendarDate = isCalendarDate;
 exports.normalizeAppointmentTimestamp = normalizeAppointmentTimestamp;
 exports.resolveAppointmentPatch = resolveAppointmentPatch;
+exports.medianSlotDuration_ms = medianSlotDuration_ms;
 exports.formatAppointmentTimestamp = formatAppointmentTimestamp;

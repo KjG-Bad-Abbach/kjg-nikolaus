@@ -7,6 +7,7 @@ import {
   isStreetAddressComplete,
 } from '$lib/utils/stepNavigation';
 import type { AdminBooking } from '$lib/types/admin';
+import { hasPlannedVisit } from '$lib/utils/bookingPlanning';
 
 export interface BookingStatus {
   isContactFilled: boolean;
@@ -49,10 +50,7 @@ export function getBookingStatus(booking: AdminBooking, maxTimeSlots: number = 3
 }
 
 export function isReadyForConfirmation(booking: AdminBooking): boolean {
-  return (
-    booking.confirmation?.assigned_time_slot != null &&
-    booking.confirmation?.confirmation_sent !== true
-  );
+  return hasPlannedVisit(booking) && booking.confirmation?.confirmation_sent !== true;
 }
 
 /**

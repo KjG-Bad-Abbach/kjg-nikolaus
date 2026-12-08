@@ -168,10 +168,13 @@ test('overview inventory unavailable has a distinct German state and still allow
   const scenario = createAdminScenario();
   scenario.failures.push({ stage: 'time-slots', page: 2, outcome: 503, once: true });
   scenario.bookings[0].additional_notes = Array(30).fill('Please ring quietly').join('\n');
+  const team = { id: 1101, documentId: 'overview-team', name: 'Overview team', date: '2030-12-05' };
+  scenario.teams.push(team);
   scenario.bookings[1].confirmation = {
     ...scenario.bookings[0].confirmation!,
     id: 902,
     documentId: 'admin-confirmation-grace',
+    assigned_team: team,
     confirmation_sent: false,
   };
   await adminBackend({ action: 'reset', scenario });
@@ -229,7 +232,9 @@ test('overview inventory unavailable has a distinct German state and still allow
   await expect(dialog.getByTestId('confirmation-status')).toHaveText('Als gesendet markiert');
   const assignmentLink = dialog.getByRole('link', { name: 'Zur Zeitslot-Zuweisung' });
   await expect(assignmentLink).toHaveAttribute('href', '/admin/assign-slots');
-  await expect(dialog.locator('input, select, textarea, form')).toHaveCount(0);
+  await expect(dialog.getByLabel('Besuchstermin', { exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('combobox', { name: 'Team', exact: true })).toBeDisabled();
+  await expect(dialog.locator('form')).toHaveCount(0);
   await expect(panel).toHaveCSS('overflow-y', 'auto');
   expect(
     await panel.evaluate(
@@ -418,6 +423,8 @@ test('email table and stepper fill Step 1, pinned columns stay visible, and Step
   // Arrange
   const scenario = createAdminScenario();
   const booking = scenario.bookings[1];
+  const team = { id: 1101, documentId: 'layout-team', name: 'Layout team', date: '2030-12-05' };
+  scenario.teams.push(team);
   booking.contact_person.last_name = 'Schwarzenberger-Sonnenhausen-Hinteroberstein';
   const name = `${booking.contact_person.first_name} ${booking.contact_person.last_name}`;
   const hint = 'Ein längerer Hinweis für die Familie mit gut sichtbarem Text.';
@@ -425,6 +432,7 @@ test('email table and stepper fill Step 1, pinned columns stay visible, and Step
     ...scenario.bookings[0].confirmation!,
     documentId: 'confirmation-grace',
     id: 902,
+    assigned_team: team,
     confirmation_sent: false,
     additional_hint_text: hint,
   };
@@ -818,11 +826,15 @@ test('assigned incomplete booking recommends email with final deadline missing a
   const scenario = createAdminScenario();
   scenario.config.route_planning_deadline = '2000-01-01T00:00:00Z';
   scenario.config.final_deadline = '';
+  const team = { id: 501, documentId: 'team-a', name: 'Team A', date: '2030-12-05' };
+  scenario.teams.push(team);
   scenario.bookings[1].confirmation = {
     ...scenario.bookings[0].confirmation!,
     id: 902,
     documentId: 'admin-confirmation-grace',
-    assigned_time_slot: scenario.timeSlots[0],
+    assigned_time_slot: null,
+    assigned_time_slot_overwrite: scenario.timeSlots[0].start,
+    assigned_team: team,
     confirmation_sent: false,
   };
   await adminBackend({ action: 'reset', scenario });
@@ -830,7 +842,7 @@ test('assigned incomplete booking recommends email with final deadline missing a
   await loginAdmin(page);
   // Assert
   await expect(page.getByTestId('email-work-focus')).toHaveClass(/bg-blue-50/);
-  await expect(page.getByTestId('email-work-focus')).toContainText('1 Buchung mit Zeitslot');
+  await expect(page.getByTestId('email-work-focus')).toContainText('1 Buchung mit Termin und Team');
   await expect(page.getByTestId('booking-work-focus')).not.toContainText('Angaben vollständig');
   await expect(page.getByTestId('assignment-work-focus')).toContainText('Zeitslots zuweisen');
   await expect(page.getByTestId('final-deadline-card')).toContainText('Frist nicht verfügbar');

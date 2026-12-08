@@ -96,17 +96,23 @@ function assignmentHint(
     };
   }
   const work = getPlanningWork(bookings, getSavedSlotAssignments(bookings));
-  const messages = [
-    work.remaining.length > 0
-      ? `Zeitslots zuweisen: ${bookingCountLabel(work.remaining.length)} mit Wunschzeiten ohne Zuweisung.`
-      : 'Alle Buchungen mit Wunschzeiten zugewiesen.',
-  ];
+  const messages: string[] = [];
+  if (work.remaining.length > 0)
+    messages.push(
+      `Zeitslots zuweisen: ${bookingCountLabel(work.remaining.length)} mit Wunschzeiten ohne Zuweisung.`,
+    );
+  if (work.teamless.length > 0)
+    messages.push(
+      `Teams zuweisen: ${bookingCountLabel(work.teamless.length)} mit Termin ohne Team.`,
+    );
+  const hasRequiredWork = work.remaining.length > 0 || work.teamless.length > 0;
+  if (!hasRequiredWork) messages.push('Alle Buchungen mit Wunschzeiten zugewiesen.');
   if (work.optional.length > 0) {
     messages.push(
       `Ohne Wunschzeit (optional): ${bookingCountLabel(work.optional.length)}; davon unzugewiesen: ${work.optionalUnassignedCount}.`,
     );
   }
-  return { tone: work.remaining.length > 0 ? 'recommended' : 'complete', messages };
+  return { tone: hasRequiredWork ? 'recommended' : 'complete', messages };
 }
 
 function emailHint(bookings: AdminBooking[]): WorkHint {
@@ -114,14 +120,14 @@ function emailHint(bookings: AdminBooking[]): WorkHint {
   if (ready > 0) {
     return {
       tone: 'recommended',
-      messages: [`${bookingCountLabel(ready)} mit Zeitslot: Bestätigungen versenden.`],
+      messages: [`${bookingCountLabel(ready)} mit Termin und Team: Bestätigungen versenden.`],
     };
   }
   return bookings.every((booking) => booking.confirmation?.confirmation_sent === true)
     ? { tone: 'complete', messages: ['Alle Bestätigungen versendet'] }
     : {
         tone: 'neutral',
-        messages: ['Bestätigungen nach der Zeitslot-Zuweisung versenden.'],
+        messages: ['Bestätigungen nach der Termin- und Teamzuweisung versenden.'],
       };
 }
 

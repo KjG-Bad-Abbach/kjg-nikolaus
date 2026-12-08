@@ -3,6 +3,7 @@
   import AdminLayout from '../+layout.svelte';
   import EmailWizard from '$lib/components/admin/EmailWizard.svelte';
   import AssignmentPage from '../assign-slots/+page.svelte';
+  import OverviewPage from '../+page.svelte';
 
   let {
     data,
@@ -20,5 +21,7 @@
     <EmailWizard {...wizardProps} />
   {:else if assignmentProps !== null}
     <AssignmentPage {...assignmentProps} />
+  {:else}
+    <OverviewPage data={{ ...data, timeSlots: [], inventoryError: null }} />
   {/if}
 </AdminLayout>

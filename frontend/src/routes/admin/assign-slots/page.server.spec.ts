@@ -795,6 +795,7 @@ describe('assignment server action', () => {
           assigned_time_slot: assignedSlot,
           assigned_team: null,
           assigned_time_slot_overwrite: appointmentTimestamp,
+          assigned_visit_duration_ms: null,
           additional_hint_text: 'Retained hint',
           confirmationSent: false,
         },
@@ -844,6 +845,7 @@ describe('assignment server action', () => {
             assigned_time_slot: assignedSlot,
             assigned_team: team,
             assigned_time_slot_overwrite: appointmentTimestamp,
+            assigned_visit_duration_ms: null,
             additional_hint_text: 'Retained hint',
             confirmationSent: false,
           },
@@ -912,6 +914,7 @@ describe('assignment server action', () => {
     confirmationSent: boolean;
     assignedTeam: typeof team | null;
     savedOverride: string | null;
+    direct?: true;
   }[] = [
     {
       name: 'sent removal preserves override',
@@ -1006,13 +1009,106 @@ describe('assignment server action', () => {
       assignedTeam: null,
       savedOverride: null,
     },
+    ...[null, appointmentTimestamp].flatMap((override) =>
+      [undefined, slot.documentId].map((slotId) => ({
+        name: `team removal and explicit override ${override} with slot ${slotId}`,
+        fields: {
+          teamId: '',
+          ...(slotId === undefined ? {} : { timeSlotId: slotId }),
+          assigned_time_slot_overwrite: JSON.stringify(override),
+        },
+        patch: {
+          ...(slotId === undefined ? {} : { assigned_time_slot: slotId }),
+          assigned_team: null,
+          assigned_time_slot_overwrite: override,
+        },
+        confirmationSent: false,
+        assignedTeam: null,
+        savedOverride: override,
+        ...(slotId === undefined ? { direct: true as const } : {}),
+      })),
+    ),
+    {
+      name: 'explicit slot removal with a retained direct appointment',
+      fields: {
+        timeSlotId: '',
+        assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
+      },
+      patch: { assigned_time_slot: null, assigned_time_slot_overwrite: appointmentTimestamp },
+      confirmationSent: false,
+      assignedTeam: null,
+      savedOverride: appointmentTimestamp,
+      direct: true,
+    },
   ];
+
+  it.each([
+    ['persisted', 1_800_000, 1_800_000, true],
+    ['null', null, null, false],
+    ['absent', undefined, null, true],
+    ['zero', 0, undefined, false],
+    ['fractional', 0.5, undefined, true],
+    ['unsafe', Number.MAX_SAFE_INTEGER + 1, undefined, false],
+    ['string', '1800000', undefined, true],
+  ] as const)(
+    'SaveAssignment_Duration%s_Expect_ValidatedDurationAndAuthoritativeSentFlag',
+    async (_, duration_ms, expected_ms, sent) => {
+      // Arrange
+      const response = assignmentResponse(null, sent);
+      response.data.assigned_time_slot_overwrite = appointmentTimestamp;
+      const event = actionRequest(
+        'private-jwt',
+        [
+          Response.json(user),
+          Response.json({
+            data: { ...response.data, assigned_visit_duration_ms: duration_ms },
+          }),
+        ],
+        {
+          bookingId: assignmentFields.bookingId,
+          assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
+          expectedOwnerId: String(user.id),
+        },
+      );
+
+      // Act
+      const result = await assignmentPage.actions.saveAssignment(event);
+
+      // Assert
+      if (expected_ms === undefined) expect(result).toMatchObject({ status: 502 });
+      else
+        expect(result).toMatchObject({
+          assignment: { assigned_visit_duration_ms: expected_ms, confirmationSent: sent },
+        });
+    },
+  );
+
+  it.each(['saveAssignment', 'refreshAssignment'] as const)(
+    'Assignment_%sWithChangedAccount_Expect_NoBackendBookingAccess',
+    async (action) => {
+      // Arrange
+      const event = actionRequest('private-jwt', [Response.json(user)], {
+        ...assignmentFields,
+        expectedOwnerId: String(user.id + 1),
+      });
+
+      // Act
+      const result = await assignmentPage.actions[action](event);
+
+      // Assert
+      expect(result).toMatchObject({
+        status: 409,
+        data: { error: expect.stringContaining('Konto') },
+      });
+      expect(event.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each(conditionalAssignmentCases)(
     'SaveAssignment_($name)_Expect_OnlyExplicitIntentAndCompleteConditionalAcknowledgment',
-    async ({ fields, patch, confirmationSent, assignedTeam, savedOverride }) => {
+    async ({ fields, patch, confirmationSent, assignedTeam, savedOverride, direct }) => {
       // Arrange
-      const clearedSlot = patch.assigned_time_slot === null;
+      const clearedSlot = direct || patch.assigned_time_slot === null;
       const response = assignmentResponse(clearedSlot ? null : slot.documentId, confirmationSent);
       response.data.assigned_team = assignedTeam;
       response.data.assigned_time_slot_overwrite = savedOverride;
@@ -1030,6 +1126,7 @@ describe('assignment server action', () => {
           assigned_time_slot: clearedSlot ? null : assignedSlot,
           assigned_team: assignedTeam,
           assigned_time_slot_overwrite: savedOverride,
+          assigned_visit_duration_ms: null,
           additional_hint_text: 'Retained hint',
           confirmationSent,
         },
@@ -1069,6 +1166,7 @@ describe('assignment server action', () => {
           assigned_time_slot: timeSlotId ? assignedSlot : null,
           assigned_team: null,
           assigned_time_slot_overwrite: timeSlotId ? appointmentTimestamp : null,
+          assigned_visit_duration_ms: null,
           additional_hint_text: 'Retained hint',
           confirmationSent,
         },
@@ -1182,6 +1280,7 @@ describe('assignment server action', () => {
           assigned_time_slot: savedSlot === null ? null : assignedSlot,
           assigned_team: null,
           assigned_time_slot_overwrite: savedOverride,
+          assigned_visit_duration_ms: null,
           additional_hint_text: null,
           confirmationSent: false,
         },
@@ -1234,6 +1333,7 @@ describe('assignment server action', () => {
         assigned_time_slot: assignedSlot,
         assigned_team: null,
         assigned_time_slot_overwrite: appointmentTimestamp,
+        assigned_visit_duration_ms: null,
         additional_hint_text: 'Retained hint',
         confirmationSent: false,
       },
@@ -1296,17 +1396,6 @@ describe('assignment server action', () => {
       String(label),
       { ...assignmentFields, allow_capacity_override: value },
     ]),
-    ...['null', JSON.stringify(appointmentTimestamp)].flatMap((override) =>
-      [undefined, slot.documentId].map((timeSlotId): [string, Record<string, string>] => [
-        `team removal and explicit override ${override} with slot ${timeSlotId}`,
-        {
-          bookingId: assignmentFields.bookingId,
-          teamId: '',
-          ...(timeSlotId === undefined ? {} : { timeSlotId }),
-          assigned_time_slot_overwrite: override,
-        },
-      ]),
-    ),
     ...[
       ['file override', new Blob(['private-jwt'])],
       ['malformed override JSON', '{'],
@@ -1321,14 +1410,6 @@ describe('assignment server action', () => {
       String(label),
       { ...assignmentFields, assigned_time_slot_overwrite: value },
     ]),
-    [
-      'contradictory clear slot and override',
-      {
-        bookingId: assignmentFields.bookingId,
-        timeSlotId: '',
-        assigned_time_slot_overwrite: JSON.stringify(appointmentTimestamp),
-      },
-    ],
   ] satisfies [string, Record<string, string | Blob>][])(
     'SaveAssignment_%s_Expect_ValidationFailureWithoutWrite',
     async (_, fields) => {
@@ -1592,6 +1673,7 @@ describe('assignment refresh action', () => {
                 assigned_time_slot: assignedSlot,
                 assigned_team: assignedTeam,
                 assigned_time_slot_overwrite: appointmentTimestamp,
+                assigned_visit_duration_ms: null,
                 additional_hint_text: hint,
                 confirmationSent: !changedHint,
               },

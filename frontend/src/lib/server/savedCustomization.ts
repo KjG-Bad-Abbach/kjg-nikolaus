@@ -3,7 +3,7 @@ import {
   normalizeAppointmentTimestamp,
   resolveAppointmentPatch,
 } from '@kjg/booking-completion/appointment';
-import { normalizeTeam } from './adminBookingReads';
+import { normalizeTeam, readVisitDuration_ms } from './adminBookingReads';
 import { requirePositiveTimeSlotDuration } from '$lib/utils/timeSlotDuration';
 import type { BookingCustomization, SavedAssignment } from '$lib/stores/emailSelectionStore.svelte';
 import type { AssignmentPatch } from '$lib/types/admin';
@@ -49,6 +49,7 @@ export function savedCustomization(
     typeof saved.documentId !== 'string' ||
     !saved.documentId.trim() ||
     typeof saved.confirmation_sent !== 'boolean' ||
+    (assignedTeam !== null && assignedTimeSlot === null && assignedTimeSlotOverwrite === null) ||
     (saved.additional_hint_text !== null && typeof saved.additional_hint_text !== 'string') ||
     Object.entries(resolveAppointmentPatch(patch)).some(
       ([field, content]) => resolved[field] !== content,
@@ -64,5 +65,6 @@ export function savedCustomization(
     assigned_team: assignedTeam,
     assigned_time_slot_overwrite: assignedTimeSlotOverwrite,
     additional_hint_text: saved.additional_hint_text,
+    assigned_visit_duration_ms: readVisitDuration_ms(saved.assigned_visit_duration_ms),
   };
 }

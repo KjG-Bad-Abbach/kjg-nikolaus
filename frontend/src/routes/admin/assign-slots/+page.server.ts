@@ -51,6 +51,22 @@ function parseBookingId(form: FormData): string {
   return booking.trim();
 }
 
+function parseExpectedOwner(form: FormData): number | null {
+  const owner = form.get('expectedOwnerId');
+  if (owner === null) return null;
+  if (
+    typeof owner !== 'string' ||
+    !/^[1-9]\d*$/.test(owner) ||
+    !Number.isSafeInteger(Number(owner)) ||
+    form.getAll('expectedOwnerId').length !== 1
+  )
+    throw new Error('Invalid account');
+  return Number(owner);
+}
+
+const changedAccountError =
+  'Das Konto hat sich geändert. Lade diese Seite neu, bevor du die Zuweisung änderst.';
+
 function parseCapacityOverride(form: FormData): boolean | undefined {
   const value = form.get('allow_capacity_override');
   if (value === null) return undefined;
@@ -185,12 +201,18 @@ export const actions = {
     }
 
     let bookingId: string;
+    let expectedOwnerId: number | null;
     try {
-      bookingId = parseBookingId(await event.request.formData());
+      const form = await event.request.formData();
+      bookingId = parseBookingId(form);
+      expectedOwnerId = parseExpectedOwner(form);
     } catch {
       return fail(400, {
         error: 'Gib eine Buchung an, um die aktuelle Zuweisung zu prüfen.',
       });
+    }
+    if (expectedOwnerId !== null && expectedOwnerId !== authentication.user.id) {
+      return fail(409, { error: changedAccountError });
     }
 
     try {
@@ -228,10 +250,16 @@ export const actions = {
     }
 
     let payload: ReturnType<typeof parseAssignment>;
+    let expectedOwnerId: number | null;
     try {
-      payload = parseAssignment(await event.request.formData());
+      const form = await event.request.formData();
+      payload = parseAssignment(form);
+      expectedOwnerId = parseExpectedOwner(form);
     } catch {
       return fail(400, { error: inputError });
+    }
+    if (expectedOwnerId !== null && expectedOwnerId !== authentication.user.id) {
+      return fail(409, { error: changedAccountError });
     }
 
     try {

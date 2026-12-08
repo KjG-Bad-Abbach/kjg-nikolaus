@@ -84,6 +84,7 @@ function confirmationState(value: Booking["confirmation"]) {
       ? { documentId: team.documentId, name: team.name.trim(), date: team.date }
       : null,
     appointment: value?.assigned_time_slot_overwrite ?? null,
+    visitDuration_ms: value?.assigned_visit_duration_ms ?? null,
     hintType: value?.additional_hint_type ?? "text",
     hintText: value?.additional_hint_text ?? null,
     hintRich: value?.additional_hint_rich ?? null,
@@ -270,11 +271,39 @@ async function retainLegacyLinks(
   }
 }
 
+async function clearInapplicableVisitDuration(
+  strapi: Core.Strapi,
+  documentId: string,
+): Promise<boolean> {
+  const confirmations = strapi.db.query(confirmationUid);
+  const saved = await confirmations.findOne({
+    where: { documentId },
+    select: [
+      "id",
+      "assigned_time_slot_overwrite",
+      "assigned_visit_duration_ms",
+    ],
+    populate: ["assigned_time_slot"],
+  });
+  if (
+    saved?.assigned_visit_duration_ms == null ||
+    (!saved.assigned_time_slot && saved.assigned_time_slot_overwrite)
+  ) {
+    return false;
+  }
+  // Finalize under the existing lock before taking the audit snapshot.
+  await confirmations.update({
+    where: { id: saved.id },
+    data: { assigned_visit_duration_ms: null },
+  });
+  return true;
+}
+
 export function registerBookingHistory(strapi: Core.Strapi): void {
   // Content Manager runs bulk deletes concurrently within one transaction. Sequence
   // their observations so each document mutation is compared to its immediate predecessor.
   const pending = new WeakMap<object, Promise<unknown>>();
-  strapi.documents.use(async ({ uid, action, params }, next) => {
+  strapi.documents.use(async ({ uid, action, params, contentType }, next) => {
     if (
       !tracked.some((type) => type === uid) ||
       !["create", "clone", "update", "delete"].includes(action) ||
@@ -287,10 +316,24 @@ export function registerBookingHistory(strapi: Core.Strapi): void {
       const operation = (async () => {
         await previous;
         await lockPlanningConfig(strapi, trx);
-        const { documentId, data } = params as {
+        const write = params as {
           documentId?: string;
           data?: Record<string, unknown>;
         };
+        const { documentId } = write;
+        const scoped = historyChange(strapi).getStore();
+        const nativeConfirmationWrite =
+          type === confirmationUid &&
+          scoped?.uid !== confirmationUid &&
+          "assigned_visit_duration_ms" in contentType.attributes;
+        if (nativeConfirmationWrite && action === "clone") {
+          // A clone is not the visit for which the source duration was measured.
+          write.data = { ...write.data, assigned_visit_duration_ms: null };
+        } else if (nativeConfirmationWrite && write.data) {
+          const { assigned_visit_duration_ms, ...data } = write.data;
+          write.data = data;
+        }
+        const { data } = write;
         const candidates = submittedLinks(type, data);
         if (documentId && action !== "clone")
           candidates.push(linkedBookings(type, documentId));
@@ -301,7 +344,20 @@ export function registerBookingHistory(strapi: Core.Strapi): void {
         const saved = result as {
           documentId?: string;
           entries?: { documentId: string }[];
+          assigned_visit_duration_ms?: number | null;
         } | null;
+        if (
+          nativeConfirmationWrite &&
+          action === "update" &&
+          saved?.documentId &&
+          data &&
+          ("assigned_time_slot" in data ||
+            "assigned_time_slot_overwrite" in data) &&
+          (await clearInapplicableVisitDuration(strapi, saved.documentId)) &&
+          "assigned_visit_duration_ms" in saved
+        ) {
+          saved.assigned_visit_duration_ms = null;
+        }
         const savedIds =
           saved?.entries?.map(({ documentId }) => documentId) ??
           (saved?.documentId ? [saved.documentId] : []);
@@ -314,7 +370,6 @@ export function registerBookingHistory(strapi: Core.Strapi): void {
         const beforeById = new Map(
           before.map((booking) => [booking.documentId, booking]),
         );
-        const scoped = historyChange(strapi).getStore();
         const change =
           type === bookingUid
             ? ordinaryBookingChange(scoped?.uid === type ? scoped.change : data)

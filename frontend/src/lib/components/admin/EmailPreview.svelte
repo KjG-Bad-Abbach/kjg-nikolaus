@@ -53,19 +53,25 @@
       ? customization.assigned_time_slot_overwrite
       : selectedBookingForPreview?.confirmation?.assigned_time_slot_overwrite,
   );
+  const isDirectVisit = $derived(
+    !selectedBookingForPreview?.confirmation?.assigned_time_slot &&
+      isAppointmentTimestamp(slotOverwrite),
+  );
   const additionalHint = $derived(
     customization?.additional_hint_text ??
       selectedBookingForPreview?.confirmation?.additional_hint_text,
   );
   let refreshCount = $state(0);
   let previewRequest = $derived(
-    selectedBookingForPreview && {
-      booking: selectedBookingForPreview,
-      customization,
-      slotOverwrite,
-      timeZone: mailTimeZone,
-      refreshCount,
-    },
+    selectedBookingForPreview
+      ? {
+          booking: selectedBookingForPreview,
+          customization,
+          slotOverwrite,
+          timeZone: mailTimeZone,
+          refreshCount,
+        }
+      : null,
   );
   let preview = $state.raw<
     | (EmailPreviewContent & {
@@ -90,7 +96,7 @@
 
     let active = true;
     const controller = new AbortController();
-    async function requestPreview(): Promise<void> {
+    async function requestPreview(request: NonNullable<typeof previewRequest>): Promise<void> {
       try {
         if (request.slotOverwrite != null && !isAppointmentTimestamp(request.slotOverwrite))
           throw new Error(
@@ -120,7 +126,7 @@
         isLoading = false;
       }
     }
-    void requestPreview();
+    void requestPreview(request);
     return () => {
       active = false;
       controller.abort();
@@ -239,9 +245,14 @@
           {selectedBookingForPreview.contact_person.email}
         </div>
         <div>
-          <strong>Zeitslot:</strong>
-          {#if browserTimeZone}
-            {formatTimeSlot(selectedBookingForPreview, browserTimeZone)}
+          {#if isDirectVisit}
+            <strong>Direkt geplanter Besuch:</strong>
+            {browserTimeZone && slotOverwrite
+              ? formatAdminDateTime(slotOverwrite, browserTimeZone)
+              : ''}
+          {:else}
+            <strong>Zeitslot:</strong>
+            {browserTimeZone ? formatTimeSlot(selectedBookingForPreview, browserTimeZone) : ''}
           {/if}
         </div>
         {#if selectedBookingForPreview.children && selectedBookingForPreview.children.length > 0}
@@ -250,7 +261,7 @@
             {selectedBookingForPreview.children.map((c) => c.name).join(', ')}
           </div>
         {/if}
-        {#if slotOverwrite != null && displayedPreview && browserTimeZone}
+        {#if !isDirectVisit && slotOverwrite != null && displayedPreview && browserTimeZone}
           <div
             class="mt-2 rounded bg-amber-100 p-2 text-amber-700"
             data-testid="email-preview-slot-warning"

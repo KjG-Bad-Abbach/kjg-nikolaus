@@ -49,6 +49,7 @@ const bookings: AdminBooking[] = ['a', 'b'].map((id) => ({
   confirmation: {
     id: `confirmation-${id}`,
     assigned_time_slot: slot,
+    assigned_team: { documentId: `team-${id}`, name: `Team ${id}`, date: '2026-12-06' },
     confirmation_sent: false,
   },
 }));
@@ -92,6 +93,12 @@ const filterBookings: AdminBooking[] = [
 
 function recipientCheckboxes(): Locator {
   return page.getByRole('checkbox', { name: /^Auswählen:/ });
+}
+
+function teamlessFilter(): Locator {
+  return page
+    .getByRole('group', { name: 'Versandstatus' })
+    .getByRole('checkbox', { name: 'Termin ohne Team', exact: true });
 }
 
 function recipientRow(booking: AdminBooking): Locator {
@@ -287,7 +294,9 @@ describe('customization autosave action integration', () => {
       ...resolved,
       timeZone: 'Europe/Berlin',
     });
-    const [target, other] = bookings;
+    const current = structuredClone(data);
+    for (const booking of current.bookings) booking.confirmation!.assigned_team = null;
+    const [target, other] = current.bookings;
     const changedSlot = {
       documentId: 'slot-changed',
       start: '2026-12-08T18:00:00Z',
@@ -335,12 +344,15 @@ describe('customization autosave action integration', () => {
       customizationRequest(other.documentId, otherPatch),
       customizationRequest(target.documentId, hintPatch),
     ];
-    render(SendEmailsPage, { data: structuredClone(data) });
+    render(SendEmailsPage, { data: current });
     await expect
       .element(page.getByRole('heading', { name: 'Schritt 1: Buchungen auswählen' }))
       .toBeVisible();
+    const selectAll = page.getByRole('button', { name: 'Alle sichtbaren auswählen' });
+    await expect.element(selectAll).toBeDisabled();
     expect(fetch).not.toHaveBeenCalled();
-    await page.getByRole('button', { name: 'Alle sichtbaren auswählen' }).click();
+    await teamlessFilter().click();
+    await selectAll.click();
     const next = page.getByRole('button', { name: 'Weiter', exact: true });
     await next.click();
     const overwrite = page.getByTestId(`timeslot-overwrite-input-${target.documentId}`);
@@ -682,6 +694,7 @@ describe('customization autosave action integration', () => {
         toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
       });
       const current = structuredClone(data);
+      current.bookings[0].confirmation!.assigned_team = null;
       current.bookings[0].confirmation!.additional_hint_text = 'Saved hint';
       current.bookings[0].confirmation!.assigned_time_slot_overwrite = new Date(
         2026,
@@ -714,7 +727,8 @@ describe('customization autosave action integration', () => {
         url === '?/saveCustomization' ? save(url, options) : Promise.resolve(previewed()),
       );
       render(SendEmailsPage, { data: current });
-      await recipientCheckboxes().first().click();
+      await teamlessFilter().click();
+      await recipientRow(current.bookings[0]).getByRole('checkbox').click();
       const next = page.getByRole('button', { name: 'Weiter', exact: true });
       await next.click();
       const hint = page.getByTestId('additional-hint-textarea-booking-a');
@@ -975,7 +989,9 @@ describe('send emails search and status characterization', () => {
     const props = vi.mocked(EmailWizard).mock.calls.at(-1)![1];
     const delivery = page.getByRole('group', { name: 'Versandstatus' });
     await delivery.getByRole('checkbox', { name: 'Versendet', exact: true }).click();
-    await delivery.getByRole('checkbox', { name: 'Bereit zum Senden', exact: true }).click();
+    await delivery
+      .getByRole('checkbox', { name: 'Termin und Team zugewiesen', exact: true })
+      .click();
     // Act
     props.allBookings = props.allBookings.map((booking) => ({
       ...booking,
@@ -994,13 +1010,13 @@ describe('send emails search and status characterization', () => {
 
   it.each([
     [null, 'Name', '', ['a Family', 'Robin Sent', 'Sam Pending']],
-    ['Bereit zum Senden', 'Name', '', ['a Family']],
+    ['Termin und Team zugewiesen', 'Name', '', ['a Family']],
     ['Versendet', 'Name', '', ['Robin Sent']],
     ['Nicht zugewiesen', 'Name', '', ['Sam Pending']],
     [null, 'Name', 'ROBIN', ['Robin Sent']],
     [null, 'Name', 'PENDING', ['Sam Pending']],
     [null, 'E-Mail', 'A@EXAMPLE.COM', ['a Family']],
-    ['Bereit zum Senden', 'E-Mail', 'sent@example.com', []],
+    ['Termin und Team zugewiesen', 'E-Mail', 'sent@example.com', []],
     [null, 'Name', 'no matching booking', []],
   ])(
     'SendEmailsPage_%sFilterAnd%sSearch%s_Expect_MatchingBookingsAndCount',
@@ -1014,8 +1030,8 @@ describe('send emails search and status characterization', () => {
       if (status) {
         const delivery = page.getByRole('group', { name: 'Versandstatus' });
         for (const choice of delivery.getByRole('checkbox').all()) {
-          if (choice.element().closest('label')?.textContent?.trim() !== status)
-            await choice.click();
+          const desired = choice.element().closest('label')?.textContent?.trim() === status;
+          if ((choice.element() as HTMLInputElement).checked !== desired) await choice.click();
         }
       }
       await page.getByRole('searchbox', { name: `Nach ${column} suchen` }).fill(search);

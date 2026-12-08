@@ -343,6 +343,40 @@ describe('EmailPreview.svelte', () => {
     },
   );
 
+  it('EmailPreview_SavedDirectVisit_Expect_CanonicalContentWithoutSlotOverwriteWarning', async () => {
+    // Arrange
+    const booking = {
+      ...mockBookings[0],
+      confirmation: {
+        ...mockBookings[0].confirmation!,
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: overrideTimestamp,
+      },
+    };
+    const content = {
+      subject: 'Bestätigung für den Nikolausbesuch',
+      html: backendHtmlFixture('<p>Wir besuchen euch um 19:30 Uhr.</p>'),
+      text: 'Wir besuchen euch um 19:30 Uhr.',
+    };
+    const preview = vi.fn<PreviewEmail>().mockResolvedValue(content);
+
+    // Act
+    renderPreview([booking], preview);
+
+    // Assert
+    await expectContent(content);
+    expect(preview).toHaveBeenCalledWith(
+      booking.documentId,
+      undefined,
+      expect.any(String),
+      expect.any(AbortSignal),
+    );
+    await expect
+      .element(page.getByTestId('email-preview-details'))
+      .toHaveTextContent('Direkt geplanter Besuch:');
+    await expect.element(page.getByTestId('email-preview-slot-warning')).not.toBeInTheDocument();
+  });
+
   it.each<{
     scenario: string;
     customization: BookingCustomization;

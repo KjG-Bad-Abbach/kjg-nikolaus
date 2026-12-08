@@ -12,6 +12,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const confirmationUid = 'api::booking-confirmation.booking-confirmation';
 const integrationTimeout_ms = 60000;
 
+function legacyConfirmationSchema(contents: string): string {
+  const schema = JSON.parse(contents);
+  schema.attributes.assigned_time_slot_overwrite.type = 'string';
+  delete schema.attributes.assigned_visit_duration_ms;
+  return JSON.stringify(schema);
+}
+
 async function legacyFixture(): Promise<{
   fixture: Awaited<ReturnType<typeof createDisposableStrapi>>;
   restoreSchema(): Promise<void>;
@@ -22,9 +29,7 @@ async function legacyFixture(): Promise<{
     'src/api/booking-confirmation/content-types/booking-confirmation/schema.json'
   );
   const contents = await readFile(schemaPath, 'utf8');
-  const schema = JSON.parse(contents);
-  schema.attributes.assigned_time_slot_overwrite.type = 'string';
-  await writeFile(schemaPath, JSON.stringify(schema));
+  await writeFile(schemaPath, legacyConfirmationSchema(contents));
   const migrationsPath = path.join(fixture.directory, 'database/migrations');
   await rm(migrationsPath, { recursive: true, force: true });
   return {
@@ -98,9 +103,11 @@ describe('Appointment schema transition', () => {
         for (const confirmation of expected.confirmations) {
           confirmation.assigned_time_slot_overwrite =
             confirmation.id === confirmations[3].id ? '2026-12-06T18:30:00.123Z' : null;
+          confirmation.assigned_visit_duration_ms = null;
         }
         for (const booking of expected.bookings) {
           booking.confirmation.assigned_time_slot_overwrite = null;
+          booking.confirmation.assigned_visit_duration_ms = null;
         }
         await fixture.stop();
         await restoreSchema();
@@ -168,9 +175,7 @@ describe('Appointment schema transition', () => {
           fixture.directory,
           'src/api/booking-confirmation/content-types/booking-confirmation/schema.json'
         );
-        const schema = JSON.parse(await readFile(schemaPath, 'utf8'));
-        schema.attributes.assigned_time_slot_overwrite.type = 'string';
-        await writeFile(schemaPath, JSON.stringify(schema));
+        await writeFile(schemaPath, legacyConfirmationSchema(await readFile(schemaPath, 'utf8')));
         await rm(path.join(fixture.directory, 'database/migrations'), { recursive: true });
         const recovered = await fixture.load();
         expect(await readRecords(recovered)).toEqual(original);

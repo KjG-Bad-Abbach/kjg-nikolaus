@@ -466,6 +466,14 @@ export interface ApiBookingConfirmationBookingConfirmation
       'api::time-slot.time-slot'
     >;
     assigned_time_slot_overwrite: Schema.Attribute.DateTime;
+    assigned_visit_duration_ms: Schema.Attribute.Float &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 9007199254740991;
+          min: 1;
+        },
+        number
+      >;
     booking: Schema.Attribute.Relation<'oneToOne', 'api::booking.booking'>;
     confirmation_sent: Schema.Attribute.Boolean &
       Schema.Attribute.Required &

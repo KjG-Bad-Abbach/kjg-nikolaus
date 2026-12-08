@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useVisitDrafts } from '$lib/components/admin/EmailCustomizer.svelte';
   import { resolve } from '$app/paths';
   import { onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
@@ -24,6 +25,10 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
+  const visitDrafts = useVisitDrafts();
+  const bookings = $derived(
+    data.bookings.map((booking) => visitDrafts?.acknowledged(booking) ?? booking),
+  );
 
   let filters = $state(createBookingFilters());
   let sortOrder = $state.raw(createBookingSortOrder());
@@ -106,7 +111,7 @@
   }
 
   const clock = useAdminDeadlineClock();
-  const focus = $derived(getAdminWorkFocus(data, clock.timestamp_ms));
+  const focus = $derived(getAdminWorkFocus({ ...data, bookings }, clock.timestamp_ms));
 
   // SSR cannot know the browser's zone; wait for mounting instead of guessing.
   let timeZone = $state<string | null>(null);
@@ -272,7 +277,7 @@
         <!-- Booking Table -->
         <!-- Determine max_time_slots from config -->
         <BookingTable
-          bookings={data.bookings}
+          {bookings}
           bind:filters
           {searches}
           bind:sortOrder
@@ -289,7 +294,7 @@
 
 <BookingTableDetailsDialog
   bind:this={detailsDialog}
-  bookings={data.bookings}
+  {bookings}
   fallbackHeading={bookingsHeading}
   publicBookingBaseUrl={data.config?.external_frontend_url ?? null}
   showConfirmationLink

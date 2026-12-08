@@ -40,18 +40,29 @@ const completeBooking: AdminBooking = {
   present_location: 'Hallway',
   children: [{ name: 'Child', identification_trait: 'Red shirt', speech: 'Hello' }],
 };
+const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-05' };
 
 describe('email delivery filters', () => {
   const ready = {
     id: 'confirmation',
     assigned_time_slot: completeBooking.time_slots![0],
+    assigned_team: team,
     confirmation_sent: false,
   };
   const unassigned = { id: 'confirmation', confirmation_sent: false };
+  const direct = {
+    ...ready,
+    assigned_time_slot: null,
+    assigned_time_slot_overwrite: completeBooking.time_slots![0].start,
+  };
   const cases: [string, AdminBooking['confirmation'], EmailDelivery][] = [
     ['NoConfirmation', undefined, 'unassigned'],
     ['NoSlot', unassigned, 'unassigned'],
     ['AssignedUnsent', ready, 'ready'],
+    ['DirectVisit', direct, 'ready'],
+    ['TeamlessSlot', { ...ready, assigned_team: null }, 'teamless'],
+    ['TeamlessDirectVisit', { ...direct, assigned_team: null }, 'teamless'],
+    ['InvalidOverride', { ...ready, assigned_time_slot_overwrite: 'after sunset' }, 'unassigned'],
     ['AssignedSent', { ...ready, confirmation_sent: true }, 'sent'],
     ['UnassignedSent', { ...unassigned, confirmation_sent: true }, 'sent'],
   ];
@@ -96,6 +107,9 @@ describe('email delivery filters', () => {
 
       // Assert
       expect(matchingEmailChoices).toEqual([[], [status], EMAIL_DELIVERY_CHOICES]);
+      expect(matchesBookingFilters(booking, columns, filters, searches, ['ready'])).toBe(
+        status === 'ready',
+      );
       expect(matchesOverview).toBe(status !== 'sent');
       expect(matchesWrongSearch).toBe(false);
     },
@@ -482,6 +496,7 @@ describe('matchesBookingFilters', () => {
     confirmation: {
       id: 'confirmation',
       assigned_time_slot: completeBooking.time_slots![0],
+      assigned_team: team,
       confirmation_sent: false,
     },
   };

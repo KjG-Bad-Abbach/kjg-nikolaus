@@ -238,6 +238,14 @@ describe('admin authentication routes', () => {
         bearer: accessToken,
         result: { data: { time_zone: 'Europe/Berlin', max_time_slots: 2 } },
       },
+      {
+        path: '/api/teams?sort=documentId%3Aasc&pagination%5Bpage%5D=1&pagination%5BpageSize%5D=100',
+        bearer: accessToken,
+        result: {
+          data: [],
+          meta: { pagination: { page: 1, pageSize: 100, pageCount: 0, total: 0 } },
+        },
+      },
     );
     // Act
     const result = await layout(request as Parameters<typeof layout>[0]);
@@ -254,6 +262,7 @@ describe('admin authentication routes', () => {
         usesDefaultTemplates: true,
       },
       configError: null,
+      visitInventory: { teams: [], slots: [] },
     });
     expect(JSON.stringify(result)).not.toMatch(/private|signature|jwt|refreshToken/);
   });

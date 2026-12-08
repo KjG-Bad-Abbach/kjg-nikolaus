@@ -48,10 +48,14 @@
     compareTeamNames,
     formatBookingAddress,
     formatPlanningAppointment,
+    formatPlanningInterval,
+    getPlanningInterval,
     getPlanningWork,
+    getSavedSlotAssignments,
     getSavedTeamRoutes,
     getTeamRouteCounts,
     isPreferredSlot,
+    incompletePlanningConflictCheck,
     teamDayWarning,
   } from '$lib/utils/bookingPlanning';
   import TimeSlotCell from './TimeSlotCell.svelte';
@@ -123,7 +127,7 @@
   let activeBookingId = $state<string | null>(null);
   let planningGrid: HTMLDivElement;
   let optionalSection = $state<HTMLDetailsElement>();
-  const work = $derived(getPlanningWork(bookings, assignments));
+  const work = $derived(getPlanningWork(bookings, getSavedSlotAssignments(bookings)));
   const pendingConfirmations = $derived(bookings.filter(isReadyForConfirmation));
   const teamRoutes = $derived(getSavedTeamRoutes(bookings));
   const teamCounts = $derived(getTeamRouteCounts(teamRoutes));
@@ -155,12 +159,12 @@
     restoreControlFocus(origin.control, () =>
       origin.control.isConnected && !origin.control.disabled
         ? origin.control
-        : (origin.row.isConnected
+        : ((origin.row.isConnected
             ? origin.row
             : revealBooking(origin.bookingId, null)
-          ).querySelector<HTMLElement>(
+          )?.querySelector<HTMLElement>(
             'input:not(:disabled), select:not(:disabled), button:not(:disabled)',
-          ),
+          ) ?? null),
     );
   });
 
@@ -240,10 +244,22 @@
   function revealBooking(
     bookingId: string,
     workGroup: 'remaining' | 'teamless' | null,
-  ): HTMLElement {
+  ): HTMLElement | null {
+    const escapedId = CSS.escape(bookingId);
     const row = planningGrid.querySelector<HTMLElement>(
-      `${workGroup ? `[data-work-group="${workGroup}"] ` : ''}[data-booking-id="${CSS.escape(bookingId)}"]`,
-    )!;
+      `${workGroup ? `[data-work-group="${workGroup}"] ` : ''}[data-booking-id="${escapedId}"]`,
+    );
+    if (!row) {
+      if (workGroup) return null;
+      const visit = planningGrid.querySelector<HTMLElement>(
+        `[data-route-booking-id="${escapedId}"]`,
+      );
+      const route = visit?.closest('details');
+      if (!route) return null;
+      route.open = true;
+      visit?.scrollIntoView({ block: 'center' });
+      return visit?.querySelector('button') ?? null;
+    }
     if (optionalSection?.contains(row) && !optionalSection.open) revealOptional();
     row.scrollIntoView({ block: 'center' });
     return row;
@@ -498,7 +514,7 @@
         type="button"
         class="rounded border border-gray-300 px-3 py-2 text-left disabled:text-gray-500"
         disabled={work.remaining.length === 0}
-        onclick={() => revealBooking(work.remaining[0].documentId, 'remaining').focus()}
+        onclick={() => revealBooking(work.remaining[0].documentId, 'remaining')?.focus()}
       >
         {`Noch mit Wunschzeit zuzuweisen: ${work.remaining.length} · Erste anzeigen`}
       </button>
@@ -506,7 +522,7 @@
         type="button"
         class="rounded border border-gray-300 px-3 py-2 text-left disabled:text-gray-500"
         disabled={work.teamless.length === 0}
-        onclick={() => revealBooking(work.teamless[0].documentId, 'teamless').focus()}
+        onclick={() => revealBooking(work.teamless[0].documentId, 'teamless')?.focus()}
       >
         {`Mit Wunschzeit ohne Team: ${work.teamless.length} · Erste anzeigen`}
       </button>
@@ -522,7 +538,7 @@
         type="button"
         class="rounded border border-gray-300 px-3 py-2 text-left disabled:text-gray-500"
         disabled={work.flagged.length === 0}
-        onclick={() => revealBooking(work.flagged[0].documentId, null).focus()}
+        onclick={() => revealBooking(work.flagged[0].documentId, null)?.focus()}
       >
         {`Auffällige Zuweisungen: ${work.flagged.length} · Erste anzeigen`}
       </button>
@@ -530,7 +546,7 @@
         type="button"
         class="rounded border border-gray-300 px-3 py-2 text-left disabled:text-gray-500"
         disabled={pendingConfirmations.length === 0}
-        onclick={() => revealBooking(pendingConfirmations[0].documentId, null).focus()}
+        onclick={() => revealBooking(pendingConfirmations[0].documentId, null)?.focus()}
       >
         {`Bestätigung ausstehend: ${pendingConfirmations.length} · Erste anzeigen`}
       </button>
@@ -610,6 +626,7 @@
                   </summary>
                   <ol class="mt-2 space-y-3">
                     {#each visits as booking (booking.documentId)}
+                      {@const interval = getPlanningInterval(booking)}
                       <li
                         class="text-sm"
                         data-testid="team-route-visit"
@@ -624,8 +641,15 @@
                               .join(', ')}
                           </p>
                         {/if}
+                        {#if work.incompleteConflictChecks.has(booking.documentId)}
+                          <p class="text-xs font-medium text-amber-800">
+                            {incompletePlanningConflictCheck}
+                          </p>
+                        {/if}
                         <p data-testid="route-appointment">
-                          {formatPlanningAppointment(booking, timeZone)}
+                          {interval
+                            ? formatPlanningInterval(interval, timeZone)
+                            : formatPlanningAppointment(booking, timeZone)}
                         </p>
                         {#if teamDayWarning(booking)}
                           <p class="text-xs font-medium text-amber-800">
@@ -691,7 +715,7 @@
 
   {#if timeZone !== null}
     {@render workGroup('remaining', 'Ohne zugewiesenen Zeitslot', work.remaining)}
-    {@render workGroup('teamless', 'Mit Zeitslot, ohne Team', work.teamless)}
+    {@render workGroup('teamless', 'Mit Termin, ohne Team', work.teamless)}
   {/if}
 
   {#if timeZone !== null && work.optional.length > 0}

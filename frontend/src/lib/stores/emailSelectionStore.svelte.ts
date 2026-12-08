@@ -1,7 +1,7 @@
 import { getContext, setContext } from 'svelte';
 import { get, writable, type Readable } from 'svelte/store';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import type { DailyTeam, TimeSlot } from '$lib/types/admin';
+import type { BookingConfirmation, DailyTeam, TimeSlot } from '$lib/types/admin';
 
 export interface BookingCustomization {
   assigned_time_slot_overwrite?: string | null;
@@ -19,6 +19,20 @@ export interface SavedCustomization {
 export interface SavedAssignment extends SavedCustomization {
   assigned_time_slot: Pick<TimeSlot, 'documentId' | 'start' | 'end'> | null;
   assigned_team: DailyTeam | null;
+  assigned_visit_duration_ms?: number | null;
+}
+
+export function assignmentConfirmation(saved: SavedAssignment): BookingConfirmation {
+  return {
+    id: saved.documentId,
+    documentId: saved.documentId,
+    confirmation_sent: saved.confirmationSent,
+    assigned_time_slot: saved.assigned_time_slot,
+    assigned_team: saved.assigned_team,
+    assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
+    assigned_visit_duration_ms: saved.assigned_visit_duration_ms ?? null,
+    additional_hint_text: saved.additional_hint_text,
+  };
 }
 
 export interface EmailSendResult {

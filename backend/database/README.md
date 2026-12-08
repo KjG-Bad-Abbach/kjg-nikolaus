@@ -14,20 +14,28 @@ Keep history serialization in the [booking history writer](../src/utils/bookingH
 ## Appointment overrides are nullable datetimes
 
 `booking-confirmation.assigned_time_slot_overwrite` stores an optional appointment instant.
-Protected writes accept a timestamp with an explicit UTC offset or `null` to clear it.
-Explicit slot unassignment clears its team and override in the existing config-locked assignment transaction.
-Slot or team relation changes without an explicit appointment preserve the effective instant when the current persisted sent flag is true, materializing an override when a changed slot requires it.
-When that flag is false, relation changes clear the old override and follow the resulting slot start.
-Team-only removal retains the slot and uses that same current flag for override cleanup.
-Unchanged relations do not reset appointments, and loading or restarting does not repair valid slotless overrides.
-Changed slot/override/hint values reset sent status; internal team-only changes are audited without resetting it.
-See the [API contract](../API-DOCUMENTATION.md) for timestamp syntax, explicit-intent rejection, team/slot requirements and timezone ownership.
+Without an assigned slot, the timestamp is the direct visit's appointment.
+A direct visit can have a team and stores its planning duration separately from the appointment.
+Loading or restarting does not rewrite valid direct appointments.
+See the [API contract](../API-DOCUMENTATION.md#create-and-update-share-one-mutation-boundary) for timestamp syntax, assignment and sent-status rules.
 
 The [startup migration](migrations/2026.11.27T00.00.00.appointment-timestamps.js) runs before Strapi's automatic schema synchronization, not during application bootstrap.
 It validates existing rows before updating any override, maps missing/empty values to `NULL`, and normalizes valid instants to UTC before the column conversion.
 Unexpected nonempty text aborts startup with the table, numeric ID and document ID.
 Repair that record with an explicit timestamp or `NULL`, then restart; the migration does not guess an appointment from prose.
 All unrelated booking, relation, sent-status and raw history data must remain unchanged.
+
+## Direct visit duration is a snapshot
+
+The nullable `booking-confirmation.assigned_visit_duration_ms` column is added by schema synchronization without a custom migration or backfill.
+When an assignment becomes a direct visit, its first save snapshots the median of positive, valid configured slot durations inside the assignment transaction.
+For an even count, take the midpoint and round a half millisecond up.
+The assignment service stores only positive safe integer milliseconds or `null`; the numeric column can hold the full safe integer range without losing precision.
+No valid duration means `null`, not a zero-length visit or proof that no conflict exists.
+Later edits to that direct visit keep its duration, including unknown or legacy `null`, even if configured slots change.
+Clearing the direct appointment or linking a slot clears the snapshot.
+Native confirmation writes cannot set the snapshot.
+They retain it while the visit is direct, clear it when a slot is linked or the appointment is removed, and do not copy it to a cloned confirmation.
 
 <a id="existing-users-remain-but-human-sessions-change"></a>
 

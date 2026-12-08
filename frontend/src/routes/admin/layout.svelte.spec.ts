@@ -24,7 +24,7 @@ vi.mock('../../../node_modules/@sveltejs/kit/src/runtime/client/client.js', () =
   get_navigation_intent: vi.fn(),
   goto: vi.fn(),
   invalidate: vi.fn(),
-  invalidateAll: vi.fn(),
+  invalidateAll: vi.fn().mockResolvedValue(undefined),
   refreshAll: vi.fn(),
   onNavigate: vi.fn(),
   preloadCode: vi.fn(),
@@ -122,7 +122,12 @@ function wizardFixture(): {
     contact_person: { first_name: 'Alex', last_name: 'Family', email: 'alex@example.com' },
     location: { street: 'Main Street', house_number: '1', zip_code: '93077', place: 'Bad Abbach' },
     time_slots: [slot],
-    confirmation: { id: 'confirmation-a', assigned_time_slot: slot, confirmation_sent: false },
+    confirmation: {
+      id: 'confirmation-a',
+      assigned_time_slot: slot,
+      assigned_team: { documentId: 'team-a', name: 'Team A', date: '2026-12-06' },
+      confirmation_sent: false,
+    },
   };
   const save = vi.fn().mockRejectedValue(new Error('Unexpected network save'));
   const config = { ...layoutData.config!, route_planning_deadline: '2020-01-01T00:00:00Z' };
@@ -302,6 +307,595 @@ describe('AdminLayout', () => {
         await expect.element(back).not.toBeInTheDocument();
         await expect.element(branding).toHaveAttribute('href', '/admin');
       } else await expect.element(back).not.toBeInTheDocument();
+    },
+  );
+
+  it('VisitEditor_SlotlessAppointment_Expect_AutosaveBeforePreviewWithoutSending', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    const wizard = props.wizardProps!;
+    const booking = wizard.allBookings[0];
+    wizard.focusBookingId = booking.documentId;
+    booking.confirmation!.assigned_time_slot = null;
+    booking.confirmation!.assigned_team = null;
+    booking.confirmation!.additional_hint_text = 'Ring the lower bell';
+    const appointment = '2026-12-06T18:15';
+    const timestamp = new Date(appointment).toISOString();
+    const directVisitDuration_ms = 1_800_000;
+    let finishSave!: (response: Response) => void;
+    const send = vi.fn();
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => (finishSave = resolve)));
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, { ...props, wizardProps: { ...wizard, onSendEmails: send } });
+    await page.getByRole('checkbox', { name: /Alex Family/ }).click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+
+    // Act
+    await page.getByLabelText('Besuchstermin', { exact: true }).fill(appointment);
+
+    // Assert
+    await expect.poll(() => fetch.mock.calls.length).toBe(1);
+    expect(fetch).toHaveBeenCalledWith(
+      '/admin/assign-slots?/saveAssignment',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    const body = (vi.mocked(window.fetch).mock.calls[0][1] as RequestInit).body as FormData;
+    expect(Object.fromEntries(body)).toEqual({
+      bookingId: booking.documentId,
+      expectedOwnerId: String(serverUser.id),
+      assigned_time_slot_overwrite: JSON.stringify(timestamp),
+    });
+    await expect.element(page.getByTestId('autosave-loading')).toBeVisible();
+    expect(readCustomizationDrafts(window.localStorage, serverUser.id)).toMatchObject([
+      {
+        bookingId: booking.documentId,
+        fields: { assigned_time_slot_overwrite: { value: timestamp } },
+      },
+    ]);
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    expect(wizard.onPreviewEmail).not.toHaveBeenCalled();
+    finishSave(
+      new Response(
+        JSON.stringify({
+          type: 'success',
+          status: 200,
+          data: JSON.stringify([
+            { assignment: 1 },
+            {
+              bookingId: 2,
+              documentId: 3,
+              confirmationSent: 4,
+              assigned_time_slot: 5,
+              assigned_team: 5,
+              assigned_time_slot_overwrite: 6,
+              assigned_visit_duration_ms: 7,
+              additional_hint_text: 8,
+            },
+            booking.documentId,
+            booking.confirmation!.id,
+            false,
+            null,
+            timestamp,
+            directVisitDuration_ms,
+            'Ring the lower bell',
+          ]),
+        }),
+      ),
+    );
+    await expect.element(page.getByTestId('autosave-loading')).not.toBeInTheDocument();
+    await expect.poll(() => vi.mocked(wizard.onPreviewEmail).mock.calls.length).toBe(1);
+    expect(readCustomizationDrafts(window.localStorage, serverUser.id)).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('VisitEditor_OverviewReceiptThenNewLoad_Expect_TableAndDetailsUseSameCurrentBooking', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    const booking = props.data.bookings[0];
+    booking.confirmation!.confirmation_sent = true;
+    const confirmedTime = '2026-12-06T18:15';
+    const fetchedTime = '2026-12-06T19:45';
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          type: 'success',
+          status: 200,
+          data: JSON.stringify([
+            { assignment: 1 },
+            {
+              bookingId: 2,
+              documentId: 3,
+              confirmationSent: 4,
+              assigned_time_slot: 5,
+              assigned_team: 7,
+              assigned_time_slot_overwrite: 6,
+              additional_hint_text: 5,
+            },
+            booking.documentId,
+            booking.confirmation!.id,
+            false,
+            null,
+            new Date(confirmedTime).toISOString(),
+            { documentId: 8, name: 9, date: 10 },
+            booking.confirmation!.assigned_team!.documentId,
+            booking.confirmation!.assigned_team!.name,
+            booking.confirmation!.assigned_team!.date,
+          ]),
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const view = render(LayoutEditorHarness, { ...props, wizardProps: null });
+    const open = page.getByRole('button', { name: 'Details: Alex Family' });
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const emailWork = page.getByTestId('email-work-focus');
+    await expect.element(emailWork).toHaveTextContent('Alle Bestätigungen versendet');
+
+    // Act
+    await open.click();
+    await details.getByLabelText('Besuchstermin', { exact: true }).fill(confirmedTime);
+
+    // Assert
+    await expect
+      .element(details.getByLabelText('Besuchstermin', { exact: true }))
+      .toHaveValue(confirmedTime);
+    await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await expect.element(page.getByTestId('confirmed-sent')).not.toBeInTheDocument();
+    await expect
+      .element(emailWork)
+      .toHaveTextContent('1 Buchung mit Termin und Team: Bestätigungen versenden.');
+
+    // Act
+    await view.rerender({
+      ...props,
+      wizardProps: null,
+      data: {
+        ...props.data,
+        bookings: [
+          {
+            ...booking,
+            confirmation: {
+              ...booking.confirmation!,
+              assigned_time_slot_overwrite: new Date(fetchedTime).toISOString(),
+            },
+          },
+        ],
+      },
+    });
+
+    // Assert
+    await expect.element(page.getByTestId('confirmed-sent')).toBeVisible();
+    await expect.element(emailWork).toHaveTextContent('Alle Bestätigungen versendet');
+    await open.click();
+    await expect
+      .element(details.getByLabelText('Besuchstermin', { exact: true }))
+      .toHaveValue(fetchedTime);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('VisitEditor_RejectedTeamChange_Expect_AcknowledgedTeamAfterRestore', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    const booking = props.data.bookings[0];
+    const oldTeam = { documentId: 'old-team', name: 'Old Team', date: '2026-12-06' };
+    const newTeam = { ...oldTeam, documentId: 'new-team', name: 'New Team' };
+    booking.confirmation!.assigned_team = oldTeam;
+    const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, {
+      ...props,
+      data: { ...props.data, visitInventory: { teams: [oldTeam, newTeam], slots: [] } },
+    });
+    await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const team = details.getByRole('combobox', { name: 'Team' });
+
+    // Act
+    await team.selectOptions(newTeam.documentId);
+    await details.getByRole('button', { name: 'Gespeicherten Termin wiederherstellen' }).click();
+
+    // Assert
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect.element(team).toHaveValue(oldTeam.documentId);
+    await expect.element(team).toBeEnabled();
+  });
+
+  it.each(['invalid', 'declined'] as const)(
+    'VisitEditor_%sAppointmentEdit_Expect_SavedTimeRetainedWithoutWriting',
+    async (edit) => {
+      // Arrange
+      const { props } = wizardFixture();
+      const booking = props.data.bookings[0];
+      props.wizardProps!.focusBookingId = booking.documentId;
+      booking.confirmation!.confirmation_sent = true;
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, props);
+      await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      const appointment = details.getByLabelText('Besuchstermin', { exact: true });
+      await expect.element(appointment).not.toHaveValue('');
+      const input = appointment.element() as HTMLInputElement;
+      const saved = input.value;
+
+      // Act
+      if (edit === 'invalid') {
+        await appointment.fill('');
+        expect(input.validationMessage).toBe('Wähle ein gültiges Datum und eine gültige Uhrzeit.');
+        expect(confirm).not.toHaveBeenCalled();
+        await appointment.fill(saved);
+      } else {
+        await appointment.fill('2026-12-06T21:15');
+        expect(confirm).toHaveBeenCalledWith(
+          expect.stringContaining('Die Bestätigung muss erneut versendet werden.'),
+        );
+      }
+
+      // Assert
+      await expect.element(appointment).toHaveValue(saved);
+      expect(input.validationMessage).toBe('');
+      await expect
+        .element(details.getByRole('button', { name: 'Gespeicherten Termin wiederherstellen' }))
+        .not.toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('VisitEditor_SlotResetRetry_Expect_NoSecondWriteUntilFreshVisitIsApproved', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    const booking = props.data.bookings[0];
+    const confirmation = booking.confirmation!;
+    const freshTime = '2026-12-06T19:00:00Z';
+    props.wizardProps!.focusBookingId = booking.documentId;
+    confirmation.assigned_team = null;
+    confirmation.assigned_time_slot_overwrite = '2026-12-06T18:00:00Z';
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Save connection lost'))
+      .mockResolvedValueOnce(Response.json({ type: 'error', status: 503, error: {} }))
+      .mockResolvedValueOnce(
+        Response.json({
+          type: 'success',
+          status: 200,
+          data: JSON.stringify([
+            { assignment: 1 },
+            {
+              bookingId: 2,
+              documentId: 3,
+              confirmationSent: 4,
+              assigned_time_slot: 5,
+              assigned_team: 9,
+              assigned_time_slot_overwrite: 10,
+            },
+            booking.documentId,
+            confirmation.id,
+            false,
+            { documentId: 6, start: 7, end: 8 },
+            confirmation.assigned_time_slot!.documentId,
+            confirmation.assigned_time_slot!.start,
+            confirmation.assigned_time_slot!.end,
+            null,
+            freshTime,
+          ]),
+        }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, props);
+    await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const retry = details.getByRole('button', { name: 'Erneut versuchen', exact: true });
+
+    // Act
+    await details.getByRole('button', { name: 'Zeitslot-Zeit verwenden' }).click();
+    await retry.click();
+
+    // Assert
+    await expect
+      .element(details.getByRole('alert'))
+      .toHaveTextContent('Der aktuelle Besuchsplan konnte nicht geprüft werden.');
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Act
+    await retry.click();
+
+    // Assert
+    await expect.poll(() => confirm.mock.calls.length).toBe(1);
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(confirm.mock.calls[0][0]).toContain(
+      'Änderung für den aktuellen Besuchsplan bestätigen?',
+    );
+    expect(confirm.mock.calls[0][0]).toContain(formatAdminDateTime(freshTime, zone));
+    await expect
+      .element(details.getByTestId('effective-appointment'))
+      .toHaveTextContent(formatAdminDateTime(freshTime, zone));
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/admin/assign-slots?/saveAssignment',
+      '/admin/assign-slots?/refreshAssignment',
+      '/admin/assign-slots?/refreshAssignment',
+    ]);
+  });
+
+  it.each([false, true])(
+    'VisitEditor_GridTeamSwitchWithOverrideAndConflict%s_Expect_ActualTimeAndOnlyTeamInPatch',
+    async (conflict) => {
+      // Arrange
+      const { props } = wizardFixture();
+      const booking = props.data.bookings[0];
+      const assigned = booking.confirmation!;
+      const oldTeam = assigned.assigned_team!;
+      const newTeam = { ...oldTeam, documentId: 'team-b', name: 'Team B' };
+      const slot = { ...assigned.assigned_time_slot!, max_bookings: 2 };
+      assigned.assigned_time_slot_overwrite = '2026-12-06T19:00:00Z';
+      if (conflict) {
+        const competingSlot = {
+          ...slot,
+          documentId: 'other-slot',
+          start: '2026-12-06T19:10:00Z',
+          end: '2026-12-06T19:40:00Z',
+        };
+        props.data.bookings.push({
+          ...booking,
+          id: 'other-booking',
+          documentId: 'other-booking',
+          contact_person: { ...booking.contact_person, first_name: 'Other' },
+          confirmation: {
+            id: 'other-confirmation',
+            confirmation_sent: false,
+            assigned_team: newTeam,
+            assigned_time_slot: competingSlot,
+          },
+        });
+      }
+      const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, {
+        ...props,
+        wizardProps: null,
+        assignmentProps: {
+          data: {
+            ...props.data,
+            timeSlots: [slot],
+            teams: [oldTeam, newTeam],
+            teamsError: null,
+            error: null,
+          },
+        },
+      });
+
+      // Act
+      const chooser = page.getByRole('combobox', { name: 'Team: Alex Family' }).first();
+      const option = chooser.getByRole('option', { name: /New Team|Team B/ });
+      if (conflict) await expect.element(option).toHaveTextContent('Zeitkonflikte: 1');
+      await chooser.selectOptions(newTeam.documentId);
+      if (conflict) {
+        const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich' });
+        await expect.element(approval).toHaveTextContent('Zeitkonflikt im Team');
+        expect(fetch).not.toHaveBeenCalled();
+        await approval.getByRole('button', { name: 'Ja, fortfahren' }).click();
+      }
+
+      // Assert
+      await expect.poll(() => fetch.mock.calls.length).toBe(1);
+      const [url, options] = fetch.mock.calls[0];
+      expect(url).toBe('?/saveAssignment');
+      expect(Object.fromEntries(options.body as FormData)).toEqual({
+        bookingId: booking.documentId,
+        expectedOwnerId: String(serverUser.id),
+        teamId: newTeam.documentId,
+      });
+    },
+  );
+
+  it.each(['details', 'wizard'] as const)(
+    'VisitEditor_DirectTeamVisitClearIn%s_Expect_FreshApprovalAndUnchangedHint',
+    async (surface) => {
+      // Arrange
+      const { props } = wizardFixture();
+      const wizard = props.wizardProps!;
+      const booking = wizard.allBookings[0];
+      const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-06' };
+      wizard.focusBookingId = booking.documentId;
+      Object.assign(booking.confirmation!, {
+        assigned_time_slot: null,
+        assigned_time_slot_overwrite: '2026-12-06T17:00:00Z',
+        assigned_visit_duration_ms: 1_800_000,
+        assigned_team: team,
+        additional_hint_text: 'Ring the lower bell',
+      });
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+      const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              type: 'success',
+              status: 200,
+              data: JSON.stringify([
+                { assignment: 1 },
+                {
+                  bookingId: 2,
+                  documentId: 3,
+                  confirmationSent: 4,
+                  assigned_time_slot: 5,
+                  assigned_team: 6,
+                  assigned_time_slot_overwrite: 10,
+                  additional_hint_text: 11,
+                },
+                booking.documentId,
+                booking.confirmation!.id,
+                false,
+                null,
+                { documentId: 7, name: 8, date: 9 },
+                team.documentId,
+                'Newly assigned Team',
+                team.date,
+                '2026-12-06T19:00:00Z',
+                'Ring the lower bell',
+              ]),
+            }),
+          ),
+        )
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              type: 'success',
+              status: 200,
+              data: JSON.stringify([
+                { assignment: 1 },
+                {
+                  bookingId: 2,
+                  documentId: 3,
+                  confirmationSent: 4,
+                  assigned_time_slot: 5,
+                  assigned_team: 5,
+                  assigned_time_slot_overwrite: 5,
+                  assigned_visit_duration_ms: 5,
+                  additional_hint_text: 6,
+                },
+                booking.documentId,
+                booking.confirmation!.id,
+                false,
+                null,
+                'Ring the lower bell',
+              ]),
+            }),
+          ),
+        );
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, {
+        ...props,
+        data: { ...props.data, visitInventory: { teams: [team], slots: [] } },
+      });
+      if (surface === 'wizard') {
+        await page.getByRole('checkbox', { name: /Auswählen: Alex Family/ }).click();
+        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+        const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich' });
+
+        // Act
+        await page.getByRole('button', { name: 'Terminüberschreibung löschen' }).click();
+        await approval.getByRole('button', { name: 'Ja, fortfahren' }).click();
+        await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+        // Assert
+        await expect.element(approval).toHaveTextContent('Newly assigned Team');
+        await expect
+          .element(approval)
+          .toHaveTextContent(
+            formatAdminDateTime(
+              '2026-12-06T19:00:00Z',
+              new Intl.DateTimeFormat().resolvedOptions().timeZone,
+            ),
+          );
+        await approval.getByRole('button', { name: 'Abbrechen' }).click();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls[1][0]).toBe('/admin/assign-slots?/refreshAssignment');
+        expect(readCustomizationDrafts(window.localStorage, serverUser.id)).toMatchObject([
+          {
+            bookingId: booking.documentId,
+            fields: { assigned_time_slot_overwrite: { value: null } },
+          },
+        ]);
+        return;
+      }
+      await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      const clear = details.getByRole('button', { name: 'Terminüberschreibung löschen' });
+
+      // Act
+      await clear.click();
+      expect(fetch).not.toHaveBeenCalled();
+      await clear.click();
+      await details.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+      // Assert
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining('Besuchstermin und Teamzuweisung entfernen?'),
+      );
+      await expect.poll(() => fetch.mock.calls.length).toBe(3);
+      expect(fetch.mock.calls[1][0]).toBe('/admin/assign-slots?/refreshAssignment');
+      expect(confirm).toHaveBeenCalledTimes(3);
+      for (const [, request] of fetch.mock.calls.filter(([url]) =>
+        url.endsWith('?/saveAssignment'),
+      )) {
+        expect(Object.fromEntries(request.body as FormData)).toEqual({
+          bookingId: booking.documentId,
+          expectedOwnerId: String(serverUser.id),
+          teamId: '',
+          assigned_time_slot_overwrite: 'null',
+        });
+      }
+      await expect.element(clear).not.toBeInTheDocument();
+      await expect.element(details.getByText('Ring the lower bell', { exact: true })).toBeVisible();
+      await expect.element(details.getByTestId('effective-appointment')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['Abbrechen', undefined],
+    ['Abweichenden Termin behalten', '2026-12-06T17:15:00Z'],
+    ['Neuen Zeitslot verwenden', null],
+  ] as const)(
+    'SlotChooser_ExistingOverrideAndChoice%s_Expect_ExplicitSavePatch',
+    async (choice, override) => {
+      // Arrange
+      const { props } = wizardFixture();
+      const booking = props.data.bookings[0];
+      const original = { ...booking.confirmation!.assigned_time_slot!, max_bookings: 2 };
+      const replacement = {
+        documentId: 'slot-b',
+        start: '2026-12-06T18:00:00Z',
+        end: '2026-12-06T18:30:00Z',
+        max_bookings: 2,
+      };
+      booking.time_slots = [original, replacement];
+      booking.confirmation!.assigned_time_slot_overwrite = '2026-12-06T17:15:00Z';
+      const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, {
+        ...props,
+        wizardProps: null,
+        assignmentProps: {
+          data: {
+            ...props.data,
+            timeSlots: [original, replacement],
+            teams: [],
+            teamsError: null,
+            error: null,
+          },
+        },
+      });
+      await page.getByRole('button', { name: 'Details: Alex Family', exact: true }).first().click();
+      const select = page.getByTestId('booking-details').getByRole('combobox', {
+        name: 'Zeitslot: Alex Family',
+      });
+
+      // Act
+      await select.selectOptions(replacement.documentId);
+      const dialog = page.getByRole('dialog', { name: 'Termin beim Slotwechsel' });
+      await dialog.getByRole('button', { name: choice, exact: true }).click();
+
+      // Assert
+      await expect.element(dialog).not.toBeInTheDocument();
+      if (override === undefined) {
+        expect(fetch).not.toHaveBeenCalled();
+        await expect.element(select).toHaveValue(original.documentId);
+      } else {
+        await expect.poll(() => fetch.mock.calls.length).toBe(1);
+        const [url, options] = fetch.mock.calls[0];
+        expect(url).toBe('?/saveAssignment');
+        expect(Object.fromEntries(options.body as FormData)).toEqual({
+          bookingId: booking.documentId,
+          expectedOwnerId: String(serverUser.id),
+          timeSlotId: replacement.documentId,
+          assigned_time_slot_overwrite: JSON.stringify(override),
+        });
+      }
     },
   );
 

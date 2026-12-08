@@ -17,8 +17,8 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{button('View booking')}}`                                  | Body          | Body          | Labeled link to the personal booking URL                                    |
 | `{{street}}`, `{{house_number}}`, `{{zip_code}}`, `{{place}}` | -             | Subject, Body | Booking address                                                             |
 | `{{present_location}}`                                        | -             | Subject, Body | Location of the gifts                                                       |
-| `{{assigned_time_slot}}`                                      | -             | Subject, Body | Assigned slot start, or its custom override when populated                  |
-| `{{assigned_time_slot_original}}`                             | -             | Subject, Body | Assigned slot start without the override                                    |
+| `{{assigned_time_slot}}`                                      | -             | Subject, Body | Effective appointment: explicit timestamp or assigned slot start           |
+| `{{assigned_time_slot_original}}`                             | -             | Subject, Body | Original slot start; empty for a direct visit                               |
 | `{{assigned_time_slot_overwrite}}`                            | -             | Subject, Body | Formatted appointment override; empty when unset                            |
 | `{{children_count}}`                                          | -             | Subject, Body | Number of children                                                          |
 | `{{children_names}}`                                          | -             | Subject, Body | Comma-separated child names                                                 |
@@ -28,7 +28,7 @@ Use the names exactly as shown, including double braces and lowercase spelling.
 | `{{booking_status}}`                                          | -             | Subject, Body | Completion status based on required booking information                     |
 | `{{missing_info_warning}}`                                    | -             | Subject, Body | General warning when required information is missing; otherwise empty       |
 | `{{route_planning_deadline}}`, `{{final_deadline}}`           | -             | Subject, Body | Formatted Config deadlines                                                  |
-| `{{booking_summary}}`                                         | -             | Subject, Body | Contact, address, gifts location, assigned slot, children and notes         |
+| `{{booking_summary}}`                                         | -             | Subject, Body | Contact, address, gifts location, appointment, children and notes           |
 | `{{warnings_list}}`                                           | -             | Subject, Body | Missing-information warnings, or a message that all information is complete |
 | `{{todo_list}}`                                               | -             | Subject, Body | Required actions, or a message that none remain                             |
 
@@ -36,10 +36,10 @@ Confirmation slot times, appointment overrides and deadlines use `Config.time_zo
 Its default is `Europe/Berlin`; available identifiers come from the native [Config schema](../backend/src/api/config/content-types/config/schema.json).
 Changing this setting changes email formatting, not stored appointment/deadline instants or browser-local page dates and inputs.
 Refresh configuration and preview after a change before sending.
-An override is a nullable timestamp, not template text.
+An override is a nullable timestamp, not template text; for a direct visit, it is the appointment even when there is no slot.
 When populated, `{{assigned_time_slot}}` and `{{assigned_time_slot_overwrite}}` show the same full German weekday, zero-padded date including year, and 24-hour time.
-Clearing it with `null` restores the original slot for `{{assigned_time_slot}}` and empties the override-only placeholder.
-`{{assigned_time_slot_original}}` always retains the original slot and its existing format.
+Clearing it with `null` empties the override-only placeholder and restores the original slot time for `{{assigned_time_slot}}` if there is one.
+`{{assigned_time_slot_original}}` retains the slot's existing format when a slot is assigned.
 Malformed saved overrides stop preview and delivery with a repair message.
 Warnings and actions check contact details, address, children and their details, slot preferences, and the location of gifts.
 
@@ -52,7 +52,7 @@ The original-slot and override-only placeholders keep the meanings above; neithe
 Before release, review the saved confirmation subject and body in **Strapi Content Manager → Config**.
 Populated templates, including previously saved defaults, are preserved during provisioning and startup; updated defaults apply only to missing or empty fields.
 Update authored wording manually if it promises a fixed arrival time or gives a visit duration.
-Preview both HTML and plain text with an override and without one, using the configured email timezone, before sending.
+Preview both HTML and plain text for slot-based and direct visits in the configured email timezone before sending.
 
 ## Bodies preserve generated formatting
 

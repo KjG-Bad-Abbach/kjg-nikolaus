@@ -374,6 +374,7 @@ describe('derivedBookingStores', () => {
         confirmation: {
           id: 'confirmation',
           ...(sent === undefined ? {} : { confirmation_sent: sent }),
+          assigned_team: { documentId: 'team-a', name: 'Team A', date: '2024-12-06' },
           assigned_time_slot: assigned
             ? completeBooking.time_slots![0]
             : assigned === null

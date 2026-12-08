@@ -1,5 +1,6 @@
 import type { Core } from '@strapi/strapi';
 import { describe, expect, it, vi, type Mock } from 'vitest';
+import { medianSlotDuration_ms } from '@kjg/booking-completion/appointment';
 import createAssignment, { AssignmentError } from '@/api/booking-confirmation/services/assignment';
 
 const configUid = 'api::config.config';
@@ -49,7 +50,10 @@ function createHarness(action: 'create' | 'update', capacity: unknown) {
   const update = unexpectedCall('confirmation.update');
   const addHistoryEntry = unexpectedCall('booking.addHistoryEntry');
   const documents = new Map<string, object>([
-    [configUid, { findFirst: async () => ({ route_planning_deadline: deadline, max_time_slots: 2 }) }],
+    [
+      configUid,
+      { findFirst: async () => ({ route_planning_deadline: deadline, max_time_slots: 2 }) },
+    ],
     [bookingUid, { findOne: findDocument(bookingId, booking), count }],
     [
       confirmationUid,
@@ -67,7 +71,9 @@ function createHarness(action: 'create' | 'update', capacity: unknown) {
   const trx = (table: string) => {
     if (table !== 'configs') throw new Error(`Unexpected transaction table: ${table}`);
     return {
-      select: () => ({ orderBy: () => ({ forUpdate: () => ({ first: async () => ({ id: 1 }) }) }) }),
+      select: () => ({
+        orderBy: () => ({ forUpdate: () => ({ first: async () => ({ id: 1 }) }) }),
+      }),
     };
   };
   const strapi = {
@@ -137,6 +143,35 @@ describe('Assignment destination capacity', () => {
       expect(create).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
       expect(addHistoryEntry).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('Direct visit duration', () => {
+  it.each([
+    { durations_ms: [], expected_ms: null },
+    { durations_ms: [0, -1, NaN], expected_ms: null },
+    { durations_ms: [60_000], expected_ms: 60_000 },
+    { durations_ms: [900_000, 60_000, 0, 120_000], expected_ms: 120_000 },
+    { durations_ms: [240_000, 120_000, NaN, 30_000, 20_000], expected_ms: 75_000 },
+    { durations_ms: [2, 1], expected_ms: 2 },
+  ])(
+    'medianSlotDuration_ms_Durations($durations_ms)_Expect_$expected_ms',
+    ({ durations_ms, expected_ms }) => {
+      // Arrange
+      const start_ms = Date.parse('2026-12-06T17:00:00Z');
+      const slots = durations_ms.map((duration_ms) => ({
+        start: new Date(start_ms).toISOString(),
+        end: Number.isFinite(duration_ms)
+          ? new Date(start_ms + duration_ms).toISOString()
+          : 'invalid',
+      }));
+
+      // Act
+      const result_ms = medianSlotDuration_ms(slots);
+
+      // Assert
+      expect(result_ms).toBe(expected_ms);
     }
   );
 });

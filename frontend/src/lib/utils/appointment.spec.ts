@@ -15,6 +15,9 @@ import {
   getPlanningWork,
   getSavedSlotAssignments,
   getPlanningConflicts,
+  getPlanningConflictCheck,
+  getPlanningInterval,
+  planningOverlapWarning,
 } from './bookingPlanning';
 
 type AppointmentPatch = Parameters<typeof installedAppointment.resolveAppointmentPatch>[0] & {
@@ -60,12 +63,7 @@ describe.each([
     [
       'slot clearing',
       { assigned_time_slot: null, additional_hint_text: 'Keep this hint' },
-      {
-        assigned_time_slot: null,
-        assigned_team: null,
-        assigned_time_slot_overwrite: null,
-        additional_hint_text: 'Keep this hint',
-      },
+      { assigned_time_slot: null, additional_hint_text: 'Keep this hint' },
     ],
     [
       'explicit override clearing',
@@ -112,7 +110,7 @@ describe.each([
     },
   );
 
-  it('ResolveAppointmentPatch_ClearSlotWithNonemptyOverride_Expect_RejectionWithoutMutatingInput', () => {
+  it('ResolveAppointmentPatch_ClearSlotWithNonemptyOverride_Expect_DirectVisitWithoutMutatingInput', () => {
     // Arrange
     const patch = {
       assigned_time_slot: null,
@@ -120,12 +118,9 @@ describe.each([
     };
     const before = structuredClone(patch);
     // Act
-    const resolve = (): unknown => appointment.resolveAppointmentPatch(patch);
+    const resolved = appointment.resolveAppointmentPatch(patch);
     // Assert
-    expect(resolve).toThrow(TypeError);
-    expect(resolve).toThrow(
-      'Cannot clear the assigned slot and set an appointment override together.',
-    );
+    expect(resolved).toEqual(before);
     expect(patch).toEqual(before);
   });
 
@@ -134,14 +129,14 @@ describe.each([
     { assigned_team: null, assigned_time_slot_overwrite: null },
     { assigned_team: null, assigned_time_slot_overwrite: '2026-12-06T18:30:00.000Z' },
   ])(
-    'ResolveAppointmentPatch_ContradictoryRelations%j_Expect_RejectionWithoutMutation',
+    'ResolveAppointmentPatch_ExplicitFieldCombination%j_Expect_PassThroughWithoutMutation',
     (patch) => {
       // Arrange
       const before = structuredClone(patch);
       // Act
-      const resolve = (): unknown => appointment.resolveAppointmentPatch(patch);
+      const resolved = appointment.resolveAppointmentPatch(patch);
       // Assert
-      expect(resolve).toThrow(TypeError);
+      expect(resolved).toEqual(before);
       expect(patch).toEqual(before);
     },
   );
@@ -223,6 +218,40 @@ describe.each([
     expect(valid).toBe(false);
     expect(normalized).toBeNull();
     expect(formatted).toBe('');
+  });
+
+  it.each([
+    {
+      inventory: 'no usable slots',
+      ends: [],
+      expected_ms: null,
+    },
+    {
+      inventory: 'odd number of usable slots',
+      ends: ['19:25:00.000+01:00', '18:05:00.000Z', '18:15:00.000Z'],
+      expected_ms: 15 * 60_000,
+    },
+    {
+      inventory: 'even number of usable slots with fractional midpoint',
+      ends: ['18:20:00.000Z', '18:10:00.001Z'],
+      expected_ms: 15 * 60_000 + 1,
+    },
+  ])('MedianSlotDuration_$inventory_Expect_PositiveDurationsOnly', ({ ends, expected_ms }) => {
+    // Arrange
+    const start = '2026-12-06T18:00:00.000Z';
+    const slots = [
+      ...ends.map((end) => ({ start, end: `2026-12-06T${end}` })),
+      { start: '2026-12-06T18:00:00', end: '2026-12-06T18:01:00Z' },
+      { start, end: undefined },
+      { start, end: start },
+      { start, end: '2026-12-06T17:55:00Z' },
+    ];
+
+    // Act
+    const duration_ms = appointment.medianSlotDuration_ms(slots);
+
+    // Assert
+    expect(duration_ms).toBe(expected_ms);
   });
 });
 
@@ -643,10 +672,61 @@ describe('browser allocation intent', () => {
       'optional',
       'optional-assigned',
     ]);
-    expect(work.optionalUnassignedCount).toBe(1);
+    expect(work.optionalUnassignedCount).toBe(2);
     expect(work.flagged.map((booking) => booking.documentId)).toEqual(['flagged']);
     expect(input).toEqual(before);
   });
+
+  it.each([undefined, null, 0, 20 * 60_000])(
+    'GetPlanningConflictCheck_DirectVisitDuration%j_Expect_OverlapOrExplicitIncompleteCheck',
+    (assigned_visit_duration_ms) => {
+      // Arrange
+      const directStart = '2026-12-06T18:15:00Z';
+      const direct = assignedBooking(false, directStart);
+      Object.assign(direct.confirmation!, {
+        assigned_time_slot: null,
+        assigned_team: team,
+        assigned_visit_duration_ms,
+      });
+      const slotted = { ...assignedBooking(false, null), documentId: 'slotted' };
+      Object.assign(slotted.confirmation!, {
+        assigned_time_slot: {
+          ...slot,
+          start: '2026-12-06T18:30:00Z',
+          end: '2026-12-06T18:40:00Z',
+        },
+        assigned_team: team,
+      });
+      const bookings = [direct, slotted];
+      const knownDuration = assigned_visit_duration_ms === 20 * 60_000;
+
+      // Act
+      const work = getPlanningWork(bookings, getSavedSlotAssignments(bookings));
+      const directCheck = getPlanningConflictCheck(direct, bookings);
+      const slottedCheck = getPlanningConflictCheck(slotted, bookings);
+      const warning = planningOverlapWarning(slotted, bookings, 'UTC');
+
+      // Assert
+      expect(getSavedTeamRoutes(bookings).get(team.documentId)).toEqual([direct, slotted]);
+      expect(getPlanningInterval(direct)?.end_min).toBe(
+        knownDuration ? Date.parse('2026-12-06T18:35:00Z') / 60_000 : undefined,
+      );
+      expect(directCheck).toEqual({
+        overlaps: knownDuration ? [slotted] : [],
+        incomplete: !knownDuration,
+      });
+      expect(slottedCheck).toEqual({
+        overlaps: knownDuration ? [direct] : [],
+        incomplete: !knownDuration,
+      });
+      expect(warning).toContain(
+        knownDuration ? 'Zeitkonflikt im Team' : 'Konfliktprüfung unvollständig',
+      );
+      expect([...work.incompleteConflictChecks]).toEqual(
+        knownDuration ? [] : ['booking-a', 'slotted'],
+      );
+    },
+  );
 
   it.each(['UTC', 'Europe/Berlin', 'America/Los_Angeles'])(
     'GetSavedTeamRoutes_DeviceZone%s_Expect_UniqueMembershipEffectiveLocalMinuteAndGermanIdentityOrder',

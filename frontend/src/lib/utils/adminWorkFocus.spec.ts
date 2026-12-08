@@ -17,6 +17,7 @@ const slot = {
   start: '2026-12-05T18:00:00Z',
   end: '2026-12-05T18:30:00Z',
 };
+const team = { documentId: 'team-a', name: 'Team A', date: '2026-12-05' };
 const complete: AdminBooking = {
   id: 'booking-a',
   documentId: 'booking-a',
@@ -40,7 +41,12 @@ function planningBooking(id: string, preferred: boolean, assigned: boolean): Adm
     documentId: id,
     time_slots: preferred ? [slot] : [],
     confirmation: assigned
-      ? { id: `confirmation-${id}`, assigned_time_slot: slot, confirmation_sent: false }
+      ? {
+          id: `confirmation-${id}`,
+          assigned_time_slot: slot,
+          assigned_team: team,
+          confirmation_sent: false,
+        }
       : undefined,
   };
 }
@@ -210,7 +216,9 @@ describe('admin work focus', () => {
           children: [],
           confirmation: {
             id: 'confirmation-a',
-            assigned_time_slot: slot,
+            assigned_time_slot: null,
+            assigned_time_slot_overwrite: slot.start,
+            assigned_team: team,
             confirmation_sent: false,
           },
         },
@@ -233,7 +241,12 @@ describe('admin work focus', () => {
     const bookings = [
       {
         ...complete,
-        confirmation: { id: 'confirmation-a', assigned_time_slot: slot, confirmation_sent: true },
+        confirmation: {
+          id: 'confirmation-a',
+          assigned_time_slot: slot,
+          assigned_team: team,
+          confirmation_sent: true,
+        },
       },
     ];
     // Act
@@ -271,7 +284,12 @@ describe('admin work focus', () => {
       {
         ...complete,
         location: undefined,
-        confirmation: { id: 'confirmation-a', assigned_time_slot: slot, confirmation_sent: false },
+        confirmation: {
+          id: 'confirmation-a',
+          assigned_time_slot: slot,
+          assigned_team: team,
+          confirmation_sent: false,
+        },
       },
     ];
     // Act
@@ -285,5 +303,30 @@ describe('admin work focus', () => {
     expect(focus.bookings.messages.join(' ')).toMatch(/Routenplanungsfrist nicht verfügbar/);
     expect(focus.bookings.tone).toBe('neutral');
     expect(focus.email.tone).toBe('recommended');
+  });
+
+  it('GetAdminWorkFocus_TeamlessDirectVisit_Expect_AssignmentWorkButNotDefaultEmailWork', () => {
+    // Arrange
+    const bookings = [
+      {
+        ...complete,
+        confirmation: {
+          id: 'confirmation-a',
+          assigned_time_slot_overwrite: slot.start,
+          confirmation_sent: false,
+        },
+      },
+    ];
+    // Act
+    const focus = getAdminWorkFocus(
+      { bookings, bookingsError: null, config },
+      Date.parse(planningDeadline) + 1,
+    );
+    // Assert
+    expect(focus.assignment).toEqual({
+      tone: 'recommended',
+      messages: ['Teams zuweisen: 1 Buchung mit Termin ohne Team.'],
+    });
+    expect(focus.email.tone).toBe('neutral');
   });
 });

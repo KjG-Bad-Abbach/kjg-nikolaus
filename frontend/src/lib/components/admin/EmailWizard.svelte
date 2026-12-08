@@ -10,10 +10,18 @@
     SavedAssignment,
     ReconciledSentStatus,
   } from '$lib/stores/emailSelectionStore.svelte';
-  import { useEmailSelectionStore } from '$lib/stores/emailSelectionStore.svelte';
+  import {
+    assignmentConfirmation,
+    useEmailSelectionStore,
+  } from '$lib/stores/emailSelectionStore.svelte';
   import BookingTable from './BookingTable.svelte';
   import BookingTableDetailsDialog from './BookingTableDetailsDialog.svelte';
-  import EmailCustomizer, { type CustomizationInputs } from './EmailCustomizer.svelte';
+  import EmailCustomizer, {
+    appointmentAssignmentPatch,
+    describeCurrentVisit,
+    useVisitDrafts,
+    type CustomizationInputs,
+  } from './EmailCustomizer.svelte';
   import EmailPreview, { type PreviewEmail } from './EmailPreview.svelte';
   import SendConfirmation from './SendConfirmation.svelte';
   import ResultsSummary from './ResultsSummary.svelte';
@@ -118,6 +126,15 @@
     if (reviewedTimeZone !== mailTimeZone) reviewedTimeZone = null;
   });
   const emailSelectionStore = useEmailSelectionStore();
+  const visitDrafts = useVisitDrafts();
+  const unsubscribeVisits = visitDrafts?.subscribe((id, saved) => {
+    if (saved) applyVisitAcknowledgment(saved);
+    else
+      allBookings = allBookings.map((booking) =>
+        booking.documentId === id ? { ...booking, confirmation: undefined } : booking,
+      );
+  });
+  onDestroy(() => unsubscribeVisits?.());
   const draftOwnerId = untrack(() => userId);
   const clock = useAdminDeadlineClock();
   const canEdit = $derived(canAdminAssignSlots(routePlanningDeadline, clock.timestamp_ms));
@@ -165,50 +182,52 @@
       ),
     );
     if (!Object.keys(sentEdits).length) return;
-    const current = fieldEdits.get(bookingId)!;
-    const patch = customizationValues(sentEdits);
     loadingBookings.add(bookingId);
     showSaveSuccess = false;
+    let failed = false;
     try {
-      backupEdits(bookingId, current);
-      const saved = await onSaveCustomization(bookingId, patch);
-      if (disposed) return;
-      allBookings = allBookings.map((booking) =>
-        booking.documentId === bookingId
-          ? {
-              ...booking,
-              confirmation: {
-                id: saved.documentId,
-                documentId: saved.documentId,
-                confirmation_sent: saved.confirmationSent,
-                assigned_time_slot_overwrite: saved.assigned_time_slot_overwrite,
-                additional_hint_text: saved.additional_hint_text,
-                assigned_time_slot: saved.assigned_time_slot,
-                assigned_team: saved.assigned_team,
-              },
-            }
-          : booking,
-      );
-      const latest = { ...fieldEdits.get(bookingId)! };
-      for (const field of Object.keys(sentEdits) as (keyof BookingCustomization)[]) {
-        if (latest[field] === sentEdits[field]) delete latest[field];
+      const { assigned_time_slot_overwrite: appointment, additional_hint_text: hint } = sentEdits;
+      const batches =
+        visitDrafts && appointment && hint
+          ? [{ assigned_time_slot_overwrite: appointment }, { additional_hint_text: hint }]
+          : [sentEdits];
+      for (const batch of batches) {
+        try {
+          backupEdits(bookingId, fieldEdits.get(bookingId)!);
+          const booking = bookings.find((item) => item.documentId === bookingId);
+          const saved =
+            visitDrafts && booking && batch.assigned_time_slot_overwrite
+              ? await visitDrafts.write(
+                  bookingId,
+                  appointmentAssignmentPatch(booking, batch.assigned_time_slot_overwrite.value),
+                )
+              : await onSaveCustomization(bookingId, customizationValues(batch));
+          if (disposed) return;
+          if (visitDrafts) visitDrafts.publish(bookingId, saved);
+          else applyVisitAcknowledgment(saved);
+          const latest = { ...fieldEdits.get(bookingId)! };
+          for (const field of Object.keys(batch) as (keyof BookingCustomization)[]) {
+            if (latest[field] === batch[field]) delete latest[field];
+          }
+          fieldEdits.set(bookingId, latest);
+          emailSelectionStore.setCustomization(bookingId, customizationValues(latest));
+          cleanupDebt.set(bookingId, { ...cleanupDebt.get(bookingId), ...batch });
+          retryBackupCleanup();
+        } catch (error) {
+          failed = true;
+          failedFields.set(bookingId, { ...failedFields.get(bookingId), ...batch });
+          const message =
+            error instanceof Error
+              ? error.message
+              : 'Anpassungen konnten nicht gespeichert werden. Verbindung prüfen und erneut versuchen.';
+          saveErrors.set(bookingId, {
+            ...saveErrors.get(bookingId),
+            ...Object.fromEntries(Object.keys(batch).map((field) => [field, message])),
+          });
+        }
       }
-      fieldEdits.set(bookingId, latest);
-      emailSelectionStore.setCustomization(bookingId, customizationValues(latest));
-      cleanupDebt.set(bookingId, { ...cleanupDebt.get(bookingId), ...sentEdits });
-      retryBackupCleanup();
+      if (failed) throw new Error('Pending customization was not saved');
       showSaveSuccess = true;
-    } catch (error) {
-      failedFields.set(bookingId, { ...failedFields.get(bookingId), ...sentEdits });
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Anpassungen konnten nicht gespeichert werden. Verbindung prüfen und erneut versuchen.';
-      saveErrors.set(bookingId, {
-        ...saveErrors.get(bookingId),
-        ...Object.fromEntries(Object.keys(sentEdits).map((field) => [field, message])),
-      });
-      throw error;
     } finally {
       loadingBookings.delete(bookingId);
     }
@@ -269,7 +288,7 @@
       const retained = [...(sendResults ?? [])].filter(
         ([id, outcome]) => outcome.deliveryUncertain || needsConfirmationIdentity(id, outcome),
       );
-      sendResults = retained.length ? new Map(retained) : null;
+      sendResults = retained.length ? new SvelteMap(retained) : null;
     }
   });
   onDestroy(unsubscribe);
@@ -282,6 +301,31 @@
   let selectedBookings = $derived(
     bookings.filter((b) => selectionState.selectedIds.has(b.documentId)),
   );
+  const previewVersion = $derived(
+    JSON.stringify(
+      selectedBookings.map(({ documentId, confirmation }) => [
+        documentId,
+        confirmation?.assigned_time_slot?.documentId ?? null,
+        confirmation?.assigned_time_slot?.start ?? null,
+        confirmation?.assigned_time_slot?.end ?? null,
+        confirmation?.assigned_time_slot_overwrite ?? null,
+        confirmation?.additional_hint_text ?? null,
+      ]),
+    ),
+  );
+  let reviewedVersion = $state<string | null>(null);
+
+  function applyVisitAcknowledgment(saved: SavedAssignment): void {
+    if (disposed) return;
+    allBookings = allBookings.map((booking) =>
+      booking.documentId === saved.bookingId
+        ? { ...booking, confirmation: assignmentConfirmation(saved) }
+        : booking,
+    );
+    if (!saved.confirmationSent && sendResults?.get(saved.bookingId)?.success) {
+      sendResults.delete(saved.bookingId);
+    }
+  }
   const selectedResults = $derived(
     new Map([...(sendResults ?? [])].filter(([id]) => selectionState.selectedIds.has(id))),
   );
@@ -306,7 +350,7 @@
 
   function resetFilters(): void {
     filters = createBookingFilters();
-    emailDelivery = [...EMAIL_DELIVERY_CHOICES];
+    emailDelivery = EMAIL_DELIVERY_CHOICES.filter((choice) => choice !== 'teamless');
   }
 
   function selectVisible(documentIds: string[]): void {
@@ -434,7 +478,7 @@
     const appointment = edits.assigned_time_slot_overwrite;
     return (
       !appointment ||
-      (!!booking.confirmation?.assigned_time_slot &&
+      ((!!visitDrafts || !!booking.confirmation?.assigned_time_slot) &&
         (appointment.value === null || isAppointmentTimestamp(appointment.value)))
     );
   }
@@ -460,8 +504,14 @@
   }
 
   function customizationWarning(booking: AdminBooking, edits: FieldEdits): string | null {
-    const patch = customizationValues(edits);
+    const values = customizationValues(edits);
+    const patch =
+      visitDrafts && values.assigned_time_slot_overwrite !== undefined
+        ? { ...values, ...appointmentAssignmentPatch(booking, values.assigned_time_slot_overwrite) }
+        : values;
     const warnings: string[] = [];
+    if ('assigned_team' in patch && patch.assigned_team === null)
+      warnings.push('Besuchstermin und Teamzuweisung entfernen?');
     const appointmentChanged = hasFamilyVisiblePlanningChange(booking, patch);
     const candidate = edits.assigned_time_slot_overwrite
       ? planningCandidate(booking, patch, [], [])
@@ -503,7 +553,8 @@
         // Only appointment approvals survive metadata refresh; deadline-only drafts resume automatically.
         let appointmentRequiresReview =
           !!draft.fields.assigned_time_slot_overwrite &&
-          (deferredRecoveryFields.get(draft.bookingId)?.appointmentRequiresReview ?? false);
+          ((!!visitDrafts && draft.fields.assigned_time_slot_overwrite.value === null) ||
+            (deferredRecoveryFields.get(draft.bookingId)?.appointmentRequiresReview ?? false));
         for (const field of Object.keys(draft.fields) as (keyof BookingCustomization)[]) {
           if (fieldEdits.get(draft.bookingId)?.[field]) continue;
           const edit = { [field]: draft.fields[field] };
@@ -570,7 +621,10 @@
           Object.assign(edits, { [field]: edit });
       }
       if (!Object.keys(edits).length) return;
-      if (customizationWarning(booking, edits)) {
+      if (
+        customizationWarning(booking, edits) ||
+        (visitDrafts && edits.assigned_time_slot_overwrite?.value === null)
+      ) {
         approval = { bookingId, edits };
         return;
       }
@@ -605,9 +659,11 @@
   }
 
   function canCustomizeField(bookingId: string, field: keyof BookingCustomization): boolean {
+    if (visitDrafts?.work.has(bookingId)) return false;
     return (
       canCustomizeBooking(bookingId) &&
       (field !== 'assigned_time_slot_overwrite' ||
+        !!visitDrafts ||
         !!bookings.find((booking) => booking.documentId === bookingId)?.confirmation
           ?.assigned_time_slot) &&
       selectionState.customizations.get(bookingId)?.[field] === undefined &&
@@ -630,10 +686,30 @@
     else inputs.delete(bookingId);
   }
 
-  function retryCustomization(bookingId: string, field: keyof BookingCustomization): void {
+  async function retryCustomization(
+    bookingId: string,
+    field: keyof BookingCustomization,
+  ): Promise<void> {
     if (!canCustomizeBooking(bookingId) || !failedFields.get(bookingId)?.[field]) return;
     const edit = fieldEdits.get(bookingId)?.[field];
     if (!edit) return;
+    if (visitDrafts && field === 'assigned_time_slot_overwrite' && edit.value === null) {
+      if (loadingBookings.has(bookingId)) return;
+      loadingBookings.add(bookingId);
+      try {
+        const saved = await visitDrafts.refresh(bookingId);
+        if (disposed || failedFields.get(bookingId)?.[field] !== edit) return;
+        visitDrafts.publish(bookingId, saved);
+      } catch {
+        saveErrors.set(bookingId, {
+          ...saveErrors.get(bookingId),
+          [field]: 'Der aktuelle Besuchsplan konnte nicht geprüft werden. Versuche es erneut.',
+        });
+        return;
+      } finally {
+        loadingBookings.delete(bookingId);
+      }
+    }
     const edits = { [field]: edit };
     if (!validCustomizationCandidate(bookingId, edits)) {
       saveErrors.set(bookingId, {
@@ -646,7 +722,10 @@
     const booking = bookings.find((booking) => booking.documentId === bookingId)!;
     if (edit.value === savedCustomizationValue(booking, field)) {
       restoreCustomization(bookingId, field);
-    } else if (customizationWarning(booking, edits)) {
+    } else if (
+      customizationWarning(booking, edits) ||
+      (visitDrafts && field === 'assigned_time_slot_overwrite' && edit.value === null)
+    ) {
       approval = { bookingId, edits };
     } else stageEdits(bookingId, edits);
   }
@@ -675,6 +754,7 @@
     return (
       !disposed &&
       canEdit &&
+      !isSending &&
       !isCheckingStatus &&
       !needsConfirmationIdentity(bookingId, sendResults?.get(bookingId)) &&
       recoveryReady &&
@@ -717,12 +797,20 @@
   function approvalMessage(): string {
     const booking = bookings.find((booking) => booking.documentId === approval?.bookingId);
     if (!booking || !approval) return '';
-    return `Name: ${getBookingName(booking)}\nE-Mail: ${booking.contact_person.email || 'Keine E-Mail'}\n\n${customizationWarning(booking, approval.edits) ?? ''}\n\nMöchtest du fortfahren?`;
+    const warning =
+      customizationWarning(booking, approval.edits) ??
+      'Die Terminüberschreibung soll aus dem aktuellen Besuchsplan entfernt werden.';
+    const currentVisit =
+      approval.edits.assigned_time_slot_overwrite?.value === null && visitDrafts
+        ? `\nAktueller Besuch: ${describeCurrentVisit(booking, new Intl.DateTimeFormat().resolvedOptions().timeZone)}`
+        : '';
+    return `Name: ${getBookingName(booking)}\nE-Mail: ${booking.contact_person.email || 'Keine E-Mail'}${currentVisit}\n\n${warning}\n\nMöchtest du fortfahren?`;
   }
 
   function hasUnresolvedCustomization(bookingId: string): boolean {
     return (
       deferredRecoveryFields.has(bookingId) ||
+      visitDrafts?.work.has(bookingId) ||
       inputs.has(bookingId) ||
       failedFields.has(bookingId) ||
       approval?.bookingId === bookingId
@@ -781,10 +869,15 @@
 
   function updateReviewedTimeZone(timeZone: string | null): void {
     reviewedTimeZone = timeZone;
+    reviewedVersion = timeZone ? previewVersion : null;
   }
 
   function getReviewedTimeZone(): string | null {
-    if (reviewedTimeZone && mailTimeZone === reviewedTimeZone) {
+    if (
+      reviewedTimeZone &&
+      mailTimeZone === reviewedTimeZone &&
+      reviewedVersion === previewVersion
+    ) {
       return reviewedTimeZone;
     }
     reviewedTimeZone = null;
@@ -825,6 +918,7 @@
       if (
         !selectionState.selectedIds.has(id) ||
         !booking ||
+        visitDrafts?.work.has(id) ||
         booking.confirmation?.confirmation_sent
       )
         return false;
@@ -859,7 +953,13 @@
   }
 
   async function dispatchEmails(requestedIds: string[], kind: DispatchKind): Promise<void> {
-    if (!onSendEmails || isSending || isCheckingStatus) return;
+    if (
+      !onSendEmails ||
+      isSending ||
+      isCheckingStatus ||
+      requestedIds.some((id) => visitDrafts?.work.has(id))
+    )
+      return;
     // Acquire the dispatch guard before flushing; multiple approvals must not wait then send twice.
     isSending = true;
     closeConfirmDialog();
@@ -957,7 +1057,11 @@
     const bookingIds = [...new Set([...uncertainIds(), ...identityRecoveryIds])];
     if (!bookingIds.length || isCheckingStatus || isSending) return;
     // Do not let an in-flight customization acknowledgment overwrite a newer status read.
-    if (bookingIds.some((id) => Object.keys(fieldEdits.get(id) ?? {}).length > 0)) {
+    if (
+      bookingIds.some(
+        (id) => visitDrafts?.work.has(id) || Object.keys(fieldEdits.get(id) ?? {}).length > 0,
+      )
+    ) {
       sendError =
         'Speichere zuerst die Anpassungen, bevor du den Versandstatus prüfst. Durch diese Prüfung wurde keine E-Mail versendet.';
       return;
@@ -1250,7 +1354,7 @@
         isCheckingStatus ||
         (currentStep === 4 && initialSendCount === 0) ||
         (currentStep === 1 && selectionState.selectedIds.size === 0) ||
-        (currentStep === 3 && !reviewedTimeZone)}
+        (currentStep === 3 && (!reviewedTimeZone || reviewedVersion !== previewVersion))}
       class="rounded-lg bg-blue-600 px-6 py-2 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
     >
       {currentStep === 3 && hasBatchResults

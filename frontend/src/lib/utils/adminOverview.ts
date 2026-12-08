@@ -1,5 +1,7 @@
 import type { AdminBooking } from '$lib/types/admin';
-import { getBookingStatus, isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
+import { getBookingStatus } from '$lib/stores/derivedBookingStores.svelte';
+import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
+import { getPlanningAppointment, hasPlannedVisit } from './bookingPlanning';
 import {
   areChildrenAnyFilled,
   areChildrenComplete,
@@ -23,10 +25,11 @@ export const COMPLETION_CHOICES = ['empty', 'partial', 'complete'] as const;
 export const GIFT_CHOICES = ['empty', 'filled'] as const;
 export const ASSIGNMENT_CHOICES = ['unassigned', 'assigned'] as const;
 export const DELIVERY_CHOICES = ['notSent', 'sent'] as const;
-export const EMAIL_DELIVERY_CHOICES = ['ready', 'unassigned', 'sent'] as const;
+export const EMAIL_DELIVERY_CHOICES = ['ready', 'teamless', 'unassigned', 'sent'] as const;
 export const DELIVERY_LABELS = {
   notSent: 'Nicht versendet',
-  ready: 'Bereit zum Senden',
+  ready: 'Termin und Team zugewiesen',
+  teamless: 'Termin ohne Team',
   unassigned: 'Nicht zugewiesen',
   sent: 'Versendet',
 } satisfies Record<Delivery | EmailDelivery, string>;
@@ -43,7 +46,8 @@ export type BookingFilterChoice =
 
 export function getEmailDelivery(booking: AdminBooking): EmailDelivery {
   if (booking.confirmation?.confirmation_sent === true) return 'sent';
-  return isReadyForConfirmation(booking) ? 'ready' : 'unassigned';
+  if (!isAppointmentTimestamp(getPlanningAppointment(booking))) return 'unassigned';
+  return hasPlannedVisit(booking) ? 'ready' : 'teamless';
 }
 
 export interface BookingSearches {
@@ -233,7 +237,7 @@ export function getBookingColumns(booking: AdminBooking, maxTimeSlots: number): 
     children,
     planning: getPlanningCompletion(planningColumns),
     details: combineCompletion([contact, gift === 'filled' ? 'complete' : 'empty', children]),
-    assignment: booking.confirmation?.assigned_time_slot ? 'assigned' : 'unassigned',
+    assignment: hasPlannedVisit(booking) ? 'assigned' : 'unassigned',
     delivery: booking.confirmation?.confirmation_sent ? 'sent' : 'notSent',
     hint: hint != null && isFilled(hint) ? hint : '',
   };
@@ -289,7 +293,11 @@ export function matchesBookingFilters(
     matchesChoice(columns.children, filters.children, COMPLETION_CHOICES) &&
     matchesChoice(columns.planning, filters.planning, COMPLETION_CHOICES) &&
     matchesChoice(columns.details, filters.details, COMPLETION_CHOICES) &&
-    matchesChoice(columns.assignment, filters.assignment, ASSIGNMENT_CHOICES) &&
+    matchesChoice(
+      emailDelivery ? (hasPlannedVisit(booking) ? 'assigned' : 'unassigned') : columns.assignment,
+      filters.assignment,
+      ASSIGNMENT_CHOICES,
+    ) &&
     (emailDelivery
       ? matchesChoice(getEmailDelivery(booking), emailDelivery, EMAIL_DELIVERY_CHOICES)
       : matchesChoice(columns.delivery, filters.delivery, DELIVERY_CHOICES)) &&
