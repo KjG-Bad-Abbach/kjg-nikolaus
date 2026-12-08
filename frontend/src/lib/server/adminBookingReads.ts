@@ -30,6 +30,7 @@ interface CollectionPage<T> {
 export interface AdminBusinessConfig {
   time_zone: string;
   max_time_slots: number;
+  registration_start?: string | null;
   route_planning_deadline: string | null;
   final_deadline: string | null;
   external_frontend_url: string | null;
@@ -220,6 +221,7 @@ function bookingConfig(config: Record<string, unknown>): AdminBusinessConfig {
   return {
     time_zone: config.time_zone,
     max_time_slots: maxTimeSlots,
+    registration_start: validDate(config.registration_start) ? config.registration_start : null,
     route_planning_deadline: validDate(config.route_planning_deadline)
       ? config.route_planning_deadline
       : null,
@@ -318,9 +320,9 @@ export async function readAdminBookings(
 }
 
 export async function readAdminConfig(context: AdminReadContext): Promise<AdminBusinessConfig> {
-  // Fetch config for max_time_slots and route_planning_deadline
+  // Fetch only the Config fields used by the booking admin portal.
   const response = await context.fetch(
-    `${context.internalApiBaseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
+    `${context.internalApiBaseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone&fields[6]=registration_start`,
     context.options,
   );
   if (!response.ok) throw new Error('Failed to load configuration');

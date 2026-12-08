@@ -162,15 +162,16 @@ Assignment interaction state belongs to the page instance; its protected action 
 
 ## Shared data drives deadline cards and work hints
 
-Every authenticated admin page shows the same two deadline cards; login does not read protected business data or show the cards.
-The configuration projection contains `max_time_slots`, `time_zone`, `usesDefaultTemplates`, nullable deadlines (`route_planning_deadline` and `final_deadline`), and the validated, nullable public booking base `external_frontend_url`.
+Every authenticated admin page shows both deadline cards and, when configured, an `Anmeldestart` card; login does not read protected business data or show the cards.
+The configuration projection contains `max_time_slots`, `time_zone`, `usesDefaultTemplates`, the nullable `registration_start`, nullable deadlines (`route_planning_deadline` and `final_deadline`), and the validated, nullable public booking base `external_frontend_url`.
 Raw email templates, tokens and transport settings remain server-side.
 Missing or invalid dates become unavailable independently, so an unavailable final deadline does not invalidate a known planning cutoff.
 Booking and configuration failures retain distinct errors and preserve healthy resources; counts become unknown rather than a successful empty collection.
 
 The planning card groups bookings by street address and the required number of preferred time slots.
 The final card groups bookings by all required wizard data, including planning fields.
-Each booking belongs to exactly one complete, partial or empty group on each card.
+Each booking belongs to exactly one complete, partial or empty group on each deadline card.
+The `Anmeldestart` card shows no booking counts and remains visible as `Anmeldephase begonnen` after the start.
 Successful empty collections remain neutral; they do not prove work complete.
 
 The layout owns one mounted, context-scoped clock shared by cards, table phases and existing edit gates.

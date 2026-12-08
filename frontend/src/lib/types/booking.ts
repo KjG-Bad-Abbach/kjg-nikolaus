@@ -68,6 +68,7 @@ export interface Config {
   time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
+  registration_start?: SvelteDate | null;
   route_planning_deadline: SvelteDate | null;
   final_deadline: SvelteDate | null;
   introduction_text: RichTextNode[];

@@ -234,7 +234,7 @@ describe('admin authentication routes', () => {
         },
       },
       {
-        path: '/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone',
+        path: '/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone&fields[6]=registration_start',
         bearer: accessToken,
         result: { data: { time_zone: 'Europe/Berlin', max_time_slots: 2 } },
       },

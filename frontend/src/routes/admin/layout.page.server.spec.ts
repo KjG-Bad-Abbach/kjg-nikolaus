@@ -21,6 +21,7 @@ const configuration = {
 };
 const businessConfig = {
   ...configuration,
+  registration_start: null,
   final_deadline: null,
   external_frontend_url: null,
   usesDefaultTemplates: true,
@@ -115,7 +116,7 @@ describe('admin layout server load', () => {
       logoutUnconfirmed: false,
     });
     expect(vi.mocked(event.fetch).mock.calls[2][0]).toBe(
-      `${origin}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
+      `${origin}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone&fields[6]=registration_start`,
     );
   });
 

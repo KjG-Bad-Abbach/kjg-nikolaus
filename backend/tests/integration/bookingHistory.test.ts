@@ -574,6 +574,94 @@ it(
 );
 
 it(
+  "Public booking creation opens exactly at registration start without blocking earlier edits",
+  async () => {
+    // Arrange
+    const fixture = await createHistoryFixture();
+    try {
+      const app = await fixture.load();
+      app.server.mount();
+      vi.spyOn(app.plugin("email").provider, "send").mockResolvedValue(
+        undefined,
+      );
+      const configs = app.documents("api::config.config");
+      const config = await configs.findFirst();
+      const bookings = app.documents(bookingUid);
+      const history = app.documents(historyUid);
+      const booking = await bookings.create({
+        data: { contact_person: contact },
+      });
+      const registrationStart = "2099-11-30T00:00:00.000Z";
+      await configs.update({
+        documentId: config.documentId,
+        data: {
+          registration_start: registrationStart,
+          route_planning_deadline: "2099-12-01T00:00:00.000Z",
+          final_deadline: "2099-12-05T00:00:00.000Z",
+        },
+      });
+      const bookingCount = await bookings.count();
+      const historyCount = await history.count();
+      const submit = () =>
+        mountedRequest(app, "POST", "/api/bookings", config.api_token, {
+          contact_person: { ...contact, email: "new-family@example.invalid" },
+        });
+
+      const registrationStart_ms = Date.parse(registrationStart);
+      const offset_ms = -1;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(registrationStart_ms + offset_ms);
+
+      // Act
+      const publicConfig = await mountedRequest(
+        app,
+        "GET",
+        "/api/config?fields[0]=registration_start",
+      );
+      const rejected = await submit();
+
+      // Assert
+      expect(publicConfig).toMatchObject({
+        status: 200,
+        body: { data: { registration_start: registrationStart } },
+      });
+      expect(rejected).toMatchObject({
+        status: 403,
+        body: { error: { message: "Registration has not started yet." } },
+      });
+      expect(await bookings.count()).toBe(bookingCount);
+      expect(await history.count()).toBe(historyCount);
+
+      // Act: edit before opening, then submit at the exact opening instant.
+      const additional_notes = "Edited before registration opened";
+      const edited = await mountedRequest(
+        app,
+        "PUT",
+        `/api/bookings/${booking.documentId}`,
+        config.api_token,
+        { additional_notes },
+      );
+      vi.setSystemTime(registrationStart_ms);
+      const created = await submit();
+
+      // Assert
+      expect(edited.status).toBe(200);
+      expect(
+        await bookings.findOne({ documentId: booking.documentId }),
+      ).toMatchObject({
+        additional_notes,
+      });
+      expect(created.status).toBe(201);
+      expect(await bookings.count()).toBe(bookingCount + 1);
+    } finally {
+      vi.useRealTimers();
+      await fixture.destroy();
+    }
+  },
+  timeout_ms,
+);
+
+it(
   "History retains a relation-backed legacy snapshot and tombstone under existing read permissions",
   async () => {
     const fixture = await createHistoryFixture();
@@ -590,6 +678,7 @@ it(
       await app.documents("api::config.config").update({
         documentId: config.documentId,
         data: {
+          registration_start: null,
           route_planning_deadline: "2099-12-01T00:00:00Z",
           final_deadline: "2099-12-05T00:00:00Z",
         },
@@ -620,10 +709,13 @@ it(
       );
       expect(sameValue.status).toBe(200);
 
-      // Arrange: close registration while leaving the final deadline in the future.
+      // Arrange: close registration and set a future start to verify which gate wins.
       await app.documents("api::config.config").update({
         documentId: config.documentId,
-        data: { route_planning_deadline: "2000-01-01T00:00:00Z" },
+        data: {
+          registration_start: "2099-11-30T00:00:00Z",
+          route_planning_deadline: "2000-01-01T00:00:00Z",
+        },
       });
       const bookingCount = await bookings.count();
       const historyCount = await history.count();

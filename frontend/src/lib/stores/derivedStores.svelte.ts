@@ -18,6 +18,11 @@ class DerivedStores {
     return deadline !== null && otherDeadline !== null && this.currentTime_ms < deadline.getTime();
   }
 
+  get upcomingRegistrationStart(): Date | null {
+    const start = optionsStore.registration_start;
+    return start && this.currentTime_ms < start.getTime() ? start : null;
+  }
+
   /**
    * Can edit route planning (deadline not passed)
    */

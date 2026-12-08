@@ -30,7 +30,8 @@ function parseDeadline(deadline: string | null): SvelteDate | null {
  */
 export async function loadConfig(): Promise<Config> {
   const response = await sendRequest<{
-    data: Omit<Config, 'route_planning_deadline' | 'final_deadline'> & {
+    data: Omit<Config, 'registration_start' | 'route_planning_deadline' | 'final_deadline'> & {
+      registration_start?: string | null;
       route_planning_deadline: string | null;
       final_deadline: string | null;
     };
@@ -40,6 +41,7 @@ export async function loadConfig(): Promise<Config> {
 
   return {
     ...response.data,
+    registration_start: parseDeadline(response.data.registration_start ?? null),
     route_planning_deadline: parseDeadline(response.data.route_planning_deadline),
     final_deadline: parseDeadline(response.data.final_deadline),
   };

@@ -70,6 +70,7 @@ describe('DeadlineSummary', () => {
 
     // Assert
     const summary = page.getByTestId('deadline-summary');
+    await expect.element(summary.getByTestId('start-deadline-card')).not.toBeInTheDocument();
     await expect
       .element(summary.getByTestId('planning-deadline-card'))
       .toHaveTextContent('Routenplanungsfrist');
@@ -90,6 +91,33 @@ describe('DeadlineSummary', () => {
       .toHaveTextContent('3 T 3 Std 30 Min');
     await expect.element(summary).not.toHaveTextContent('Time slot assignment enabled');
     await expect.element(summary).not.toHaveTextContent('View-only mode');
+  });
+
+  it('DeadlineSummary_RegistrationStart_Expect_CardRemainsAtStartWithoutCompletionCounts', async () => {
+    // Arrange
+    const registrationStart = '2024-12-05T10:00:01Z';
+    const utc = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC' }).resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(utc);
+    render(DeadlineSummary, {
+      ...props,
+      bookings: [completeBooking],
+      config: { ...config, registration_start: registrationStart },
+    });
+    const start = page.getByTestId('start-deadline-card');
+    const countdown = start.getByTestId('countdown-timer');
+    await expect.element(start.getByRole('heading', { name: 'Anmeldestart' })).toBeVisible();
+    await expect.element(start).toHaveTextContent('05.12.2024 10:00 Uhr');
+    await expect.element(countdown).toHaveTextContent('0 T 0 Std 0 Min');
+    await expect.element(start.getByTestId('completion-counts')).not.toBeInTheDocument();
+
+    // Act
+    const untilStart_ms = 1000;
+    await vi.advanceTimersByTimeAsync(untilStart_ms);
+
+    // Assert
+    await expect.element(start).toBeVisible();
+    await expect.element(countdown).toHaveTextContent('Anmeldephase begonnen');
+    await expect.element(start.getByTestId('completion-counts')).not.toBeInTheDocument();
   });
 
   it.each([

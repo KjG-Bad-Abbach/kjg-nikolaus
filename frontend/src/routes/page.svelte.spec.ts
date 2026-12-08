@@ -22,6 +22,7 @@ const config = {
   privacy_policy_link: null,
   legal_notice_link: null,
 };
+const registrationStart = '2099-11-15T12:00:00.250Z';
 const timeSlots = [
   {
     id: 1,
@@ -107,7 +108,7 @@ describe('/+page.svelte', () => {
 
   function arrangeResume(
     booking: ReturnType<typeof savedBooking>,
-    resumeConfig: typeof config,
+    resumeConfig: typeof config & { registration_start?: string },
   ): void {
     vi.mocked(sendRequest).mockImplementation(async ({ url, method = 'GET' }) => {
       if (method === 'GET') {
@@ -208,7 +209,7 @@ describe('/+page.svelte', () => {
     'ZoneNotice_BerlinBrowserConfiguredBerlinParisTokyo_Expect_IdentityBasedNoticeAndLocalDeadline(%s)',
     async (mailZone, notice) => {
       // Arrange
-      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
       const initialTime_ms = Date.parse('2030-11-01T12:00:00Z');
       vi.setSystemTime(initialTime_ms);
       const deadline = new SvelteDate('2030-12-01T22:00:00Z');
@@ -804,7 +805,7 @@ describe('/+page.svelte', () => {
 
   it('Registration_RoutePlanningDeadlineWhileFormIsOpen_Expect_ClosureAndClockCleanup', async () => {
     // Arrange
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const clockInterval_ms = 1000;
     const routeDeadline_ms = Date.parse(config.route_planning_deadline);
     const initialTime_ms = routeDeadline_ms - clockInterval_ms;
@@ -844,6 +845,92 @@ describe('/+page.svelte', () => {
 
     // Assert
     expect(clock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'Registration_FutureStartWithIntroduction=%s_Expect_WizardAppearsExactlyAtStart',
+    async (withIntroduction) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      const timeUntilStart_ms = 250;
+      vi.setSystemTime(Date.parse(registrationStart) - timeUntilStart_ms);
+      vi.mocked(sendRequest).mockResolvedValueOnce({
+        data: {
+          ...config,
+          registration_start: registrationStart,
+          introduction_text: withIntroduction
+            ? [{ type: 'paragraph', children: [{ type: 'text', text: 'Book a Nikolaus visit.' }] }]
+            : [],
+        },
+      });
+      const notice = page.getByText(/^Anmeldung ab .+ Uhr\.$/);
+      const start = page.getByTestId('qa-intro-start');
+      const contact = page.getByTestId('qa-contact-form');
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' });
+
+      try {
+        // Act
+        render(Page, { data: pageData });
+        const beforeStart_ms = timeUntilStart_ms - 1;
+        await vi.advanceTimersByTimeAsync(beforeStart_ms);
+
+        // Assert
+        await expect.element(notice).toBeVisible();
+        await expect.element(notice).toHaveTextContent('Anmeldung ab So 15.11.2099 13:00 Uhr.');
+        await expect.element(start).not.toBeInTheDocument();
+        await expect.element(contact).not.toBeInTheDocument();
+
+        // Act
+        const toStart_ms = 1;
+        await vi.advanceTimersByTimeAsync(toStart_ms);
+
+        // Assert
+        expect(Date.now()).toBe(Date.parse(registrationStart));
+        expect(notice.query()).not.toBeInTheDocument();
+        expect((withIntroduction ? start : contact).query()).toBeVisible();
+        expect(sendRequest).toHaveBeenCalledExactlyOnceWith({ url: '/api/config?populate=*' });
+      } finally {
+        await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' });
+      }
+    },
+  );
+
+  it.each([undefined, null, registrationStart])(
+    'Registration_WithoutFutureStart(%s)_Expect_ContactFormWithoutStartNotice',
+    async (start) => {
+      // Arrange
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2099-11-16T12:00:00Z'));
+      vi.mocked(sendRequest).mockResolvedValueOnce({
+        data: { ...config, ...(start === undefined ? {} : { registration_start: start }) },
+      });
+
+      // Act
+      render(Page, { data: pageData });
+
+      // Assert
+      await expect.element(page.getByTestId('qa-contact-form')).toBeVisible();
+      await expect.element(page.getByText(/^Anmeldung ab /)).not.toBeInTheDocument();
+    },
+  );
+
+  it('Registration_ExistingBookingBeforeStart_Expect_AddressRemainsEditable', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-14T12:00:00Z'));
+    arrangeResume(savedBooking(timeSlots.slice(0, 1), []), {
+      ...config,
+      registration_start: registrationStart,
+    });
+    render(Page, { data: pageData });
+
+    // Act
+    await page.getByTestId('qa-step-address').click();
+
+    // Assert
+    await expect.element(page.getByTestId('qa-address-street')).toHaveValue('Main Street');
+    await expect.element(page.getByTestId('qa-address-street')).not.toHaveAttribute('readonly');
+    await expect.element(page.getByText(/^Anmeldung ab /)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -922,7 +1009,7 @@ describe('/+page.svelte', () => {
 
   it('Registration_SubmitAtRoutePlanningDeadlineBeforeClockTick_Expect_ClosureWithoutRequest', async () => {
     // Arrange
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const routeDeadline_ms = Date.parse(config.route_planning_deadline);
     const timeBeforeDeadline_ms = 1;
     vi.setSystemTime(routeDeadline_ms - timeBeforeDeadline_ms);

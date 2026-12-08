@@ -11,6 +11,7 @@ export interface Options {
   time_zone: string | null;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
+  registration_start: SvelteDate | null;
   route_planning_deadline: SvelteDate | null;
   final_deadline: SvelteDate | null;
   introduction_text: RichTextNode[];
@@ -23,6 +24,7 @@ class OptionsStore {
   time_zone = $state<string | null>(null);
   show_search_for_time_slots = $state(false);
   max_time_slots = $state(3);
+  registration_start = $state<SvelteDate | null>(null);
   route_planning_deadline = $state<SvelteDate | null>(null);
   final_deadline = $state<SvelteDate | null>(null);
   introduction_text = $state<RichTextNode[]>([]);
@@ -38,6 +40,7 @@ class OptionsStore {
     if (data.show_search_for_time_slots !== undefined)
       this.show_search_for_time_slots = data.show_search_for_time_slots;
     if (data.max_time_slots !== undefined) this.max_time_slots = data.max_time_slots;
+    if (data.registration_start !== undefined) this.registration_start = data.registration_start;
     if (data.route_planning_deadline !== undefined)
       this.route_planning_deadline = data.route_planning_deadline;
     if (data.final_deadline !== undefined) this.final_deadline = data.final_deadline;
@@ -54,6 +57,7 @@ class OptionsStore {
     this.time_zone = null;
     this.show_search_for_time_slots = false;
     this.max_time_slots = 3;
+    this.registration_start = null;
     this.route_planning_deadline = null;
     this.final_deadline = null;
     this.introduction_text = [];

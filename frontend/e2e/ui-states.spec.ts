@@ -11,6 +11,52 @@ import { expectDeadlinesEditable, expectDeadlinesLocked } from './utils/deadline
 import { WizardPage } from './pages/wizardPage';
 
 test.describe('UI States & Edge Cases', () => {
+  test.describe('Registration start', () => {
+    test.use({ timezoneId: 'Europe/Berlin' });
+
+    test('opens new registrations at the configured start without blocking existing links', async ({
+      page,
+    }) => {
+      // Arrange
+      const scenario = createResumeScenario();
+      const start = '2030-11-15T18:01:00.000Z';
+      scenario.config.registration_start = start;
+      await registerScenario(page, scenario);
+      await page.clock.setFixedTime(new Date('2030-11-15T18:00:00.000Z'));
+      const wizard = new WizardPage(page);
+      const startNotice = page.getByText(/^Anmeldung ab .+ Uhr\.$/);
+
+      // Act
+      await wizard.goto();
+
+      // Assert
+      await expect(startNotice).toBeVisible();
+      await expect(startNotice).toHaveText('Anmeldung ab Fr 15.11. 19:01 Uhr.');
+      await expect(wizard.introStartButton()).toHaveCount(0);
+      await expect(wizard.contactStep().form()).toHaveCount(0);
+
+      // Act
+      await wizard.resume(scenario.bookings[0].documentId);
+      await wizard.jumpToStep('address');
+
+      // Assert
+      await expect(page.getByTestId('qa-address-street')).toHaveValue(
+        scenario.bookings[0].location.street,
+      );
+      await expect(page.getByTestId('qa-address-street')).toBeEditable();
+      await expect(startNotice).toHaveCount(0);
+
+      // Act
+      await wizard.goto();
+      await expect(startNotice).toBeVisible();
+      await page.clock.setFixedTime(new Date(start));
+      await wizard.startWizard();
+
+      // Assert
+      await expect(startNotice).toHaveCount(0);
+    });
+  });
+
   test('closes new registrations at the route planning deadline but still opens existing links', async ({
     page,
   }) => {

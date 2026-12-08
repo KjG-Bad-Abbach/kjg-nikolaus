@@ -40,6 +40,7 @@ export interface ConfigData {
   time_zone: string;
   show_search_for_time_slots: boolean;
   max_time_slots: number;
+  registration_start?: string | null;
   route_planning_deadline: string;
   final_deadline: string;
   external_frontend_url: string;

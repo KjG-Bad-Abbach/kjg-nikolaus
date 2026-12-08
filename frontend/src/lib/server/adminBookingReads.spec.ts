@@ -669,6 +669,7 @@ describe('admin read companions', () => {
     // Arrange
     const emailConfig = {
       ...config,
+      registration_start: '2026-11-01T10:00:00Z',
       final_deadline: '2026-12-01T00:00:00Z',
       confirmation_email_subject_template: 'Hello',
       confirmation_email_body_template: [
@@ -686,6 +687,7 @@ describe('admin read companions', () => {
     // Assert
     expect(result).toEqual({
       ...config,
+      registration_start: emailConfig.registration_start,
       final_deadline: emailConfig.final_deadline,
       external_frontend_url: 'https://booking.example.org/visits///',
       usesDefaultTemplates: false,
@@ -700,6 +702,7 @@ describe('admin read companions', () => {
       'fields[3]': 'confirmation_email_subject_template',
       'fields[4]': 'confirmation_email_body_template',
       'fields[5]': 'time_zone',
+      'fields[6]': 'registration_start',
     });
     expect(options).toEqual(readContext.options);
     expect(readContext.fetch).toHaveBeenCalledTimes(1);
@@ -713,6 +716,7 @@ describe('admin read companions', () => {
     // Assert
     expect(result).toEqual({
       ...config,
+      registration_start: null,
       final_deadline: null,
       external_frontend_url: null,
       usesDefaultTemplates: true,
@@ -731,6 +735,7 @@ describe('admin read companions', () => {
       // Assert
       expect(result).toEqual({
         ...config,
+        registration_start: null,
         final_deadline: null,
         external_frontend_url: null,
         usesDefaultTemplates: true,
@@ -743,6 +748,18 @@ describe('admin read companions', () => {
     ['missing route', { route_planning_deadline: undefined }, null, '2026-12-01T00:00:00Z'],
     ['invalid route', { route_planning_deadline: 42 }, null, '2026-12-01T00:00:00Z'],
     ['both invalid', { route_planning_deadline: '', final_deadline: {} }, null, null],
+    [
+      'invalid start',
+      { registration_start: 'invalid' },
+      config.route_planning_deadline,
+      '2026-12-01T00:00:00Z',
+    ],
+    [
+      'null start',
+      { registration_start: null },
+      config.route_planning_deadline,
+      '2026-12-01T00:00:00Z',
+    ],
     [
       'final before route',
       { final_deadline: '2026-11-01T00:00:00Z' },
@@ -762,6 +779,7 @@ describe('admin read companions', () => {
       expect(result).toEqual({
         time_zone: config.time_zone,
         max_time_slots: 2,
+        registration_start: null,
         route_planning_deadline: routePlanningDeadline,
         final_deadline: finalDeadline,
         external_frontend_url: null,

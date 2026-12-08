@@ -55,6 +55,9 @@
       "required": true,
       "default": false
     },
+    "registration_start": {
+      "type": "datetime"
+    },
     "route_planning_deadline": {
       "type": "datetime"
     },

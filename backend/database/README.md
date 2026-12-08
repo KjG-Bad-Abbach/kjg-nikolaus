@@ -53,6 +53,18 @@ Confirmation operations reject missing, unlisted or runtime-unsupported values w
 Clients must refresh configuration and preview after a timezone change; browser-local page dates and inputs keep their existing behavior.
 The [persistence tests](../tests/integration/persistence.test.ts) exercise native document/Content Manager validation, public Config exposure, missing-value backfill and valid-value/timestamp preservation across restart.
 
+## Registration start is an optional Config datetime
+
+Deploy and restart the backend before deploying the new frontend: the frontend requests `registration_start`, and older backends reject that field.
+Strapi adds the nullable `Config.registration_start` column on startup through native schema synchronization.
+No custom migration or backfill is needed; an unset value preserves the existing booking window.
+Wait until both upgrades are complete before setting the opening instant in Content Manager > Config.
+Clear the field to remove the start restriction.
+After changing or clearing the start, reload any open public booking page to pick up the new schedule.
+Public booking creation opens at that instant only if the existing deadlines allow it; the route-planning cutoff still takes precedence.
+The start does not affect edits to existing bookings.
+When [validating the deployment](#validate-schema-changes-before-deployment), check that the new field is unset on existing Config and that the configured deadlines are unchanged.
+
 ## Daily teams use nullable confirmation membership
 
 The [team schema](../src/api/team/content-types/team/schema.json) adds a native `teams` collection with document identity, required string `name`, required calendar `date` and `draftAndPublish: false`.

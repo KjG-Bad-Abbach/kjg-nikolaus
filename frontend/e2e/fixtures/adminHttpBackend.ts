@@ -101,7 +101,10 @@ export interface AdminScenario {
   }>;
   timeSlots: AdminTimeSlot[];
   teams: Array<{ id: number; documentId: string; name: string; date: string }>;
-  config: Pick<ConfigData, 'id' | 'time_zone' | 'max_time_slots' | 'route_planning_deadline'> & {
+  config: Pick<
+    ConfigData,
+    'id' | 'time_zone' | 'max_time_slots' | 'registration_start' | 'route_planning_deadline'
+  > & {
     documentId: string;
     external_frontend_url?: string;
     final_deadline: string;
@@ -492,6 +495,7 @@ export async function startAdminHttpBackend(
         if (url.searchParams.has('fields[3]'))
           fields.push('confirmation_email_subject_template', 'confirmation_email_body_template');
         if (url.searchParams.has('fields[5]')) fields.push('time_zone');
+        if (url.searchParams.has('fields[6]')) fields.push('registration_start');
         assert.deepEqual(
           { ...query },
           Object.fromEntries(fields.map((field, index) => [`fields[${index}]`, field])),

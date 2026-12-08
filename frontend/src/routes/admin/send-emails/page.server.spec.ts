@@ -73,6 +73,7 @@ const emailConfig = {
 const businessConfig = {
   time_zone: emailConfig.time_zone,
   max_time_slots: emailConfig.max_time_slots,
+  registration_start: null,
   route_planning_deadline: emailConfig.route_planning_deadline,
   final_deadline: emailConfig.final_deadline,
   external_frontend_url: null,
@@ -373,6 +374,7 @@ describe('send emails server load', () => {
         'confirmation_email_subject_template',
         'confirmation_email_body_template',
         'time_zone',
+        'registration_start',
       ]);
     },
   );
@@ -447,6 +449,7 @@ describe('send emails server load', () => {
       bookings: [],
       config: {
         time_zone: emailConfig.time_zone,
+        registration_start: null,
         final_deadline: null,
         route_planning_deadline: emailConfig.route_planning_deadline,
         max_time_slots: 2,

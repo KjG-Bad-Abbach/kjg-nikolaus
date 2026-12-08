@@ -7,8 +7,11 @@ vi.mock("@strapi/strapi", () => ({
   },
 }));
 
+const registrationStart = "2026-11-30T00:00:00.000Z";
+const registrationStart_ms = Date.parse(registrationStart);
 const routePlanningDeadline = "2026-12-01T00:00:00.000Z";
 const routePlanningDeadline_ms = Date.parse(routePlanningDeadline);
+const startAfterPlanningDeadline = "2026-12-02T00:00:00.000Z";
 const finalDeadline = "2026-12-05T00:00:00.000Z";
 
 afterEach(() => vi.useRealTimers());
@@ -76,6 +79,9 @@ describe.each(["create", "update"] as const)("%s", (action) => {
     const { controller, core, ctx, service } = createHarness({
       route_planning_deadline: routePlanningDeadline,
       final_deadline: finalDeadline,
+      ...(action === "update" && {
+        registration_start: startAfterPlanningDeadline,
+      }),
     });
 
     // Act
@@ -90,6 +96,49 @@ describe.each(["create", "update"] as const)("%s", (action) => {
 });
 
 it.each([
+  { state: "NullStart", start: null, offset_ms: -1 },
+  { state: "ExactlyAtStart", start: registrationStart, offset_ms: 0 },
+])("create_$state_Expect_SavedBooking", async ({ start, offset_ms }) => {
+  // Arrange
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(registrationStart_ms + offset_ms);
+  const { controller, core, ctx } = createHarness({
+    registration_start: start,
+    route_planning_deadline: routePlanningDeadline,
+    final_deadline: finalDeadline,
+  });
+
+  // Act
+  await controller.create(ctx);
+
+  // Assert
+  expect(core.create).toHaveBeenCalledExactlyOnceWith(ctx);
+});
+
+it("create_BeforeStart_Expect_ForbiddenBeforeMutation", async () => {
+  // Arrange
+  const offset_ms = -1;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(registrationStart_ms + offset_ms);
+  const { controller, core, ctx, service } = createHarness({
+    registration_start: registrationStart,
+    route_planning_deadline: routePlanningDeadline,
+    final_deadline: finalDeadline,
+  });
+
+  // Act
+  const result = controller.create(ctx);
+
+  // Assert
+  await expect(result).rejects.toMatchObject({
+    status: 403,
+    message: "Registration has not started yet.",
+  });
+  expect(core.create).not.toHaveBeenCalled();
+  expect(service.clean).not.toHaveBeenCalled();
+});
+
+it.each([
   { state: "ExactlyAtDeadline", deadline: routePlanningDeadline, offset_ms: 0 },
   { state: "AfterDeadline", deadline: routePlanningDeadline, offset_ms: 1 },
   { state: "InvalidDeadline", deadline: "invalid date", offset_ms: -1 },
@@ -100,6 +149,7 @@ it.each([
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(routePlanningDeadline_ms + offset_ms);
     const { controller, core, ctx, service } = createHarness({
+      registration_start: startAfterPlanningDeadline,
       route_planning_deadline: deadline,
       final_deadline: finalDeadline,
     });

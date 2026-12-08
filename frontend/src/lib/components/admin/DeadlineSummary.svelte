@@ -61,6 +61,13 @@
   const cards = $derived(
     [
       {
+        key: 'start',
+        label: 'Anmeldestart',
+        description: 'Beginn der Anmeldephase',
+        deadline: config?.registration_start,
+        counts: undefined,
+      },
+      {
         key: 'planning',
         label: 'Routenplanungsfrist',
         description: 'Adresse und gewählte Zeitfenster',
@@ -74,7 +81,9 @@
         deadline: config?.final_deadline,
         counts: counts?.final,
       },
-    ].map((card) => ({ ...card, ...getDeadlinePresentation(card.deadline) })),
+    ]
+      .filter((card) => card.key !== 'start' || card.deadline)
+      .map((card) => ({ ...card, ...getDeadlinePresentation(card.deadline) })),
   );
 
   onMount(() => {
@@ -82,7 +91,10 @@
   });
 </script>
 
-<div class="mb-6 grid gap-3 md:grid-cols-2" data-testid="deadline-summary">
+<div
+  class="mb-6 grid gap-3 {config?.registration_start ? 'md:grid-cols-3' : 'md:grid-cols-2'}"
+  data-testid="deadline-summary"
+>
   {#each cards as card (card.key)}
     <article
       class="rounded-lg border p-4"
@@ -102,22 +114,26 @@
         class:text-gray-600={card.state !== 'upcoming'}
         data-testid="countdown-timer"
       >
-        {card.countdown}
+        {card.key === 'start' && card.state === 'elapsed'
+          ? 'Anmeldephase begonnen'
+          : card.countdown}
       </p>
-      <div class="mt-2 text-sm text-gray-600" data-testid="completion-counts">
-        {#if card.counts}
-          <div class="flex flex-wrap gap-x-3">
-            <span>{`Vollständig: ${card.counts.complete}`}</span>
-            <span>{`Teilweise: ${card.counts.partial}`}</span>
-            <span>{`Leer: ${card.counts.empty}`}</span>
-          </div>
-          {#if bookings.length === 0}
-            <p>Keine Buchungen vorhanden</p>
+      {#if card.key !== 'start'}
+        <div class="mt-2 text-sm text-gray-600" data-testid="completion-counts">
+          {#if card.counts}
+            <div class="flex flex-wrap gap-x-3">
+              <span>{`Vollständig: ${card.counts.complete}`}</span>
+              <span>{`Teilweise: ${card.counts.partial}`}</span>
+              <span>{`Leer: ${card.counts.empty}`}</span>
+            </div>
+            {#if bookings.length === 0}
+              <p>Keine Buchungen vorhanden</p>
+            {/if}
+          {:else}
+            <p>Buchungsstand unbekannt</p>
           {/if}
-        {:else}
-          <p>Buchungsstand unbekannt</p>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </article>
   {/each}
 </div>

@@ -19,6 +19,7 @@
   import ChildrenSummary from '$lib/components/summary/ChildrenSummary.svelte';
   import { uiStore, optionsStore, bookingStore, validationStore, derivedStores } from '$lib/stores';
   import { getValidationMessagesForSteps } from '$lib/utils/bookingValidation';
+  import { formatDateTime } from '$lib/utils/dateFormat';
   import { initializeBooking } from '$lib/utils/bookingInit';
   import type { ContactPerson, Location, Child } from '$lib/types/booking';
   import {
@@ -52,7 +53,12 @@
 
   let { data }: { data: PageData } = $props();
   const configLoaded = $derived(optionsStore.id !== null);
-  const canRegister = $derived(configLoaded && derivedStores.canEditRoutePlanning);
+  const upcomingRegistrationStart = $derived(
+    derivedStores.canEditRoutePlanning ? derivedStores.upcomingRegistrationStart : null,
+  );
+  const canRegister = $derived(
+    configLoaded && derivedStores.canEditRoutePlanning && !upcomingRegistrationStart,
+  );
   const showBookingWizard = $derived(Boolean(uiStore.bookingId) || canRegister);
   const registrationClosed = $derived(configLoaded && !showBookingWizard);
 
@@ -64,16 +70,26 @@
     optionsStore,
   };
 
+  // Align the clock with the registration boundary even between regular ticks.
+  $effect(() => {
+    const registrationStart_ms = optionsStore.registration_start?.getTime() ?? 0;
+    const clockInterval_ms = 1000;
+    let timer: ReturnType<typeof setTimeout>;
+    function tick(): void {
+      const now_ms = Date.now();
+      derivedStores.setCurrentTime(now_ms);
+      const untilStart_ms = registrationStart_ms - now_ms;
+      const nextTick_ms =
+        untilStart_ms > 0 ? Math.min(clockInterval_ms, untilStart_ms) : clockInterval_ms;
+      timer = setTimeout(tick, nextTick_ms);
+    }
+    tick();
+    return () => clearTimeout(timer);
+  });
+
   // Initialize on mount
   onMount(() => {
-    derivedStores.setCurrentTime(Date.now());
-    const clockInterval_ms = 1000;
-    const clockInterval = setInterval(
-      () => derivedStores.setCurrentTime(Date.now()),
-      clockInterval_ms,
-    );
     void initializeBooking(storeContext, data.publicConfig);
-    return () => clearInterval(clockInterval);
   });
 
   // Bind handlers with context
@@ -133,7 +149,11 @@
 <div class="mx-auto w-full max-w-3xl text-center" data-testid="qa-booking-root">
   <!-- Header -->
   <h1 class="mx-2 mb-4 text-4xl font-bold text-calypso">KjG Nikolaus Buchung</h1>
-  {#if registrationClosed}
+  {#if registrationClosed && upcomingRegistrationStart}
+    <p class="mx-2 text-lg text-calypso" role="status">
+      Anmeldung ab {formatDateTime(upcomingRegistrationStart)}.
+    </p>
+  {:else if registrationClosed}
     <p class="mx-2 text-lg text-calypso" role="status">
       Neue Anmeldungen sind geschlossen. Für deine bestehende Anmeldung nutze den Link aus deiner
       E-Mail.

@@ -604,6 +604,7 @@ export interface ApiConfigConfig extends Struct.SingleTypeSchema {
       Schema.Attribute.DefaultTo<3>;
     privacy_policy_link: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    registration_start: Schema.Attribute.DateTime;
     route_planning_deadline: Schema.Attribute.DateTime;
     show_search_for_time_slots: Schema.Attribute.Boolean &
       Schema.Attribute.Required &

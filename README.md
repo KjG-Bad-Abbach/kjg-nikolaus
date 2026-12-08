@@ -23,6 +23,8 @@ Complete these steps before opening bookings:
    Optional `PUBLIC_EXTERNAL_API_TOKEN` is browser-public; an empty override adopts `Config.api_token`, never an admin token or backend secret.
 3. Set both `route_planning_deadline` and `final_deadline` in Config.
    Booking creation and editing remain closed while either deadline is unset; startup warnings identify the missing setup.
+   To schedule when new registrations open, set `registration_start` in Config.
+   Leave it blank to allow registration as soon as both deadlines are configured and the route-planning deadline is still in the future.
    New registrations close at the route-planning deadline.
    Families with an existing booking can still use their email link to complete the remaining details until the final deadline.
 4. Review Config and the email templates, configure the [SMTP settings](backend/config/plugins.ts), and [create this season's time slots](#-create-the-time-slots).

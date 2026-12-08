@@ -1420,6 +1420,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
   // Arrange
   const scenario = createAdminScenario();
   scenario.config.time_zone = 'Asia/Tokyo';
+  scenario.config.registration_start = '2030-11-01T10:00:00Z';
   scenario.bookings[1].confirmation = {
     ...scenario.bookings[0].confirmation!,
     id: 902,
@@ -1438,7 +1439,7 @@ test('email fixture returns rich-text configuration and canned canonical triples
     const customization = { assigned_time_slot_overwrite: null, additional_hint_text: 'A\nB' };
     // Act
     const config = await fetch(
-      `${backend.baseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone`,
+      `${backend.baseUrl}/api/config?fields[0]=max_time_slots&fields[1]=route_planning_deadline&fields[2]=final_deadline&fields[3]=confirmation_email_subject_template&fields[4]=confirmation_email_body_template&fields[5]=time_zone&fields[6]=registration_start`,
       { headers: { Authorization: `Bearer ${client.jwt}` } },
     );
     const preview = await client.post('preview-email', {
