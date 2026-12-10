@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { deserialize } from '$app/forms';
   import EmailWizard from '$lib/components/admin/EmailWizard.svelte';
+  import { saveBookingCustomization } from '$lib/components/admin/EmailCustomizer.svelte';
   import BookingSelectionSummary from '$lib/components/admin/BookingSelectionSummary.svelte';
   import type { EmailPreviewContent } from '$lib/components/admin/EmailPreview.svelte';
   import type { AdminBooking } from '$lib/types/admin';
@@ -25,27 +26,12 @@
 
   let selectedCount = $state(0);
 
-  async function handleSaveCustomization(
+  function handleSaveCustomization(
     bookingId: string,
     patch: BookingCustomization,
     expectedOwnerId: number,
   ): Promise<SavedAssignment> {
-    const formData = new FormData();
-    formData.append('bookingId', bookingId);
-    formData.append('customization', JSON.stringify(patch));
-    formData.append('expectedOwnerId', String(expectedOwnerId));
-    const response = await fetch('?/saveCustomization', { method: 'POST', body: formData });
-    const result = deserialize<{ customization: SavedAssignment }, { error: string }>(
-      await response.text(),
-    );
-    if (result.type !== 'success') {
-      throw new Error(
-        result.type === 'failure'
-          ? result.data!.error
-          : 'Die Anpassungen konnten nicht gespeichert werden. Bitte versuche es erneut.',
-      );
-    }
-    return result.data!.customization;
+    return saveBookingCustomization('?/saveCustomization', bookingId, patch, expectedOwnerId);
   }
 
   async function handleSendEmails(

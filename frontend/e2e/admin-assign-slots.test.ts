@@ -210,9 +210,10 @@ async function expectSchedulingLocked(page: Page, bookingId: string): Promise<vo
   for (const control of await controls.all()) await expect(control).toBeDisabled();
   const details = page.getByTestId('booking-details');
   if (await details.isVisible()) {
-    const controls = details.locator('input, select');
-    await expect(controls).toHaveCount(3);
-    for (const control of await controls.all()) await expect(control).toBeDisabled();
+    await expect(details.locator('input, textarea')).toHaveCount(0);
+    await expect(details.getByRole('button', { name: / bearbeiten$/ })).toHaveCount(0);
+    const chooser = details.getByRole('combobox', { name: /^Zeitslot:/ });
+    await expect(chooser).toBeDisabled();
   }
 }
 
@@ -1328,9 +1329,9 @@ adminTest.describe('Persistent assignment', () => {
       ]) {
         await expect(details).toContainText(field);
       }
-      await expect(details.locator('input:not([type="datetime-local"]), textarea')).toHaveCount(0);
-      await expect(details.getByLabel('Besuchstermin', { exact: true })).toBeDisabled();
-      await expect(details.getByRole('combobox', { name: 'Team', exact: true })).toBeDisabled();
+      await expect(details.locator('input, textarea')).toHaveCount(0);
+      await expect(details.getByRole('combobox', { name: 'Team', exact: true })).toHaveCount(0);
+      await expect(details.getByRole('button', { name: / bearbeiten$/ })).toHaveCount(0);
       await expect(
         details.getByRole('combobox', { name: 'Zeitslot: Ada Alpha', exact: true }),
       ).toBeDisabled();

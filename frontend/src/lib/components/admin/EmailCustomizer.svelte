@@ -25,9 +25,16 @@
     assignmentConfirmation,
     type SavedAssignment,
   } from '$lib/stores/emailSelectionStore.svelte';
+  import {
+    confirmationChangeWarning,
+    needsConfirmationWarning,
+  } from '$lib/utils/confirmationWarning.svelte';
 
   export type CustomizationInputs = Partial<Record<keyof BookingCustomization, string>>;
-  type VisitWork = { patch?: AssignmentPatch; saving?: boolean; error?: string };
+  export type VisitField = 'appointment' | 'team' | 'hint';
+  type HintPatch = { additional_hint_text: string };
+  type VisitPatch = AssignmentPatch | HintPatch;
+  type VisitWork = { patch?: VisitPatch; saving?: boolean; error?: string };
   const draftContext = Symbol('visit-drafts');
   const assignmentSaveError =
     'Die Zuweisung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.';
@@ -88,6 +95,36 @@
     );
   }
 
+  export async function saveBookingCustomization(
+    url: string,
+    bookingId: string,
+    patch: BookingCustomization,
+    expectedOwnerId: number,
+  ): Promise<SavedAssignment> {
+    const body = new FormData();
+    body.set('bookingId', bookingId);
+    body.set('customization', JSON.stringify(patch));
+    body.set('expectedOwnerId', String(expectedOwnerId));
+    const response = await fetch(url, { method: 'POST', body });
+    const result = deserialize<{ customization: SavedAssignment }, { error: string }>(
+      await response.text(),
+    );
+    if (result.type !== 'success') {
+      throw new Error(
+        result.type === 'failure'
+          ? result.data!.error
+          : 'Die Anpassungen konnten nicht gespeichert werden. Bitte versuche es erneut.',
+      );
+    }
+    return result.data!.customization;
+  }
+
+  export function visitPatchField(patch: VisitPatch | undefined): VisitField | undefined {
+    if (!patch) return undefined;
+    if ('additional_hint_text' in patch) return 'hint';
+    return 'assigned_time_slot_overwrite' in patch ? 'appointment' : 'team';
+  }
+
   export function appointmentAssignmentPatch(
     booking: AdminBooking,
     time: string | null,
@@ -113,6 +150,7 @@
     slots: () => PlanningTimeSlot[],
     bookings: () => AdminBooking[],
     owner: () => number | null,
+    hasStoredHintDraft: (bookingId: string) => boolean,
   ) {
     const work = new SvelteMap<string, VisitWork>();
     const receipts = new SvelteMap<
@@ -121,6 +159,21 @@
     >();
     type Listener = (bookingId: string, saved: SavedAssignment | null) => void;
     const listeners = new SvelteSet<Listener>();
+    const hintWriteGuards = new SvelteSet<(bookingId: string) => boolean>();
+    function guardHintWrites(guard: (bookingId: string) => boolean): () => void {
+      const ownerId = owner();
+      const applies = (bookingId: string): boolean => owner() === ownerId && guard(bookingId);
+      hintWriteGuards.add(applies);
+      return () => {
+        hintWriteGuards.delete(applies);
+      };
+    }
+    function hintWriteBlocked(bookingId: string): boolean {
+      for (const guard of hintWriteGuards) {
+        if (guard(bookingId)) return true;
+      }
+      return hasStoredHintDraft(bookingId);
+    }
     function subscribe(listener: Listener): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -151,12 +204,36 @@
         owner(),
       );
     }
-    async function save(bookingId: string, patch: AssignmentPatch): Promise<void> {
+    async function writeHint(
+      bookingId: string,
+      patch: HintPatch,
+      ownerId: number,
+    ): Promise<SavedAssignment> {
+      const saved = await saveBookingCustomization(
+        `${resolve('/admin/send-emails')}?/saveCustomization`,
+        bookingId,
+        patch,
+        ownerId,
+      );
+      if (saved?.bookingId === bookingId) return saved;
+      throw new Error(
+        'Die Anpassungen konnten nicht gespeichert werden. Bitte versuche es erneut.',
+      );
+    }
+    async function save(bookingId: string, patch: VisitPatch): Promise<void> {
       if (!canEdit() || work.get(bookingId)?.saving) return;
+      const ownerId = owner();
+      const request =
+        'additional_hint_text' in patch
+          ? ownerId === null || hintWriteBlocked(bookingId)
+            ? null
+            : () => writeHint(bookingId, patch, ownerId)
+          : () => write(bookingId, patch);
+      if (!request) return;
       const current = { patch, saving: true };
       work.set(bookingId, current);
       try {
-        const saved = await write(bookingId, patch);
+        const saved = await request();
         if (work.get(bookingId) !== current) return;
         publish(bookingId, saved);
         work.delete(bookingId);
@@ -171,10 +248,13 @@
     }
     async function retry(
       booking: AdminBooking,
-      patch: AssignmentPatch,
-      approve: (current: AdminBooking, patch: AssignmentPatch, refreshed: boolean) => boolean,
+      patch: VisitPatch,
+      approve: (current: AdminBooking, patch: VisitPatch, refreshed: boolean) => boolean,
     ): Promise<void> {
-      if (patch.assigned_team !== null && patch.assigned_time_slot_overwrite !== null) {
+      if (
+        'additional_hint_text' in patch ||
+        (patch.assigned_team !== null && patch.assigned_time_slot_overwrite !== null)
+      ) {
         approve(booking, patch, false);
         return;
       }
@@ -222,6 +302,8 @@
       bookings: () => bookings().map(acknowledged),
       save,
       subscribe,
+      guardHintWrites,
+      hintWriteBlocked,
       write,
       refresh,
       retry,
@@ -253,6 +335,43 @@
     }
     return date.toISOString();
   }
+
+  function visitEditWarnings(
+    booking: AdminBooking,
+    patch: VisitPatch,
+    refreshed: boolean,
+    slots: PlanningTimeSlot[],
+    teams: DailyTeam[],
+    bookings: AdminBooking[],
+  ): string[] {
+    if ('additional_hint_text' in patch) {
+      return needsConfirmationWarning(booking) ? [confirmationChangeWarning] : [];
+    }
+    const candidate = planningCandidate(booking, patch, slots, teams);
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return [
+      patch.assigned_team === null && patch.assigned_time_slot_overwrite === null
+        ? `Besuchstermin und Teamzuweisung entfernen?\n${describeCurrentVisit(booking, timeZone)}`
+        : refreshed
+          ? `Änderung für den aktuellen Besuchsplan bestätigen?\n${describeCurrentVisit(booking, timeZone)}`
+          : null,
+      booking.confirmation?.confirmation_sent && hasFamilyVisiblePlanningChange(booking, patch)
+        ? 'Der Besuchstermin ändert sich. Die Bestätigung muss erneut versendet werden.'
+        : null,
+      teamDayWarning(candidate),
+      planningOverlapWarning(candidate, bookings, timeZone),
+    ].filter((warning): warning is string => !!warning);
+  }
+
+  type VisitEditorSurface =
+    | { appointmentEditor: Snippet }
+    | {
+        field: VisitField;
+        active: () => boolean;
+        settled: () => void;
+        finish: () => void;
+        cancel: (event: KeyboardEvent) => void;
+      };
 
   export { visitEditor };
 </script>
@@ -398,32 +517,31 @@
   canEdit: boolean,
   mounted: boolean,
   bookings: AdminBooking[],
-  appointmentEditor: Snippet | null,
+  surface: VisitEditorSurface,
 )}
   {@const bookingId = booking.documentId}
-  {@const pending = draft.work.get(bookingId)}
+  {@const work = draft.work.get(bookingId)}
+  {@const inline = 'field' in surface ? surface : null}
+  {@const pending = !inline && visitPatchField(work?.patch) === 'hint' ? undefined : work}
   {@const confirmation = booking.confirmation}
   {@const team = confirmation?.assigned_team}
-  {@const edit = (current: AdminBooking, patch: AssignmentPatch, refreshed: boolean) => {
-    const candidate = planningCandidate(current, patch, draft.slots(), teams ?? []);
-    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const warnings = [
-      patch.assigned_team === null && patch.assigned_time_slot_overwrite === null
-        ? `Besuchstermin und Teamzuweisung entfernen?\n${describeCurrentVisit(current, timeZone)}`
-        : refreshed
-          ? `Änderung für den aktuellen Besuchsplan bestätigen?\n${describeCurrentVisit(current, timeZone)}`
-          : null,
-      current.confirmation?.confirmation_sent && hasFamilyVisiblePlanningChange(current, patch)
-        ? 'Der Besuchstermin ändert sich. Die Bestätigung muss erneut versendet werden.'
-        : null,
-      teamDayWarning(candidate),
-      planningOverlapWarning(candidate, bookings, timeZone),
-    ].filter(Boolean);
+  {@const edit = (current: AdminBooking, patch: VisitPatch, refreshed: boolean): boolean => {
+    if (!canEdit || (inline && !inline.active())) return false;
+    const warnings = visitEditWarnings(
+      current,
+      patch,
+      refreshed,
+      draft.slots(),
+      teams ?? [],
+      bookings,
+    );
     if (warnings.length && !window.confirm(warnings.join('\n\n'))) return false;
-    void draft.save(bookingId, patch);
+    void draft.save(bookingId, patch).then(inline?.settled);
     return true;
   }}
+  {@const failedPatch = inline && pending?.patch}
   {@const savedTime = mounted ? toLocalAppointment(getPlanningAppointment(booking)) : ''}
+  {@const savedHint = confirmation?.additional_hint_text ?? ''}
   <div class="space-y-2 text-sm text-gray-700">
     {#if pending?.saving}
       <p role="status">Besuchsplanung wird gespeichert …</p>
@@ -435,96 +553,128 @@
             type="button"
             class="text-blue-700 underline"
             disabled={!canEdit}
-            onclick={() => pending.patch && void draft.retry(booking, pending.patch, edit)}
-            >Erneut versuchen</button
+            onkeydown={inline?.cancel}
+            onclick={async () => {
+              if (!pending.patch) return;
+              await draft.retry(booking, pending.patch, edit);
+              if (!draft.work.get(bookingId)?.saving) inline?.settled();
+            }}>Erneut versuchen</button
           >
         {/if}
         <button
           type="button"
           class="text-blue-700 underline"
+          onkeydown={inline?.cancel}
           onpointerdown={(event) => event.preventDefault()}
-          onclick={(event) => {
-            const input =
-              !appointmentEditor &&
-              event.currentTarget.closest('.space-y-2')?.querySelector('input');
-            if (input) {
-              input.value = savedTime;
-              input.setCustomValidity('');
-            }
+          onclick={() => {
             draft.work.delete(bookingId);
+            inline?.finish();
           }}
         >
-          Gespeicherten Termin wiederherstellen
+          {inline?.field === 'hint'
+            ? 'Gespeicherte Nachricht wiederherstellen'
+            : inline?.field === 'team'
+              ? 'Gespeichertes Team wiederherstellen'
+              : 'Gespeicherten Termin wiederherstellen'}
         </button>
       </div>
     {/if}
-    <div class="grid gap-2 sm:grid-cols-2">
-      {#if appointmentEditor}
-        {@render appointmentEditor()}
-      {:else}
+    <div class={inline ? undefined : 'grid gap-2 sm:grid-cols-2'}>
+      {#if 'appointmentEditor' in surface}
+        {@render surface.appointmentEditor()}
+      {:else if inline?.field === 'appointment'}
         <div>
-          <label class="block">
-            <span class="mb-1 block font-medium">Besuchstermin</span>
-            <input
-              type="datetime-local"
-              step="60"
-              disabled={!canEdit || !mounted || !!pending?.saving || !!pending?.error}
-              class="block w-full min-w-0 rounded border-gray-300 text-sm"
-              value={pending?.patch?.assigned_time_slot_overwrite
-                ? toLocalAppointment(pending.patch.assigned_time_slot_overwrite)
-                : savedTime}
-              oninput={(event) => {
-                event.currentTarget.setCustomValidity('');
-                if (event.currentTarget.value === savedTime) draft.work.delete(bookingId);
-                else draft.work.set(bookingId, {});
-              }}
-              onchange={(event) => {
-                if (event.currentTarget.value === savedTime) return;
-                const time = editVisitTime(event.currentTarget);
-                if (!time) return;
-                if (!edit(booking, { assigned_time_slot_overwrite: time }, false)) {
-                  event.currentTarget.value = savedTime;
-                  draft.work.delete(bookingId);
-                }
-              }}
-            />
-          </label>
+          <input
+            type="datetime-local"
+            step="300"
+            aria-label="Besuchstermin"
+            disabled={!canEdit || !mounted || !!pending?.saving || !!pending?.error}
+            class="block w-full min-w-0 rounded border-gray-300 text-sm"
+            value={failedPatch && 'assigned_time_slot_overwrite' in failedPatch
+              ? toLocalAppointment(failedPatch.assigned_time_slot_overwrite ?? undefined)
+              : savedTime}
+            onkeydown={inline.cancel}
+            oninput={(event) => {
+              if (!inline.active()) return;
+              event.currentTarget.setCustomValidity('');
+              if (event.currentTarget.value === savedTime) draft.work.delete(bookingId);
+              else draft.work.set(bookingId, {});
+            }}
+            onchange={(event) => {
+              if (event.currentTarget.value === savedTime) return;
+              const time = editVisitTime(event.currentTarget);
+              if (!time) return;
+              if (!edit(booking, { assigned_time_slot_overwrite: time }, false)) {
+                event.currentTarget.value = savedTime;
+                draft.work.delete(bookingId);
+              }
+            }}
+          />
           {#if confirmation?.assigned_time_slot_overwrite != null}
             <button
               type="button"
               class="mt-1 ml-auto block text-blue-700 underline disabled:text-gray-500"
               disabled={!canEdit || !!pending}
+              onkeydown={inline.cancel}
               onclick={() => edit(booking, appointmentAssignmentPatch(booking, null), false)}
             >
               {confirmation.assigned_time_slot
-                ? 'Zeitslot-Zeit verwenden'
+                ? 'Auf Zeitslot-Zeit zurücksetzen'
                 : 'Terminüberschreibung löschen'}
             </button>
           {/if}
         </div>
       {/if}
-      <label class="block">
-        <span class="mb-1 block font-medium">Team</span>
-        <select
-          disabled={!canEdit || teams === null || !!pending || !getPlanningAppointment(booking)}
+      {#if !inline || inline.field === 'team'}
+        {@const selectedTeam =
+          failedPatch && 'assigned_team' in failedPatch
+            ? failedPatch.assigned_team
+            : team?.documentId}
+        <label class="block">
+          {#if !inline}<span class="mb-1 block font-medium">Team</span>{/if}
+          <select
+            aria-label={inline ? 'Team' : undefined}
+            disabled={!canEdit || teams === null || !!work || !getPlanningAppointment(booking)}
+            class="block w-full min-w-0 rounded border-gray-300 text-sm"
+            value={selectedTeam ?? ''}
+            onkeydown={inline?.cancel}
+            onchange={(event) => {
+              const teamId = event.currentTarget.value || null;
+              const target = event.currentTarget;
+              const previousId = team?.documentId ?? null;
+              if (!inline) target.value = previousId ?? '';
+              if (teamId !== previousId && !edit(booking, { assigned_team: teamId }, false)) {
+                target.value = previousId ?? '';
+              }
+            }}
+          >
+            <option value="">{teams === null ? 'Teams nicht geladen' : 'Ohne Team'}</option>
+            {#if team && !teams?.some(({ documentId }) => documentId === team.documentId)}
+              <option value={team.documentId}>{team.name} · {team.date}</option>
+            {/if}
+            {#each [...(teams ?? [])].sort((a, b) => a.date.localeCompare(b.date) || compareTeamNames(a, b)) as option (option.documentId)}
+              <option value={option.documentId}>{option.name} · {option.date}</option>
+            {/each}
+          </select>
+        </label>
+      {:else if inline.field === 'hint'}
+        <textarea
+          aria-label="Nachricht an die Familie"
+          rows="3"
           class="block w-full min-w-0 rounded border-gray-300 text-sm"
-          value={team?.documentId ?? ''}
+          readonly={!canEdit || !!pending?.saving || !!pending?.error}
+          value={failedPatch && 'additional_hint_text' in failedPatch
+            ? failedPatch.additional_hint_text
+            : savedHint}
+          onkeydown={inline.cancel}
           onchange={(event) => {
-            const teamId = event.currentTarget.value || null;
-            event.currentTarget.value = team?.documentId ?? '';
-            if (teamId !== (team?.documentId ?? null))
-              edit(booking, { assigned_team: teamId }, false);
+            const target = event.currentTarget;
+            if (!canEdit || target.readOnly || target.value === savedHint) return;
+            if (!edit(booking, { additional_hint_text: target.value }, false))
+              target.value = savedHint;
           }}
-        >
-          <option value="">{teams === null ? 'Teams nicht geladen' : 'Ohne Team'}</option>
-          {#if team && !teams?.some(({ documentId }) => documentId === team.documentId)}
-            <option value={team.documentId}>{team.name} · {team.date}</option>
-          {/if}
-          {#each [...(teams ?? [])].sort((a, b) => a.date.localeCompare(b.date) || compareTeamNames(a, b)) as option (option.documentId)}
-            <option value={option.documentId}>{option.name} · {option.date}</option>
-          {/each}
-        </select>
-      </label>
+        ></textarea>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -608,7 +758,7 @@
                   id={'overwrite-' + booking.documentId}
                   data-testid={'timeslot-overwrite-input-' + booking.documentId}
                   type="datetime-local"
-                  step="60"
+                  step="300"
                   aria-describedby={overwriteHelperId}
                   disabled={(!draft && !hasAssignedSlot) ||
                     !canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
@@ -637,7 +787,7 @@
                         null,
                       )}
                     >{hasAssignedSlot
-                      ? 'Zeitslot-Zeit verwenden'
+                      ? 'Auf Zeitslot-Zeit zurücksetzen'
                       : 'Terminüberschreibung löschen'}</button
                   >
                 {/if}
@@ -669,7 +819,7 @@
                   inputs.get(booking.documentId)?.assigned_time_slot_overwrite === undefined,
                 !!timeZone,
                 draft.bookings(),
-                appointmentEditor,
+                { appointmentEditor },
               )}
             {:else}
               {@render appointmentEditor()}

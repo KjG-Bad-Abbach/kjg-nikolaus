@@ -232,8 +232,8 @@ test('overview inventory unavailable has a distinct German state and still allow
   await expect(dialog.getByTestId('confirmation-status')).toHaveText('Als gesendet markiert');
   const assignmentLink = dialog.getByRole('link', { name: 'Zur Zeitslot-Zuweisung' });
   await expect(assignmentLink).toHaveAttribute('href', '/admin/assign-slots');
-  await expect(dialog.getByLabel('Besuchstermin', { exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('combobox', { name: 'Team', exact: true })).toBeDisabled();
+  await expect(dialog.locator('input, select, textarea')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: / bearbeiten$/ })).toHaveCount(0);
   await expect(dialog.locator('form')).toHaveCount(0);
   await expect(panel).toHaveCSS('overflow-y', 'auto');
   expect(

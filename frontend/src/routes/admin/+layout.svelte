@@ -44,6 +44,7 @@
     () => data.visitInventory?.slots ?? [],
     () => data.bookings,
     () => verifiedUserId,
+    hasStoredHintDraft,
   );
   const hasPendingVisits = (): boolean => visitDrafts.work.size > 0;
   pendingWork.register(hasPendingVisits);
@@ -61,6 +62,18 @@
   const showOverviewBack = $derived(
     data.user && page.route.id?.startsWith('/admin/') && page.route.id !== '/admin/login',
   );
+
+  function hasStoredHintDraft(bookingId: string): boolean {
+    if (verifiedUserId === null) return true;
+    try {
+      return readCustomizationDrafts(window.localStorage, verifiedUserId).some(
+        (draft) => draft.bookingId === bookingId && draft.fields.additional_hint_text !== undefined,
+      );
+    } catch {
+      // An unreadable backup cannot rule out a draft that could replay over the popup edit.
+      return true;
+    }
+  }
 
   function synchronizeDraftOwner(userId: number): void {
     stopWatchingDraftOwner?.();

@@ -435,7 +435,7 @@ test.describe('Canonical protected email preview', () => {
     await hint.blur();
     await page.clock.runFor(saveTurn_ms);
     await expect(hint).toBeDisabled();
-    await page.getByRole('button', { name: 'Zeitslot-Zeit verwenden', exact: true }).click();
+    await page.getByRole('button', { name: 'Auf Zeitslot-Zeit zurücksetzen', exact: true }).click();
     await page.clock.runFor(saveTurn_ms);
     const latestRequests = [
       ...failedGraceRequests,

@@ -1,5 +1,5 @@
 import { createRawSnippet, type ComponentProps, type Snippet } from 'svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { AdminUser } from '$lib/types/admin';
@@ -159,6 +159,45 @@ function storeDraft(userId: number): void {
   setCustomizationDraftOwner(window.localStorage, userId);
   writeCustomizationDraft(window.localStorage, userId, 'booking-a', {
     additional_hint_text: { value: 'Pending hint', version: 'pending-version' },
+  });
+}
+
+function inlineSaveResponse(
+  action: 'assignment' | 'customization',
+  booking: ReturnType<typeof wizardFixture>['props']['data']['bookings'][number],
+  team: NonNullable<NonNullable<typeof booking.confirmation>['assigned_team']>,
+  hint: string | null,
+): Response {
+  const confirmation = booking.confirmation!;
+  const slot = confirmation.assigned_time_slot!;
+  return Response.json({
+    type: 'success',
+    status: 200,
+    data: JSON.stringify([
+      { [action]: 1 },
+      {
+        bookingId: 2,
+        documentId: 3,
+        confirmationSent: 4,
+        assigned_time_slot: 5,
+        assigned_team: 9,
+        assigned_time_slot_overwrite: 12,
+        additional_hint_text: 13,
+      },
+      booking.documentId,
+      confirmation.id,
+      false,
+      { documentId: 6, start: 7, end: 8 },
+      slot.documentId,
+      slot.start,
+      slot.end,
+      { documentId: 10, name: 11, date: 14 },
+      team.documentId,
+      team.name,
+      null,
+      hint,
+      team.date,
+    ]),
   });
 }
 
@@ -435,12 +474,25 @@ describe('AdminLayout', () => {
 
     // Act
     await open.click();
-    await details.getByLabelText('Besuchstermin', { exact: true }).fill(confirmedTime);
+    const pencil = details.getByRole('button', { name: 'Besuchstermin bearbeiten' });
+    const editor = details.getByLabelText('Besuchstermin', { exact: true });
+    await expect.element(editor).not.toBeInTheDocument();
+    (pencil.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard('{Enter}');
+    await expect.element(editor).toHaveFocus();
+    await editor.fill(confirmedTime);
 
     // Assert
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(pencil).toHaveFocus();
     await expect
-      .element(details.getByLabelText('Besuchstermin', { exact: true }))
-      .toHaveValue(confirmedTime);
+      .element(details.getByTestId('effective-appointment'))
+      .toHaveTextContent(
+        formatAdminDateTime(
+          new Date(confirmedTime).toISOString(),
+          new Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ),
+      );
     await details.getByRole('button', { name: 'Schließen', exact: true }).click();
     await expect.element(page.getByTestId('confirmed-sent')).not.toBeInTheDocument();
     await expect
@@ -469,9 +521,9 @@ describe('AdminLayout', () => {
     await expect.element(page.getByTestId('confirmed-sent')).toBeVisible();
     await expect.element(emailWork).toHaveTextContent('Alle Bestätigungen versendet');
     await open.click();
-    await expect
-      .element(details.getByLabelText('Besuchstermin', { exact: true }))
-      .toHaveValue(fetchedTime);
+    await expect.element(editor).not.toBeInTheDocument();
+    await pencil.click();
+    await expect.element(editor).toHaveValue(fetchedTime);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -490,17 +542,368 @@ describe('AdminLayout', () => {
     });
     await page.getByRole('button', { name: 'Details: Alex Family' }).click();
     const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
-    const team = details.getByRole('combobox', { name: 'Team' });
+    const team = details.getByRole('combobox', { name: 'Team', exact: true });
+    const pencil = details.getByRole('button', { name: 'Team bearbeiten', exact: true });
 
     // Act
+    await expect.element(team).not.toBeInTheDocument();
+    await pencil.click();
     await team.selectOptions(newTeam.documentId);
-    await details.getByRole('button', { name: 'Gespeicherten Termin wiederherstellen' }).click();
+    await expect.element(team).toHaveValue(newTeam.documentId);
+    await details.getByRole('button', { name: 'Gespeichertes Team wiederherstellen' }).click();
 
     // Assert
     expect(fetch).toHaveBeenCalledTimes(1);
-    await expect.element(team).toHaveValue(oldTeam.documentId);
-    await expect.element(team).toBeEnabled();
+    await expect.element(team).not.toBeInTheDocument();
+    await expect.element(details.getByText('Old Team (06.12.2026)')).toBeVisible();
+    await expect.element(pencil).toHaveFocus();
   });
+
+  it('VisitEditor_EmptyTeam_Expect_OnlyTeamWrittenAndAppointmentUnchanged', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    const booking = props.data.bookings[0];
+    const team = booking.confirmation!.assigned_team!;
+    booking.confirmation!.assigned_team = null;
+    const fetch = vi.fn().mockResolvedValue(inlineSaveResponse('assignment', booking, team, null));
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, {
+      ...props,
+      wizardProps: null,
+      data: { ...props.data, visitInventory: { teams: [team], slots: [] } },
+    });
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const editor = details.getByRole('combobox', { name: 'Team', exact: true });
+
+    // Act
+    await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+    const appointment = details.getByTestId('effective-appointment');
+    const originalTime = appointment.element().textContent;
+    await details.getByRole('button', { name: 'Team bearbeiten', exact: true }).click();
+    await expect.element(editor).toHaveValue('');
+    await editor.selectOptions(team.documentId);
+
+    // Assert
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(details.getByText('Team A (06.12.2026)')).toBeVisible();
+    await expect.element(appointment).toHaveTextContent(originalTime!);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [[url, request]] = fetch.mock.calls;
+    expect(url).toBe('/admin/assign-slots?/saveAssignment');
+    expect(Object.fromEntries(request.body as FormData)).toEqual({
+      bookingId: booking.documentId,
+      expectedOwnerId: String(serverUser.id),
+      teamId: team.documentId,
+    });
+  });
+
+  it('VisitEditor_StepTwoMessagePending_Expect_PopupBlockedUntilStepTwoRetrySucceeds', async () => {
+    // Arrange
+    const { props, save } = wizardFixture();
+    const booking = props.data.bookings[0];
+    const firstSave = Promise.withResolvers<never>();
+    const updatedHint = 'Step Two message';
+    const confirmation = booking.confirmation!;
+    save.mockReturnValueOnce(firstSave.promise).mockResolvedValueOnce({
+      bookingId: booking.documentId,
+      documentId: confirmation.id,
+      confirmationSent: false,
+      assigned_time_slot: confirmation.assigned_time_slot,
+      assigned_team: confirmation.assigned_team,
+      assigned_time_slot_overwrite: null,
+      additional_hint_text: updatedHint,
+    });
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, props);
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const open = page.getByRole('button', { name: 'Details: Alex Family' });
+    const pencil = details.getByRole('button', { name: 'Nachricht an die Familie bearbeiten' });
+    const next = page.getByRole('button', { name: 'Weiter', exact: true });
+    const back = page.getByRole('button', { name: 'Zurück', exact: true });
+
+    // Act
+    await page.getByRole('checkbox', { name: /Auswählen: Alex Family/ }).click();
+    await next.click();
+    await page
+      .getByRole('textbox', { name: 'Nachricht an die Familie (optional)' })
+      .fill(updatedHint);
+    await back.click();
+    await expect.poll(() => save.mock.calls.length).toBe(1);
+    await open.click();
+
+    // Assert
+    await expect.element(pencil).not.toBeInTheDocument();
+    await expect
+      .element(details.getByRole('button', { name: 'Besuchstermin bearbeiten' }))
+      .toBeVisible();
+    firstSave.reject(new Error('Offline'));
+    await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await open.click();
+    await expect.element(pencil).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Act
+    await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await next.click();
+    await page.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await expect.poll(() => save.mock.calls.length).toBe(2);
+    await back.click();
+    await open.click();
+
+    // Assert
+    await expect.element(pencil).toBeVisible();
+    await expect.element(details.getByText(updatedHint, { exact: true })).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('VisitEditor_StepTwoMessageAcrossRoutes_Expect_PopupBlockedThroughWriteAndDraftRecovery', async () => {
+    // Arrange
+    const { props, save } = wizardFixture();
+    const booking = props.data.bookings[0];
+    const hint = 'Message submitted before navigation';
+    const held = Promise.withResolvers<unknown>();
+    const confirmation = booking.confirmation!;
+    const acknowledged = {
+      bookingId: booking.documentId,
+      documentId: confirmation.id,
+      confirmationSent: false,
+      assigned_time_slot: confirmation.assigned_time_slot,
+      assigned_team: confirmation.assigned_team,
+      assigned_time_slot_overwrite: null,
+      additional_hint_text: hint,
+    };
+    save.mockReturnValueOnce(held.promise).mockResolvedValueOnce(acknowledged);
+    const view = render(LayoutEditorHarness, props);
+    const open = page.getByRole('button', { name: 'Details: Alex Family' });
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const pencil = details.getByRole('button', { name: 'Nachricht an die Familie bearbeiten' });
+
+    // Act
+    await page.getByRole('checkbox', { name: /Auswählen: Alex Family/ }).click();
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Nachricht an die Familie (optional)' }).fill(hint);
+    await userEvent.keyboard('{Tab}');
+    await expect.poll(() => save.mock.calls.length).toBe(1);
+    await view.rerender({ ...props, wizardProps: null });
+    await open.click();
+
+    // Assert
+    await expect.element(pencil).not.toBeInTheDocument();
+    expect(readCustomizationDrafts(window.localStorage, serverUser.id)).toMatchObject([
+      { bookingId: booking.documentId, fields: { additional_hint_text: { value: hint } } },
+    ]);
+
+    // Act
+    held.resolve(acknowledged);
+    await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await open.click();
+
+    // Assert: an unmounted wizard leaves its browser draft for the existing recovery path.
+    await expect.element(pencil).not.toBeInTheDocument();
+
+    // Act
+    await view.rerender(props);
+    await expect.poll(() => save.mock.calls.length).toBe(2);
+    await expect
+      .poll(() => readCustomizationDrafts(window.localStorage, serverUser.id))
+      .toEqual([]);
+    await view.rerender({ ...props, wizardProps: null });
+    await open.click();
+
+    // Assert
+    await expect.element(pencil).toBeVisible();
+    await expect.element(details.getByText(hint, { exact: true })).toBeVisible();
+  });
+
+  it('VisitEditor_EmptyAppointment_Expect_KeyboardCancellationWithoutWritingOrClosingDetails', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    props.data.bookings[0].confirmation = undefined;
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, { ...props, wizardProps: null });
+    const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+    const pencil = details.getByRole('button', { name: 'Besuchstermin bearbeiten' });
+    const editor = details.getByLabelText('Besuchstermin', { exact: true });
+
+    // Act
+    await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+    await pencil.click();
+    await expect.element(editor).toHaveValue('');
+    await userEvent.keyboard('{Escape}');
+
+    // Assert
+    await expect.element(details).toBeVisible();
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(pencil).toHaveFocus();
+    await expect
+      .element(details.getByRole('button', { name: 'Team bearbeiten' }))
+      .not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['', 'Ring the lower bell'],
+    ['Ring the lower bell', ''],
+  ] as const)(
+    'VisitEditor_FamilyMessageFromWizardFrom%jTo%j_Expect_ApprovalRetryAndAcknowledgedReadOnlyValue',
+    async (initialMessage, message) => {
+      // Arrange
+      const { props, save } = wizardFixture();
+      const booking = props.data.bookings[0];
+      const sent = initialMessage !== '';
+      props.wizardProps!.focusBookingId = booking.documentId;
+      booking.confirmation!.confirmation_sent = sent;
+      booking.confirmation!.additional_hint_text = initialMessage;
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+      const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockResolvedValueOnce(
+          inlineSaveResponse(
+            'customization',
+            booking,
+            booking.confirmation!.assigned_team!,
+            message,
+          ),
+        );
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, props);
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      const pencil = details.getByRole('button', { name: 'Nachricht an die Familie bearbeiten' });
+      const editor = details.getByRole('textbox', { name: 'Nachricht an die Familie' });
+
+      // Act
+      await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+      await expect.element(editor).not.toBeInTheDocument();
+      await pencil.click();
+      await expect.element(editor).toHaveFocus();
+      await expect.element(editor).toHaveValue(initialMessage);
+      await expect
+        .element(details.getByLabelText('Besuchstermin', { exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(details.getByRole('combobox', { name: 'Team' })).not.toBeInTheDocument();
+      if (sent) {
+        await editor.fill(message);
+        await userEvent.keyboard('{Tab}');
+
+        // Assert
+        expect(confirm).toHaveBeenCalledWith(
+          expect.stringContaining('Versandstatus zurückgesetzt'),
+        );
+        expect(fetch).not.toHaveBeenCalled();
+        await expect.element(editor).toHaveValue(initialMessage);
+      }
+
+      // Act
+      await editor.fill(message);
+      await userEvent.keyboard('{Tab}');
+      await expect.element(details.getByRole('alert')).toHaveTextContent('Offline');
+      await expect.element(editor).toHaveValue(message);
+      await details.getByRole('button', { name: 'Schließen', exact: true }).click();
+      if (!sent) {
+        await page.getByRole('checkbox', { name: /Auswählen: Alex Family/ }).click();
+        const next = page.getByRole('button', { name: 'Weiter', exact: true });
+        await next.click();
+        await next.click();
+        await expect
+          .element(page.getByText(/Gehe zur Buchungsauswahl zurück und prüfe/))
+          .toBeVisible();
+        await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+      }
+      await expect
+        .element(page.getByText(/nicht gespeicherte Nachricht.*Buchungsdetails/i))
+        .toBeVisible();
+      await page.getByRole('button', { name: 'Nachricht prüfen: Alex Family' }).click();
+      await pencil.click();
+      await details.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+
+      // Assert
+      await expect.element(editor).not.toBeInTheDocument();
+      expect(
+        details.getByText('Bestätigungshinweis', { exact: true }).element().nextElementSibling,
+      ).toHaveTextContent(message || '—');
+      await expect.element(pencil).toHaveFocus();
+      await expect
+        .element(details.getByTestId('confirmation-status'))
+        .toHaveTextContent('Bestätigung ausstehend');
+      expect(save).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const [url, request] of fetch.mock.calls) {
+        expect(url).toBe('/admin/send-emails?/saveCustomization');
+        expect(Object.fromEntries(request.body as FormData)).toEqual({
+          bookingId: booking.documentId,
+          customization: JSON.stringify({ additional_hint_text: message }),
+          expectedOwnerId: String(serverUser.id),
+        });
+      }
+    },
+  );
+
+  it.each(['rejected', 'redirected', 'wrong booking'] as const)(
+    'VisitEditor_UnacknowledgedHint%s_Expect_RetainedInputAndExplicitRestore',
+    async (result) => {
+      // Arrange
+      const { props } = wizardFixture();
+      const booking = props.data.bookings[0];
+      props.wizardProps!.focusBookingId = booking.documentId;
+      booking.confirmation!.confirmation_sent = false;
+      booking.confirmation!.additional_hint_text = 'Saved entrance';
+      const rejectedMessage = 'The hint was rejected';
+      const response =
+        result === 'rejected'
+          ? Response.json({
+              type: 'failure',
+              status: 400,
+              data: JSON.stringify([{ error: 1 }, rejectedMessage]),
+            })
+          : result === 'redirected'
+            ? Response.json({ type: 'redirect', status: 303, location: '/admin/login' })
+            : inlineSaveResponse(
+                'customization',
+                { ...booking, documentId: 'other-booking' },
+                booking.confirmation!.assigned_team!,
+                'Other entrance',
+              );
+      const fetch = vi.fn().mockResolvedValue(response);
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, props);
+      const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
+      const pencil = details.getByRole('button', { name: 'Nachricht an die Familie bearbeiten' });
+      const editor = details.getByRole('textbox', { name: 'Nachricht an die Familie' });
+
+      // Act
+      await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+      await pencil.click();
+      await editor.fill('New entrance');
+      await userEvent.keyboard('{Tab}');
+
+      // Assert
+      await expect
+        .element(details.getByRole('alert'))
+        .toHaveTextContent(
+          result === 'rejected'
+            ? rejectedMessage
+            : 'Die Anpassungen konnten nicht gespeichert werden',
+        );
+      await expect.element(editor).toHaveValue('New entrance');
+      await expect.element(details.getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+
+      // Act
+      const restore = details.getByRole('button', {
+        name: 'Gespeicherte Nachricht wiederherstellen',
+      });
+      (restore.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard('{Enter}');
+
+      // Assert
+      await expect.element(pencil).toHaveFocus();
+      await expect.element(editor).not.toBeInTheDocument();
+      await expect.element(details.getByText('Saved entrance', { exact: true })).toBeVisible();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each(['invalid', 'declined'] as const)(
     'VisitEditor_%sAppointmentEdit_Expect_SavedTimeRetainedWithoutWriting',
@@ -517,6 +920,7 @@ describe('AdminLayout', () => {
       await page.getByRole('button', { name: 'Details: Alex Family' }).click();
       const details = page.getByRole('dialog', { name: 'Buchungsdetails: Alex Family' });
       const appointment = details.getByLabelText('Besuchstermin', { exact: true });
+      await details.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
       await expect.element(appointment).not.toHaveValue('');
       const input = appointment.element() as HTMLInputElement;
       const saved = input.value;
@@ -591,7 +995,8 @@ describe('AdminLayout', () => {
     const retry = details.getByRole('button', { name: 'Erneut versuchen', exact: true });
 
     // Act
-    await details.getByRole('button', { name: 'Zeitslot-Zeit verwenden' }).click();
+    await details.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
+    await details.getByRole('button', { name: 'Auf Zeitslot-Zeit zurücksetzen' }).click();
     await retry.click();
 
     // Assert
@@ -808,6 +1213,7 @@ describe('AdminLayout', () => {
       const clear = details.getByRole('button', { name: 'Terminüberschreibung löschen' });
 
       // Act
+      await details.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
       await clear.click();
       expect(fetch).not.toHaveBeenCalled();
       await clear.click();

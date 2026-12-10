@@ -527,35 +527,53 @@ async function expectOverlapDetails(details: ReturnType<typeof page.getByTestId>
 }
 
 describe('AssignmentPage', () => {
-  it('AssignmentPage_Details_Expect_ReadOnlySavedConfirmationHint', async () => {
-    // Arrange
-    const hint = `  Use the  side entrance\n ${'EntranceCode'.repeat(12)}  `;
-    const booking = {
-      ...requestData.bookings[0],
-      confirmation: {
-        id: 'confirmation',
-        assigned_time_slot: slot,
-        confirmation_sent: true,
-        additional_hint_text: hint,
-      },
-    };
+  it.each([false, true])(
+    'AssignmentPage_Details_Expect_ReadOnlySavedConfirmationHintWithEditing%s',
+    async (editingAllowed) => {
+      // Arrange
+      const hint = `  Use the  side entrance\n ${'EntranceCode'.repeat(12)}  `;
+      const booking = {
+        ...requestData.bookings[0],
+        confirmation: {
+          id: 'confirmation',
+          assigned_time_slot: slot,
+          confirmation_sent: true,
+          additional_hint_text: hint,
+        },
+      };
+      const data = { ...requestData, bookings: [booking] };
 
-    await withAssignmentViewport(375, assignmentViewportHeight_px, async () => {
-      render(AssignmentPage, { data: { ...requestData, bookings: [booking] } });
+      await withAssignmentViewport(375, assignmentViewportHeight_px, async () => {
+        if (editingAllowed) {
+          render(LayoutEditorHarness, { data, wizardProps: null, assignmentProps: { data } });
+        } else {
+          render(AssignmentPage, { data });
+        }
 
-      // Act
-      const details = await openBookingDetails('Alex Family', 0);
+        // Act
+        const details = await openBookingDetails('Alex Family', 0);
 
-      // Assert
-      await expect.element(details.getByText('Bestätigungshinweis', { exact: true })).toBeVisible();
-      const value = detailValue(details, 'Bestätigungshinweis');
-      await expect.element(page.elementLocator(value)).toBeVisible();
-      expect(value.textContent).toBe(hint);
-      const lineHeight_px = parseFloat(getComputedStyle(value).lineHeight);
-      expect(value.clientHeight).toBeGreaterThan(2 * lineHeight_px);
-      expect(value.scrollWidth).toBe(value.clientWidth);
-    });
-  });
+        // Assert
+        await expect
+          .element(details.getByText('Bestätigungshinweis', { exact: true }))
+          .toBeVisible();
+        const value = detailValue(details, 'Bestätigungshinweis');
+        const row = page.elementLocator(value);
+        await expect.element(row).toBeVisible();
+        const pencil = row.getByRole('button', { name: 'Nachricht an die Familie bearbeiten' });
+        if (editingAllowed) {
+          await expect.element(pencil).toBeVisible();
+        } else {
+          await expect.element(pencil).not.toBeInTheDocument();
+        }
+        await expect.element(row.getByRole('textbox')).not.toBeInTheDocument();
+        expect(value.textContent).toBe(hint);
+        const lineHeight_px = parseFloat(getComputedStyle(value).lineHeight);
+        expect(value.clientHeight).toBeGreaterThan(2 * lineHeight_px);
+        expect(value.scrollWidth).toBe(value.clientWidth);
+      });
+    },
+  );
 
   it('AssignmentPage_OverlapRetryAfterOtherAcknowledgment_Expect_CurrentInventoryReevaluationWithoutStaleApproval', async () => {
     // Arrange
@@ -5099,7 +5117,7 @@ describe('AssignmentPage', () => {
       // Assert
       expect(input.value).toBe(localClock(override));
       expect(input.type).toBe('time');
-      expect(input.step).toBe('60');
+      expect(input.step).toBe('300');
       expect(rows.all()).toHaveLength(2);
       await expect
         .element(robin.getByLabelText('Geplante Uhrzeit: Robin Family', { exact: true }))
@@ -7007,7 +7025,10 @@ describe('AssignmentPage', () => {
               .querySelector('input:not([type="time"], [type="datetime-local"]), textarea'),
           ).toBeNull();
           const visit = details.getByLabelText('Besuchstermin', { exact: true });
+          await expect.element(visit).not.toBeInTheDocument();
+          await details.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
           await expect.element(visit).toBeEnabled();
+          await expect.element(visit).toHaveFocus();
           expect((visit.element() as HTMLInputElement).readOnly).toBe(false);
           await expect
             .element(details.getByRole('combobox', { name: 'Zeitslot: Linus Family', exact: true }))

@@ -20,6 +20,7 @@
     appointmentAssignmentPatch,
     describeCurrentVisit,
     useVisitDrafts,
+    visitPatchField,
     type CustomizationInputs,
   } from './EmailCustomizer.svelte';
   import EmailPreview, { type PreviewEmail } from './EmailPreview.svelte';
@@ -192,6 +193,9 @@
           ? [{ assigned_time_slot_overwrite: appointment }, { additional_hint_text: hint }]
           : [sentEdits];
       for (const batch of batches) {
+        // A running request can outlive the wizard; release its popup guard only on settlement.
+        const releaseHint =
+          batch.additional_hint_text && visitDrafts?.guardHintWrites((id) => id === bookingId);
         try {
           backupEdits(bookingId, fieldEdits.get(bookingId)!);
           const booking = bookings.find((item) => item.documentId === bookingId);
@@ -224,6 +228,8 @@
             ...saveErrors.get(bookingId),
             ...Object.fromEntries(Object.keys(batch).map((field) => [field, message])),
           });
+        } finally {
+          releaseHint?.();
         }
       }
       if (failed) throw new Error('Pending customization was not saved');
@@ -298,6 +304,9 @@
     selectedCount = selectionState.selectedIds.size;
   });
   const bookings = $derived(allBookings);
+  const popupHintFailures = $derived(bookings.filter(hasPopupHintFailure));
+  onDestroy(() => stopGuardingHintWrites?.());
+  const stopGuardingHintWrites = visitDrafts?.guardHintWrites(hasWizardHintDraft);
   let selectedBookings = $derived(
     bookings.filter((b) => selectionState.selectedIds.has(b.documentId)),
   );
@@ -670,6 +679,20 @@
       !deferredRecoveryFields.get(bookingId)?.fields[field] &&
       !(approval?.bookingId === bookingId && approval.edits[field])
     );
+  }
+
+  function hasWizardHintDraft(bookingId: string): boolean {
+    return (
+      inputs.get(bookingId)?.additional_hint_text !== undefined ||
+      selectionState.customizations.get(bookingId)?.additional_hint_text !== undefined ||
+      !!deferredRecoveryFields.get(bookingId)?.fields.additional_hint_text ||
+      (approval?.bookingId === bookingId && !!approval.edits.additional_hint_text)
+    );
+  }
+
+  function hasPopupHintFailure({ documentId }: AdminBooking): boolean {
+    const work = visitDrafts?.work.get(documentId);
+    return !!work?.error && visitPatchField(work.patch) === 'hint';
   }
 
   function changeInput(
@@ -1248,6 +1271,17 @@
       >
         Schritt 1: Buchungen auswählen
       </h2>
+      {#each popupHintFailures as booking (booking.documentId)}
+        <p class="mb-3 text-sm text-amber-900">
+          Prüfe die nicht gespeicherte Nachricht in den Buchungsdetails.
+          <button
+            type="button"
+            class="text-blue-700 underline"
+            onclick={(event) => detailsDialog.openDetails(booking.documentId, event.currentTarget)}
+            >Nachricht prüfen: {getBookingName(booking)}</button
+          >
+        </p>
+      {/each}
       <BookingTable
         {bookings}
         bind:filters
@@ -1317,8 +1351,12 @@
   <div role="status">
     {#if currentStep === 2 && previewBlocked}
       <p class="mt-4 text-sm text-amber-900">
-        Die Vorschau ist erst verfügbar, wenn die Änderungen gespeichert sind. Prüfe die markierten
-        Felder oder stelle die gespeicherten Werte wieder her.
+        Die Vorschau ist erst verfügbar, wenn die Änderungen gespeichert sind.
+        {#if selectedBookings.some(hasPopupHintFailure)}
+          Gehe zur Buchungsauswahl zurück und prüfe die nicht gespeicherte Nachricht.
+        {:else}
+          Prüfe die markierten Felder oder stelle die gespeicherten Werte wieder her.
+        {/if}
       </p>
     {/if}
   </div>

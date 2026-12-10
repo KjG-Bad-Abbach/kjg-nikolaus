@@ -130,7 +130,7 @@
     Geplante Uhrzeit
     <input
       type="time"
-      step="60"
+      step="300"
       aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
       class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
       value={input?.timeValue ?? localPlanningTime(booking)}

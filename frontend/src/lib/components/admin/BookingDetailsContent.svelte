@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
   import { isAppointmentTimestamp } from '@kjg/booking-completion/appointment';
   import { buildBookingUrl } from '@kjg/booking-completion/booking-link';
   import { resolve } from '$app/paths';
   import { isReadyForConfirmation } from '$lib/stores/derivedBookingStores.svelte';
   import type { AdminBooking, DailyTeam } from '$lib/types/admin';
-  import { useVisitDrafts, visitEditor } from './EmailCustomizer.svelte';
+  import {
+    useVisitDrafts,
+    visitEditor,
+    visitPatchField,
+    type VisitField,
+  } from './EmailCustomizer.svelte';
   import { getBookingName } from '$lib/utils/bookingName';
   import {
     formatBookingAddress,
@@ -45,6 +50,12 @@
 
   const emptyDetail = '—';
   const draft = useVisitDrafts();
+  const fieldNames: Record<VisitField, string> = {
+    appointment: 'Besuchstermin bearbeiten',
+    team: 'Team bearbeiten',
+    hint: 'Nachricht an die Familie bearbeiten',
+  };
+  let panel: HTMLElement;
   let mounted = $state(false);
   onMount(() => {
     mounted = true;
@@ -52,6 +63,88 @@
 
   type CopyOutcome = 'pending' | 'copied' | 'manual';
   const bookingId = $derived(booking?.documentId);
+  const editOpening = $derived(bookingId === undefined ? null : Symbol());
+  let activeEdit = $state.raw<{ opening: symbol; field: VisitField } | null>(null);
+  const editing = $derived(activeEdit?.opening === editOpening ? activeEdit : null);
+  const visitWork = $derived(bookingId === undefined ? undefined : draft?.work.get(bookingId));
+  const teams = $derived(
+    planningInventory ? planningInventory.teams : (draft?.inventory() ?? null),
+  );
+  const canEdit = $derived(mounted && !!draft?.canEdit() && !planningInventory?.blocked);
+
+  $effect(() => {
+    const id = bookingId;
+    return () => {
+      if (id !== undefined && !draft?.work.get(id)?.patch) draft?.work.delete(id);
+    };
+  });
+
+  function canOpenEditor(field: VisitField): boolean {
+    if (!canEditField(field) || (visitWork && visitPatchField(visitWork.patch) !== field))
+      return false;
+    return (
+      field !== 'team' ||
+      visitPatchField(visitWork?.patch) === field ||
+      (!!booking && teams !== null && !!getPlanningAppointment(booking))
+    );
+  }
+
+  function canEditField(field: VisitField): boolean {
+    return (
+      canEdit &&
+      (field !== 'hint' || bookingId === undefined || !draft?.hintWriteBlocked(bookingId))
+    );
+  }
+
+  async function openEditor(field: VisitField): Promise<void> {
+    if (!editOpening || !canOpenEditor(field)) return;
+    const selection = { field, opening: editOpening };
+    activeEdit = selection;
+    await tick();
+    if (editing !== selection) return;
+    panel
+      .querySelector<HTMLElement>(
+        `[data-visit-field="${field}"] :is(input, select, textarea, button):enabled`,
+      )
+      ?.focus();
+  }
+
+  async function finishEditor(selection: NonNullable<typeof editing>): Promise<void> {
+    if (editing !== selection) return;
+    const row = panel.querySelector(`[data-visit-field="${selection.field}"]`);
+    const returnFocus =
+      document.activeElement === document.body || row?.contains(document.activeElement);
+    activeEdit = null;
+    await tick();
+    if (returnFocus && editOpening === selection.opening && !editing) {
+      (
+        row?.querySelector('button') ??
+        panel.querySelector<HTMLButtonElement>('[data-close-details]')
+      )?.focus();
+    }
+  }
+
+  async function settleEditor(selection: NonNullable<typeof editing>): Promise<void> {
+    await tick();
+    if (editing !== selection) return;
+    if (!visitWork) {
+      void finishEditor(selection);
+    } else if (document.activeElement === document.body) {
+      panel
+        .querySelector<HTMLElement>(`[data-visit-field="${selection.field}"] button:enabled`)
+        ?.focus();
+    }
+  }
+
+  function cancelEditor(event: KeyboardEvent, selection: NonNullable<typeof editing>): void {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (visitWork?.saving) return;
+    if (bookingId && !visitWork?.patch) draft?.work.delete(bookingId);
+    void finishEditor(selection);
+  }
+
   const bookingUrl = $derived(
     bookingId === undefined ? null : buildBookingUrl(publicBookingBaseUrl, bookingId),
   );
@@ -95,9 +188,60 @@
   </div>
 {/snippet}
 
+{#snippet visitField(
+  field: VisitField,
+  label: string,
+  value: string | Snippet | null | undefined,
+  visit: AdminBooking,
+)}
+  <div data-visit-field={field}>
+    <dt class="font-semibold">{label}</dt>
+    <!-- Keep the value and pencil branches adjacent: the read-only row preserves literal whitespace. -->
+    <dd class="wrap-anywhere" class:whitespace-pre-wrap={editing?.field !== field}>
+      {#if editing?.field === field && draft}
+        {@const selection = editing}
+        {@render visitEditor(visit, draft, teams, canEditField(field), mounted, bookings, {
+          field,
+          active: () => editing === selection,
+          settled: () => void settleEditor(selection),
+          finish: () => void finishEditor(selection),
+          cancel: (event) => cancelEditor(event, selection),
+        })}
+      {:else}
+        {#if typeof value === 'function'}
+          {@render value()}
+        {:else}
+          {value != null && isFilled(value) ? value : emptyDetail}
+        {/if}{#if canOpenEditor(field)}
+          <button
+            type="button"
+            class="ml-1 inline-flex rounded p-1 align-middle text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2"
+            aria-label={fieldNames[field]}
+            onclick={() => openEditor(field)}
+          >
+            <svg
+              class="size-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m16 3 5 5M3 21l5-1L21 7a2.1 2.1 0 0 0-4-4L4 16l-1 5Z" />
+            </svg>
+          </button>
+        {/if}
+      {/if}
+    </dd>
+  </div>
+{/snippet}
+
 <!-- During native focus selection, Chromium would otherwise focus the scroll container before its controls. -->
 <!-- Keep text wrapping stable while overflow is hidden so the focused control stays in view. -->
 <section
+  bind:this={panel}
   class="max-h-[90dvh] w-full max-w-xl min-w-0 scrollbar-gutter-stable overflow-y-auto rounded-lg bg-white p-6 break-words shadow-xl in-data-[selecting-initial-focus]:overflow-y-hidden"
   data-testid="booking-details"
 >
@@ -140,32 +284,23 @@
       </span>
     {/snippet}
     <dl class="space-y-3 text-sm text-gray-700">
-      {@render detailField(
+      {@render visitField(
+        'appointment',
         'Termin',
         getPlanningAppointment(visit) !== undefined ? appointmentValue : null,
+        visit,
       )}
-      {@render detailField(
+      {@render visitField(
+        'team',
         'Team',
         planned?.assigned_team
           ? `${planned.assigned_team.name} (${formatAdminCalendarDate(planned.assigned_team.date)})`
           : null,
+        visit,
       )}
-      {@render detailField('Bestätigungshinweis', confirmation?.additional_hint_text)}
+      {@render visitField('hint', 'Bestätigungshinweis', confirmation?.additional_hint_text, visit)}
       {@render detailField('Versandstatus', confirmationStatusValue)}
     </dl>
-    {#if draft}
-      <div class="mt-3 border-t border-gray-200 pt-3">
-        {@render visitEditor(
-          visit,
-          draft,
-          planningInventory ? planningInventory.teams : draft.inventory(),
-          draft.canEdit() && !planningInventory?.blocked,
-          mounted,
-          bookings,
-          null,
-        )}
-      </div>
-    {/if}
     {#if showConfirmationLink && isReadyForConfirmation(visit)}
       <a
         href={resolve(`/admin/send-emails?bookingId=${encodeURIComponent(booking.documentId)}`)}
@@ -252,6 +387,7 @@
   <div class="mt-6 flex flex-wrap gap-2">
     <button
       type="button"
+      data-close-details
       class="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50"
       onclick={onClose}
     >
