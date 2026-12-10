@@ -1,4 +1,4 @@
-FROM node:22.23.5-alpine
+FROM node:22.24.0-alpine
 # Installing libvips-dev for sharp Compatibility
 RUN apk update && apk add --no-cache build-base gcc autoconf automake zlib-dev libpng-dev nasm bash vips-dev git
 ARG NODE_ENV=development
