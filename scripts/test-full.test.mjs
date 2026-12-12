@@ -175,8 +175,6 @@ if (command === 'backend/test' && process.env.FAIL_LOG) {
   fs.writeSync(1, Buffer.alloc(1024 * 1024));
   setInterval(() => {}, 1_000);
 }
-if (command === 'backend/test' && process.env.CHECK_SCHEDULE)
-  waitForFiles(['../firefox-started'], () => {});
 if (command === 'frontend/build') {
   fs.writeFileSync('build-attempted', '');
   if (process.env.FAIL_BUILD) {
@@ -192,17 +190,13 @@ if (command === 'frontend/build') {
   else finishBuild();
 } else if (!['backend/build', 'backend/test', 'frontend/format', 'frontend/lint', 'frontend/check'].includes(command) &&
    command !== 'frontend/test:unit') process.exit(4);
-if (command === 'frontend/test:unit' && process.env.CHECK_FRONTEND_SCHEDULE)
-  waitForFiles(['../firefox-started'], () => {});
 if (command === 'frontend/test:unit')
   console.log('unit PWDEBUG=' + process.env.PWDEBUG);
 ${launchDetachedProcess}
 if (command === 'frontend/test:unit' && process.env.LEAK_UNIT_BROWSER) {
   const pidFile = 'unit-browser-pid';
   leaveDetachedProcess(pidFile);
-  waitForFiles([pidFile], () => {
-    if (process.env.FAIL_PROJECT) setInterval(() => {}, 1_000);
-  });
+  waitForFiles([pidFile], () => {});
 }
 `,
     0o755,
@@ -246,9 +240,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { existsSync } = fs;
 ${waitForFiles}
-const args = process.argv.slice(2);
-if (args.length === 1) {
-  require('node:assert').deepEqual(args, ['test']);
+const [command, failFast, projectArg, ...extra] = process.argv.slice(2);
+const assert = require('node:assert/strict');
+assert.equal(command, 'test');
+assert.equal(failFast, '--max-failures=1');
+assert.deepEqual(extra, []);
+if (!projectArg) {
   require('node:assert').equal(process.env.PLAYWRIGHT_RUN_DIR, undefined);
   if (process.env.CHECK_STANDALONE_REPORT)
     require('node:assert').equal(process.env.PLAYWRIGHT_HTML_OUTPUT_DIR, 'custom-html-report');
@@ -280,10 +277,8 @@ if (args.length === 1) {
   });
   return;
 }
-require('node:assert').equal(args.length, 2);
-require('node:assert').equal(args[0], 'test');
-require('node:assert').match(args[1], /^--project=/);
-const project = args[1].slice('--project='.length);
+assert.match(projectArg, /^--project=/);
+const project = projectArg.slice('--project='.length);
 const directory = process.env.PLAYWRIGHT_RUN_DIR;
 fs.appendFileSync('../checks', 'playwright/' + project + '\\n');
 fs.writeFileSync(path.join(directory, 'project.json'), JSON.stringify({
@@ -299,7 +294,8 @@ fs.writeFileSync(path.join(directory, 'project.json'), JSON.stringify({
 }));
 ${launchDetachedProcess}
 const detachedPidFile = path.join(directory, 'detached-pid');
-if (process.env.WAIT_FOR_INTERRUPT || (process.env.LOSE_FIXTURE && project === 'chromium')) {
+if (process.env.WAIT_FOR_INTERRUPT ||
+    (project === 'chromium' && (process.env.FAIL_PROJECT || process.env.LOSE_FIXTURE))) {
   process.on('SIGINT', () => {
     setTimeout(() => {
       require('node:assert').ok(fs.existsSync(path.join(directory, 'fixture-alive')));
@@ -316,7 +312,7 @@ if (process.env.WAIT_FOR_INTERRUPT || (process.env.LOSE_FIXTURE && project === '
     fs.writeFileSync(path.join(directory, 'inherited-stdio-pid'), String(descendant.pid));
     leaveDetachedProcess(detachedPidFile);
     waitForFiles([detachedPidFile], () => fs.writeFileSync(path.join(directory, 'ready'), ''));
-  }
+  } else if (process.env.FAIL_PROJECT) fs.writeFileSync(path.join(directory, 'ready'), '');
   console.log('playwright ready');
   setInterval(() => {}, 1_000);
 } else if (process.env.LOSE_FIXTURE && project === 'firefox') {
@@ -330,10 +326,9 @@ if (process.env.WAIT_FOR_INTERRUPT || (process.env.LOSE_FIXTURE && project === '
   if (project === 'firefox') {
     leaveDetachedProcess(detachedPidFile);
     waitForFiles([detachedPidFile], () => {
-      if (process.env.FAIL_PROJECT)
-        waitForFiles(['unit-browser-pid'], () => { process.exitCode = 7; });
-      if (process.env.CHECK_SCHEDULE || process.env.CHECK_FRONTEND_SCHEDULE) {
-        fs.writeFileSync('../firefox-started', '');
+      if (process.env.FAIL_PROJECT) {
+        waitForFiles([path.join(directory, '../chromium/ready')], () => { process.exitCode = 7; });
+      } else if (process.env.CHECK_SCHEDULE) {
         waitForFiles([path.join(directory, '../chromium/project.json')], () => {});
       }
     });
@@ -470,7 +465,7 @@ test('PreCommit_HealthySchedule_Expect_EachCheckOnceWithBoundedOverlap', async (
   ];
   for (const name of setup) {
     assert.ok(phases['tooling-demo'].end_s <= phases[name].start_s, name);
-    assert.ok(phases[name].end_s <= Math.min(backend.start_s, firefox.start_s), name);
+    assert.ok(phases[name].end_s <= backend.start_s, name);
   }
   for (const name of ['fixture-check', 'tooling-strapi', 'strapi-versions'])
     assert.ok(phases['frontend-format'].end_s <= phases[name].start_s, name);
@@ -487,7 +482,6 @@ test('PreCommit_HealthySchedule_Expect_EachCheckOnceWithBoundedOverlap', async (
   assert.ok(phases['frontend-format'].start_s < phases['backend-build'].end_s);
   assert.ok(phases['backend-build'].start_s < phases['frontend-format'].end_s);
   assert.ok(backend.end_s <= unit.start_s, 'coverage jobs must not compete');
-  assert.ok(firefox.start_s < backend.end_s && firefox.end_s > unit.start_s);
   assert.ok(chromium.start_s < firefox.end_s, 'the second lane overlaps Firefox');
   assert.deepEqual(
     Array.from(
@@ -496,9 +490,8 @@ test('PreCommit_HealthySchedule_Expect_EachCheckOnceWithBoundedOverlap', async (
     ),
     ['firefox', 'chromium', 'chromium-mobile', 'assignment-http'],
   );
-  for (const name of projectNames.filter((name) => name !== 'firefox'))
-    assert.ok(phases[name].start_s >= unit.end_s, `${name} must not overlap coverage and Firefox`);
   for (const name of projectNames) {
+    assert.ok(phases[name].start_s >= unit.end_s, `${name} must not overlap coverage`);
     const active = projectNames.filter(
       (other) =>
         phases[other].start_s <= phases[name].start_s && phases[other].end_s > phases[name].start_s,
@@ -575,7 +568,6 @@ for (const [name, checks, entry, nonLinux] of [
       cwd: entry === 'ci' ? cwd : root,
       env: {
         ...env,
-        CHECK_FRONTEND_SCHEDULE: name === 'frontend' ? '1' : '',
         HOLD_INSTALL: entry === 'hook' ? `${name}/install` : '',
       },
       timeout: 10_000,
@@ -587,6 +579,13 @@ for (const [name, checks, entry, nonLinux] of [
     const observed = await checksRun(root);
     if (entry === 'hook') assert.equal(observed.shift(), `${name}/install`);
     assert.deepEqual(observed.toSorted(), checks.toSorted());
+    if (name === 'frontend') {
+      const stages = stripVTControlCharacters(result.stdout).match(
+        /^(?:START|PASS frontend-unit)\b[^\n]*/gm,
+      );
+      assert.match(stages[0], /^PASS frontend-unit /);
+      assert.equal(stages[1], 'START firefox');
+    }
     assert.deepEqual(finalStatuses(result), [
       `\x1b[32mGREEN: ${name} pre-commit checks passed\x1b[0m`,
     ]);
@@ -732,7 +731,7 @@ test('PreCommit_DemoFailure_Expect_NonzeroExitAndNoFurtherChecks', async (t) => 
 });
 
 for (const fail of [false, true])
-  test(`FullSuite_ProjectFailure=${fail}_Expect_${fail ? 'CoverageCancelledAndQueueStopped' : 'IsolatedResults'}`, async (t) => {
+  test(`FullSuite_ProjectFailure=${fail}_Expect_${fail ? 'SiblingCancelledAndQueueStopped' : 'IsolatedResults'}`, async (t) => {
     // Arrange
     const unrelated = startUnrelatedProcess(t);
     const settings = {
@@ -754,10 +753,16 @@ for (const fail of [false, true])
     assert.equal(result.code, fail ? 1 : undefined);
     assert.match(result.stdout, fail ? /FAIL firefox/ : /PASS firefox/);
     if (fail) {
-      assert.match(result.stdout, /BLOCKED frontend-unit/);
+      assert.match(result.stdout, /BLOCKED chromium/);
       assert.deepEqual(
-        (await checksRun(result.root)).filter((check) => check.startsWith('playwright/')),
-        ['playwright/firefox'],
+        (await checksRun(result.root))
+          .filter((check) => check.startsWith('playwright/'))
+          .toSorted(),
+        ['playwright/chromium', 'playwright/firefox'],
+      );
+      assert.match(
+        await readFile(join(result.run, 'chromium/suite.log'), 'utf8'),
+        /playwright interrupted while fixture alive/,
       );
     }
     if (fail)
@@ -780,10 +785,10 @@ for (const fail of [false, true])
       const expectedLine =
         suite.startsWith('tooling-') || suite === 'fixture-check' ? `ok 1 - ${marker}` : marker;
       assert.ok(stripVTControlCharacters(log).split('\n').includes(expectedLine), log);
-      assert.match(log, fail && suite === 'frontend-unit' ? /EXIT: SIGTERM/ : /EXIT: 0/);
+      assert.match(log, /EXIT: 0/);
     }
     const projects = await Promise.all(
-      (fail ? ['firefox'] : projectNames).map(async (project) => {
+      (fail ? ['firefox', 'chromium'] : projectNames).map(async (project) => {
         const index = projectNames.indexOf(project);
         const directory = join(run, project);
         assert.match(await readFile(join(directory, 'server.log'), 'utf8'), /fixture stopped/);
@@ -803,7 +808,7 @@ for (const fail of [false, true])
     );
     assert.equal(
       new Set(projects.map(({ scratch }) => scratch)).size,
-      fail ? 1 : projectNames.length,
+      fail ? 2 : projectNames.length,
     );
     assert.match(
       await readFile(join(run, 'firefox/suite.log'), 'utf8'),
@@ -859,8 +864,8 @@ test('FullSuite_LostFixture_Expect_StuckPlaywrightKilledAndSiblingCancelled', as
   assert.match(result.stdout, /FAIL firefox/);
   assert.match(result.stdout, /BLOCKED chromium/);
   assert.deepEqual(
-    (await checksRun(result.root)).filter((check) => check.startsWith('playwright/')),
-    ['playwright/firefox', 'playwright/chromium'],
+    (await checksRun(result.root)).filter((check) => check.startsWith('playwright/')).toSorted(),
+    ['playwright/chromium', 'playwright/firefox'],
   );
   const chromiumLog = await readFile(join(result.run, 'chromium/suite.log'), 'utf8');
   assert.match(chromiumLog, /playwright interrupted while fixture alive/);
@@ -885,7 +890,20 @@ test('FullSuite_FailedLog_Expect_ReportedFailureWithoutBlockedWriter', async (t)
   assert.match(result.stderr, /backend\.log: ENOSPC/);
   assert.match(result.stdout, /FAIL backend/);
   assert.ok(!(await checksRun(result.root)).includes('frontend/test:unit'));
-  assert.doesNotMatch(result.stdout, /START (?!firefox)/);
+  assert.doesNotMatch(result.stdout, /START /);
+});
+
+test('FullSuite_FailedFrontendCoverage_Expect_NoPlaywrightProjects', async (t) => {
+  // Arrange
+  const settings = { FAIL_STAGE: 'frontend/test:unit' };
+  // Act
+  const result = await runFixture(t, settings);
+  // Assert
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /PASS backend /);
+  assert.match(result.stdout, /FAIL frontend-unit /);
+  assert.doesNotMatch(result.stdout, /START /);
+  assert.ok((await readdir(result.run)).every((name) => name.endsWith('.log')));
 });
 
 for (const [signal, status] of [

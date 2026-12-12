@@ -388,13 +388,13 @@ async function runChecks(scope, reportDir, started_ms) {
   await Promise.all(setup);
   if (stopping) return false;
 
+  // Keep the frontend unit browser from competing with E2E for CPU.
+  if (repository && !(await backendCoverage())) return false;
+  if (!(await frontendCoverage()) || stopping) return false;
+
   const { projectDevices } = await import('../frontend/playwright.projects.mjs');
   const projects = Object.keys(projectDevices);
   const scratch = await mkdtemp(join(tmpdir(), 'full-suite-'));
-  const coverage = repository
-    ? backendCoverage().then((passed) => passed && frontendCoverage())
-    : frontendCoverage();
-  // Both lanes draw from the same queue; the second lane cannot compete with coverage.
   const pending = [
     ...projects.filter((name) => name === 'firefox'),
     ...projects.filter((name) => name !== 'firefox'),
@@ -410,7 +410,7 @@ async function runChecks(scope, reportDir, started_ms) {
     }
   }
   try {
-    await Promise.all([runProjectLane(), coverage.then(runProjectLane)]);
+    await Promise.all([runProjectLane(), runProjectLane()]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
