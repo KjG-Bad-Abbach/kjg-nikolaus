@@ -122,7 +122,7 @@
   }
 </script>
 
-<div class="mt-1 grid min-w-0 grid-cols-2 gap-2">
+<div class="mt-1 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
   <label class="block min-w-0 text-xs text-gray-700">
     Geplante Uhrzeit
     <input

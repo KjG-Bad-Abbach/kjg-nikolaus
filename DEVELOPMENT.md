@@ -81,9 +81,9 @@ The Strapi version check and tests and the fixture checks start after formatting
 Backend coverage (including disposable SQLite tests) then runs before frontend coverage to limit contention on the four-CPU development machine.
 
 On Linux, headless Playwright waits for coverage to pass so E2E does not compete with the frontend unit browser.
-Up to two projects run at a time, starting with Firefox, then the Chromium projects and the request-only project in that order.
+Up to two projects run at a time, starting with Firefox, then the Chromium projects, the request-only project, and WebKit in that order.
 Each project uses the same frontend build, with one headless worker and a separate loopback app and fixture.
-Keep ports 4180–4183 and 13480–13483 free, and do not run a dev server or other verification commands in the same checkout during the run.
+Keep ports 4180–4184 and 13480–13484 free, and do not run a dev server or other verification commands in the same checkout during the run.
 For other platforms or headed frontend runs, the frontend hook and `ci` use standalone Playwright, whose fixture performs the build once.
 
 The runner prints colored stage results and one final status, plus each stage's duration and offsets in seconds.

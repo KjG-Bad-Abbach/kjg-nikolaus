@@ -352,6 +352,7 @@ if (process.env.WAIT_FOR_INTERRUPT ||
     pnpm_config_verify_deps_before_run: 'install',
   };
   delete env.NODE_TEST_CONTEXT;
+  delete env.PLAYWRIGHT_WEBKIT;
   return { root, env };
 }
 
@@ -488,7 +489,7 @@ test('PreCommit_HealthySchedule_Expect_EachCheckOnceWithBoundedOverlap', async (
       stripVTControlCharacters(result.stdout).matchAll(/^START (\S+)$/gm),
       ([, name]) => name,
     ),
-    ['firefox', 'chromium', 'chromium-mobile', 'assignment-http'],
+    ['firefox', 'chromium', 'chromium-mobile', 'assignment-http', 'webkit'],
   );
   for (const name of projectNames) {
     assert.ok(phases[name].start_s >= unit.end_s, `${name} must not overlap coverage`);

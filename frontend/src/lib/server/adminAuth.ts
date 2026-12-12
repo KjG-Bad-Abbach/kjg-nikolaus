@@ -50,9 +50,20 @@ async function nativeRequest(
   });
 }
 
+function credentialCookieOptions(): Parameters<AuthEvent['cookies']['delete']>[1] {
+  return {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: env.NODE_ENV === 'production',
+  };
+}
+
 function clearCredentials(event: AuthEvent): void {
-  event.cookies.delete('auth_token', { path: '/' });
-  event.cookies.delete('auth_refresh', { path: '/' });
+  // SvelteKit's default Secure attribute can prevent deletion over loopback HTTP.
+  const options = credentialCookieOptions();
+  event.cookies.delete('auth_token', options);
+  event.cookies.delete('auth_refresh', options);
   delete event.locals.user;
   delete event.locals.jwt;
 }
@@ -122,12 +133,7 @@ async function saveCredentials(
     nativeRefreshMaxAge_s,
     familyLifetime_s(currentSession(listing.sessions), now_ms),
   );
-  const options = {
-    path: '/',
-    httpOnly: true,
-    sameSite: 'strict' as const,
-    secure: env.NODE_ENV === 'production',
-  };
+  const options = credentialCookieOptions();
   event.cookies.set('auth_token', tokens.jwt, { ...options, maxAge: accessMaxAge_s });
   event.cookies.set('auth_refresh', tokens.refreshToken, { ...options, maxAge: refreshMaxAge_s });
 }

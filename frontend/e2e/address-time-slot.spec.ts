@@ -115,7 +115,7 @@ test.describe('Address & Time Slots', () => {
     await wizard.jumpToStep('time-slot');
     const matchingSlot = page.getByTestId(`qa-time-slot-${existingSlot}`);
     const otherSlot = page.getByTestId(`qa-time-slot-${primarySlot}`);
-    const searchQuery = await matchingSlot.innerText();
+    const searchQuery = (await matchingSlot.innerText()).trim();
     await wizard.timeSlotStep().search(searchQuery);
     // Assert
     await expect(matchingSlot).toBeVisible();

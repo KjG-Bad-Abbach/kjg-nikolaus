@@ -136,8 +136,9 @@
 
   function restoreControlFocus(control: HTMLElement, target: () => HTMLElement | null): void {
     const active = document.activeElement;
+    // Native close can briefly leave a hidden dialog button as the active element.
     const dialog =
-      active instanceof HTMLElement ? active.closest<HTMLDialogElement>('dialog[open]') : null;
+      active instanceof HTMLElement ? active.closest<HTMLDialogElement>('dialog') : null;
     if (active !== control && active !== document.body && !dialog) return;
     void tick().then(() => {
       if (!planningGrid?.isConnected || dialog?.open) return;
@@ -310,9 +311,17 @@
   }
 
   function handleFocusOut(event: FocusEvent): void {
-    // A native change can complete while the user leaves; only disabling should preserve the origin.
+    // Modal focus can move before the origin's disabled attribute is applied.
     const origin = assignmentFocus;
-    if (origin?.control === event.target && !origin.control.disabled) assignmentFocus = null;
+    if (origin?.control === event.target && !origin.control.disabled) {
+      const phase = schedulingInputs.get(origin.bookingId)?.phase;
+      const next = event.relatedTarget;
+      const movingToApproval =
+        (phase === 'approval' || phase === 'retry-approval') &&
+        (next === null || (next instanceof Element && next.closest('dialog[open]') !== null));
+      // A native change can also complete while the user deliberately leaves the control.
+      if (!movingToApproval) assignmentFocus = null;
+    }
     if (teamFocus && teamFocus === event.target && !teamFocus.disabled) teamFocus = null;
   }
 

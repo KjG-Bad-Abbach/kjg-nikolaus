@@ -1,16 +1,20 @@
 # Svelte visual regression baselines
 
-The 107 root PNGs cover 39 Chromium, 29 Firefox, and 39 mobile Chromium views.
+The 126 root PNGs cover 39 Chromium, 29 Firefox, 39 mobile Chromium, and 19 Linux WebKit views.
 They are captured from the production Svelte build using the regression suite's fixed clocks and fixture responses.
 The mobile project uses Playwright's Pixel 5 profile with Chromium.
 The four inherited Firefox homepage/gallery skips remain unchanged.
+
+The 19 WebKit baselines were added for `tasks/0006-webkit-trial.md` at baseline `57a7e984`; the existing 107 PNGs were unchanged.
+They were captured with Playwright 1.59.1, WebKit revision 2272, and the Desktop Safari profile using `--project=webkit --update-snapshots=missing`.
+See the [frontend test instructions](../../README.md#check-and-test) for browser requirements.
 
 ## Update screenshots only for intentional visual changes
 
 The user approved replacing Alpine pixel parity with functional, responsive, and accessible Svelte behavior on 2026-11-10.
 The baselines were recaptured after removing parity-only spacing workarounds and restoring the pre-parity Tailwind form and typography plugins.
 Existing behavioral assertions remain in place.
-Keyboard navigation and horizontal-overflow checks cover every booking step at 320, 375, 768, and 1440 pixels in all three browser projects.
+Keyboard navigation and horizontal-overflow checks cover every booking step at 320, 375, 768, and 1440 pixels in all four browser projects.
 
 From `frontend/`, use:
 

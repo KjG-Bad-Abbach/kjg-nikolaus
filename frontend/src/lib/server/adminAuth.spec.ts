@@ -780,8 +780,14 @@ describe('admin authentication routes', () => {
         location: '/admin/login',
       });
       // Assert
-      expect(request.cookies.delete).toHaveBeenCalledWith('auth_token', { path: '/' });
-      expect(request.cookies.delete).toHaveBeenCalledWith('auth_refresh', { path: '/' });
+      const cookieOptions = {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'strict',
+        secure: process.env.NODE_ENV === 'production',
+      };
+      expect(request.cookies.delete).toHaveBeenCalledWith('auth_token', cookieOptions);
+      expect(request.cookies.delete).toHaveBeenCalledWith('auth_refresh', cookieOptions);
       expect(request.locals.user).toBeUndefined();
       expect(request.locals.jwt).toBeUndefined();
       if (name === 'anonymous') expect(console.warn).not.toHaveBeenCalled();
@@ -973,10 +979,15 @@ describe('admin authentication routes', () => {
     },
   );
 
-  it.each(['form', 'bodyless'] as const)(
-    'Logout_SameOrigin%sIdentifiedNativeGroup_Expect_ExplicitScopeAndOtherLoginUntouched',
-    async (transport) => {
+  it.each([
+    ['form', 'development'],
+    ['bodyless', 'production'],
+  ] as const)(
+    'Logout_SameOrigin%sEnvironment%s_Expect_ScopedRevocationAndMatchingCookieDeletion',
+    async (transport, environment) => {
       // Arrange
+      const originalEnvironment = process.env.NODE_ENV;
+      vi.stubEnv('NODE_ENV', environment);
       const request = logoutEvent(
         { auth_token: accessToken, auth_refresh: refreshToken, draft: 'unrelated' },
         transport,
@@ -1006,11 +1017,23 @@ describe('admin authentication routes', () => {
         },
       );
       // Act
-      await expect(logout(request as Parameters<typeof logout>[0])).rejects.toMatchObject({
-        status: 303,
-        location: '/admin/login',
-      });
+      try {
+        await expect(logout(request as Parameters<typeof logout>[0])).rejects.toMatchObject({
+          status: 303,
+          location: '/admin/login',
+        });
+      } finally {
+        vi.stubEnv('NODE_ENV', originalEnvironment);
+      }
       // Assert
+      const cookieOptions = {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'strict',
+        secure: environment === 'production',
+      };
+      expect(request.cookies.delete).toHaveBeenCalledWith('auth_token', cookieOptions);
+      expect(request.cookies.delete).toHaveBeenCalledWith('auth_refresh', cookieOptions);
       expect(request.cookies.get('auth_token')).toBeUndefined();
       expect(request.cookies.get('auth_refresh')).toBeUndefined();
       expect(request.cookies.get('draft')).toBe('unrelated');

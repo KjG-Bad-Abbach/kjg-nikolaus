@@ -705,6 +705,22 @@ base(
   },
 );
 
+function expectProductionAuthCookies(cookies: string[], state: 'issued' | 'expired'): void {
+  expect(cookies.map((value) => value.split('=')[0]).sort()).toEqual([
+    'auth_refresh',
+    'auth_token',
+  ]);
+  for (const cookie of cookies) {
+    const attributes = cookie.split('; ').slice(1);
+    expect(attributes).toContain('HttpOnly');
+    expect(attributes).toContain('Secure');
+    expect(attributes).toContain('SameSite=Strict');
+    expect(attributes).toContain('Path=/');
+    expect(cookie).not.toMatch(/;\s*Domain=/i);
+    if (state === 'expired') expect(attributes).toContain('Max-Age=0');
+  }
+}
+
 base(
   'Node artifact separates browser and server origins and enforces native forms, secure cookies and CSRF',
   async ({ page }) => {
@@ -773,17 +789,7 @@ base(
           expect(login.status).toBe(303);
           expect(login.headers.get('location')).toBe('/admin');
           const cookies = login.headers.getSetCookie();
-          expect(cookies.map((value) => value.split('=')[0]).sort()).toEqual([
-            'auth_refresh',
-            'auth_token',
-          ]);
-          for (const cookie of cookies) {
-            expect(cookie).toContain('HttpOnly');
-            expect(cookie).toContain('Secure');
-            expect(cookie).toContain('SameSite=Strict');
-            expect(cookie).toContain('Path=/');
-            expect(cookie).not.toContain('Domain=');
-          }
+          expectProductionAuthCookies(cookies, 'issued');
           const cookie = cookies.map((value) => value.split(';')[0]).join('; ');
           const beforeRejectedLogout = adminBackend.command({ action: 'snapshot' });
           for (const requestOrigin of [undefined, 'http://127.0.0.1:1', 'null']) {
@@ -862,6 +868,7 @@ base(
           const logout = await postForm('/admin/logout', frontend.origin, cookie, {});
           expect(logout.status).toBe(303);
           expect(logout.headers.get('location')).toBe('/admin/login');
+          expectProductionAuthCookies(logout.headers.getSetCookie(), 'expired');
           expect(
             adminBackend.command({ action: 'snapshot' }).sessions.every(({ active }) => !active),
           ).toBe(true);

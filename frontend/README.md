@@ -59,7 +59,8 @@ After a collector failure, any existing `coverage/` report is from an earlier ru
 Use `pnpm test:unit:focused <file-filter>` for a coverage-free focused run, or `pnpm test:unit:watch <file-filter>` while editing.
 Focused/watch runs do not replace the full coverage gate required by `pnpm test` and CI.
 Visual expectations now track the Svelte frontend, not historical Alpine pixels; see [baseline provenance and update instructions](e2e/__screenshots__/PROVENANCE.md).
-Browser tests require provisioned Playwright Chromium and Firefox browsers; the E2E command builds and starts its own preview server on port 4173.
+Browser tests require provisioned Playwright Chromium, Firefox, and WebKit browsers; the E2E command builds and starts its own preview server on port 4173.
+
 The booking regression suite uses fixtures rather than a live Strapi service, so passing it does not prove real email delivery.
 For live verification, create a booking, follow its verification link, reload it, and request a verification resend against Strapi; inspect notification output at <http://localhost:8025> when using the development stack's Mailhog.
 Inside the development container, reload the project's Nix shell after changes to `shell.nix` before running browser tests.
