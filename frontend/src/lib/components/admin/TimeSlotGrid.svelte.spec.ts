@@ -9,6 +9,7 @@ const schedulingProps = {
   onCapacityOverride: vi.fn(),
   schedulingInputs: new Map<string, AssignmentInput>(),
   onTimeEdit: vi.fn(),
+  gridTimeRestore: undefined,
   onAssignTeam: vi.fn(),
   teams: [],
   teamInputs: new Map<string, TeamInput>(),

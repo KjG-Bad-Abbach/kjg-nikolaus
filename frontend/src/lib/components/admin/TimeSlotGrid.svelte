@@ -30,7 +30,7 @@
    * ```
    */
 
-  import { onMount, tick } from 'svelte';
+  import { onMount, setContext, tick, type Snippet } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type {
     AdminBooking,
@@ -60,6 +60,7 @@
   } from '$lib/utils/bookingPlanning';
   import TimeSlotCell from './TimeSlotCell.svelte';
   import BookingCheckboxGroup from './BookingCheckboxGroup.svelte';
+  import { gridTimeRestoreContext } from './BookingSchedulingControls.svelte';
 
   interface Props {
     /** All available time slots */
@@ -95,7 +96,9 @@
       value: string,
       sourceSlotId: string | null,
       complete: boolean,
+      roundedDayOffset_d: number | null,
     ) => void;
+    gridTimeRestore: Snippet<[string, boolean]> | undefined;
     /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;
   }
@@ -120,6 +123,7 @@
     onAssign,
     onAssignTeam,
     onTimeEdit,
+    gridTimeRestore,
     onShowDetails,
   }: Props = $props();
 
@@ -127,6 +131,10 @@
   let activeBookingId = $state<string | null>(null);
   let planningGrid: HTMLDivElement;
   let optionalSection = $state<HTMLDetailsElement>();
+  let optionalOpen = $state(false);
+  setContext(gridTimeRestoreContext, (inOptionalSection: boolean) =>
+    inOptionalSection && !optionalOpen ? undefined : gridTimeRestore,
+  );
   const work = $derived(getPlanningWork(bookings, getSavedSlotAssignments(bookings)));
   const pendingConfirmations = $derived(bookings.filter(isReadyForConfirmation));
   const teamRoutes = $derived(getSavedTeamRoutes(bookings));
@@ -312,9 +320,10 @@
     value: string,
     sourceSlotId: string | null,
     complete: boolean,
+    roundedDayOffset_d: number | null,
   ): void {
     const control = document.activeElement;
-    onTimeEdit(bookingId, value, sourceSlotId, complete);
+    onTimeEdit(bookingId, value, sourceSlotId, complete, roundedDayOffset_d);
     const input = schedulingInputs.get(bookingId);
     if (!complete || !input || input.phase === 'input') return;
     if (
@@ -721,6 +730,7 @@
   {#if timeZone !== null && work.optional.length > 0}
     <details
       bind:this={optionalSection}
+      bind:open={optionalOpen}
       class="mt-6 rounded-lg border border-gray-200 p-4"
       data-testid="optional-bookings"
     >

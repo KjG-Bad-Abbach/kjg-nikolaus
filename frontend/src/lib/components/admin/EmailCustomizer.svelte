@@ -16,9 +16,11 @@
     getPlanningAppointment,
     hasFamilyVisiblePlanningChange,
     planningCandidate,
-    planningDate,
     planningOverlapWarning,
+    roundedVisitTime_ms,
     teamDayWarning,
+    toLocalAppointment,
+    VISIT_TIME_STEP_s,
   } from '$lib/utils/bookingPlanning';
   import type { BookingCustomization } from '$lib/stores/emailSelectionStore.svelte';
   import {
@@ -315,11 +317,50 @@
     return getContext(draftContext);
   }
 
-  function toLocalAppointment(timestamp: string | undefined): string {
-    if (!isAppointmentTimestamp(timestamp)) return '';
-    const date = new Date(timestamp);
-    const pad = (value: number): string => String(value).padStart(2, '0');
-    return `${planningDate(timestamp)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  export function preserveFocusedDraft(event: PointerEvent): void {
+    // Explicit restore/reset must not complete the focused input through blur before the click.
+    event.preventDefault();
+  }
+
+  export function completeVisitTimeOnBlur(
+    event: FocusEvent,
+    target: HTMLInputElement,
+    draftKey: string,
+    complete: () => void,
+  ): void {
+    function leave(event: FocusEvent): void {
+      const next = event.relatedTarget;
+      if (next === target || !target.isConnected) return;
+      if (
+        next instanceof HTMLButtonElement &&
+        next.dataset.visitTimeDiscard === draftKey &&
+        roundedVisitTime_ms(target.valueAsNumber) !== undefined
+      ) {
+        // Tab can pass through several discard buttons. Complete only on leaving them,
+        // and let the existing draft checks ignore completion after activation.
+        next.addEventListener('blur', leave, { once: true });
+        return;
+      }
+      complete();
+    }
+
+    leave(event);
+  }
+
+  function prepareAppointmentDraft(
+    target: HTMLInputElement,
+    savedTime: string | null,
+    eventType: 'change' | 'blur',
+  ): 'unchanged' | 'deferred' | 'rounded' | 'unrounded' {
+    // A malformed native edit can still expose a value matching the saved time.
+    // Leave it for validation rather than discarding it or rounding away the error.
+    if (target.validity.badInput || target.validity.customError) return 'unrounded';
+    if (target.value === savedTime) return 'unchanged';
+    const rounded_ms = roundedVisitTime_ms(target.valueAsNumber);
+    if (rounded_ms === undefined) return 'unrounded';
+    if (eventType === 'change') return 'deferred';
+    target.valueAsNumber = rounded_ms;
+    return target.value === savedTime ? 'unchanged' : 'rounded';
   }
 
   function editVisitTime(target: HTMLInputElement): string | undefined {
@@ -458,11 +499,16 @@
   function appointmentCustomizationValue(
     booking: AdminBooking,
     target: HTMLInputElement,
+    rounded: boolean,
   ): string | null | undefined {
     const date = target.value ? new SvelteDate(target.value) : null;
     date?.setSeconds(0, 0);
     const timestamp = date && Number.isFinite(date.getTime()) ? date.toISOString() : null;
-    if (!target.validity.valid || (date && !isAppointmentTimestamp(timestamp))) {
+    if (
+      !target.validity.valid ||
+      (date && !isAppointmentTimestamp(timestamp)) ||
+      (rounded && toLocalAppointment(timestamp ?? undefined) !== target.value)
+    ) {
       inputErrors.set(
         booking.documentId,
         'Gib ein gültiges Datum und eine gültige Uhrzeit ein oder leere das Feld vollständig.',
@@ -479,6 +525,7 @@
   async function completeCustomization(
     booking: AdminBooking,
     target: HTMLInputElement | HTMLTextAreaElement,
+    eventType: 'change' | 'blur',
   ): Promise<void> {
     // Native removal can blur a still-connected control before teardown.
     await Promise.resolve();
@@ -487,11 +534,31 @@
       target instanceof HTMLInputElement ? 'assigned_time_slot_overwrite' : 'additional_hint_text';
     if (!canEdit(booking.documentId, field)) return;
     if (inputs.get(booking.documentId)?.[field] === undefined) return;
+    const raw = target.value;
+    let rounded = false;
+    if (target instanceof HTMLInputElement) {
+      // An empty wizard field still means clearing the override, not a saved appointment.
+      const state = prepareAppointmentDraft(
+        target,
+        localAppointmentValue(booking) || null,
+        eventType,
+      );
+      if (state === 'deferred') return;
+      if (state === 'unchanged') {
+        inputErrors.delete(booking.documentId);
+        onInput(booking.documentId, field, undefined);
+        return;
+      }
+      rounded = state === 'rounded';
+    }
     const value =
       target instanceof HTMLInputElement
-        ? appointmentCustomizationValue(booking, target)
+        ? appointmentCustomizationValue(booking, target, rounded)
         : target.value;
-    if (value === undefined) return;
+    if (value === undefined) {
+      if (rounded) target.value = raw;
+      return;
+    }
     onCustomizationChange(booking.documentId, field, value);
     onInput(booking.documentId, field, undefined);
     // Keep unapproved input out of the controlled display as well as the autosave queue.
@@ -541,6 +608,22 @@
   }}
   {@const failedPatch = inline && pending?.patch}
   {@const savedTime = mounted ? toLocalAppointment(getPlanningAppointment(booking)) : ''}
+  {@const appointmentDraftKey = `details-${bookingId}`}
+  {@const completeAppointment = (target: HTMLInputElement, eventType: 'change' | 'blur'): void => {
+    if (!inline?.active() || target.disabled || !draft.work.has(bookingId)) return;
+    const state = prepareAppointmentDraft(target, savedTime, eventType);
+    if (state === 'unchanged') {
+      draft.work.delete(bookingId);
+      return;
+    }
+    if (state === 'deferred' || (state === 'unrounded' && eventType === 'blur')) return;
+    const time = editVisitTime(target);
+    if (!time) return;
+    if (!edit(booking, { assigned_time_slot_overwrite: time }, false)) {
+      target.value = savedTime;
+      draft.work.delete(bookingId);
+    }
+  }}
   {@const savedHint = confirmation?.additional_hint_text ?? ''}
   <div class="space-y-2 text-sm text-gray-700">
     {#if pending?.saving}
@@ -564,8 +647,11 @@
         <button
           type="button"
           class="text-blue-700 underline"
+          data-visit-time-discard={inline?.field === 'appointment'
+            ? appointmentDraftKey
+            : undefined}
           onkeydown={inline?.cancel}
-          onpointerdown={(event) => event.preventDefault()}
+          onpointerdown={preserveFocusedDraft}
           onclick={() => {
             draft.work.delete(bookingId);
             inline?.finish();
@@ -586,7 +672,8 @@
         <div>
           <input
             type="datetime-local"
-            step="300"
+            min="0001-01-01T00:00"
+            step={VISIT_TIME_STEP_s}
             aria-label="Besuchstermin"
             disabled={!canEdit || !mounted || !!pending?.saving || !!pending?.error}
             class="block w-full min-w-0 rounded border-gray-300 text-sm"
@@ -600,14 +687,12 @@
               if (event.currentTarget.value === savedTime) draft.work.delete(bookingId);
               else draft.work.set(bookingId, {});
             }}
-            onchange={(event) => {
-              if (event.currentTarget.value === savedTime) return;
-              const time = editVisitTime(event.currentTarget);
-              if (!time) return;
-              if (!edit(booking, { assigned_time_slot_overwrite: time }, false)) {
-                event.currentTarget.value = savedTime;
-                draft.work.delete(bookingId);
-              }
+            onchange={(event) => completeAppointment(event.currentTarget, 'change')}
+            onblur={(event) => {
+              const target = event.currentTarget;
+              completeVisitTimeOnBlur(event, target, appointmentDraftKey, () =>
+                completeAppointment(target, 'blur'),
+              );
             }}
           />
           {#if confirmation?.assigned_time_slot_overwrite != null}
@@ -691,10 +776,10 @@
       <button
         type="button"
         class="cursor-pointer text-xs text-blue-700 underline hover:text-blue-900"
-        onpointerdown={(event) => {
-          // Restoring must not complete the focused input through blur before the click.
-          event.preventDefault();
-        }}
+        data-visit-time-discard={field === 'assigned_time_slot_overwrite'
+          ? `wizard-${instanceId}-${bookingId}`
+          : undefined}
+        onpointerdown={preserveFocusedDraft}
         onclick={() => {
           inputErrors.delete(bookingId);
           onRestore(bookingId, field);
@@ -719,6 +804,7 @@
     >
       {#each selectedBookings as booking (booking.documentId)}
         {@const overwriteHelperId = `${instanceId}-overwrite-helper-${booking.documentId}`}
+        {@const appointmentDraftKey = `wizard-${instanceId}-${booking.documentId}`}
         {@const hasAssignedSlot = !!booking.confirmation?.assigned_time_slot}
         <div
           data-testid={'booking-card-' + booking.documentId}
@@ -758,7 +844,8 @@
                   id={'overwrite-' + booking.documentId}
                   data-testid={'timeslot-overwrite-input-' + booking.documentId}
                   type="datetime-local"
-                  step="300"
+                  min="0001-01-01T00:00"
+                  step={VISIT_TIME_STEP_s}
                   aria-describedby={overwriteHelperId}
                   disabled={(!draft && !hasAssignedSlot) ||
                     !canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
@@ -770,8 +857,13 @@
                       'assigned_time_slot_overwrite',
                       e.currentTarget.value,
                     )}
-                  onchange={(e) => completeCustomization(booking, e.currentTarget)}
-                  onblur={(e) => completeCustomization(booking, e.currentTarget)}
+                  onchange={(e) => completeCustomization(booking, e.currentTarget, 'change')}
+                  onblur={(event) => {
+                    const target = event.currentTarget;
+                    completeVisitTimeOnBlur(event, target, appointmentDraftKey, () => {
+                      void completeCustomization(booking, target, 'blur');
+                    });
+                  }}
                   aria-invalid={!!appointmentError(booking)}
                   class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
                 />
@@ -779,13 +871,18 @@
                   <button
                     type="button"
                     class="mt-1 ml-auto block text-blue-700 underline disabled:text-gray-500"
+                    data-visit-time-discard={appointmentDraftKey}
                     disabled={!canEdit(booking.documentId, 'assigned_time_slot_overwrite')}
-                    onclick={() =>
+                    onpointerdown={preserveFocusedDraft}
+                    onclick={() => {
+                      inputErrors.delete(booking.documentId);
+                      onInput(booking.documentId, 'assigned_time_slot_overwrite', undefined);
                       onCustomizationChange(
                         booking.documentId,
                         'assigned_time_slot_overwrite',
                         null,
-                      )}
+                      );
+                    }}
                     >{hasAssignedSlot
                       ? 'Auf Zeitslot-Zeit zurücksetzen'
                       : 'Terminüberschreibung löschen'}</button
@@ -842,8 +939,8 @@
                   ''}
                 oninput={(e) =>
                   onInput(booking.documentId, 'additional_hint_text', e.currentTarget.value)}
-                onchange={(e) => completeCustomization(booking, e.currentTarget)}
-                onblur={(e) => completeCustomization(booking, e.currentTarget)}
+                onchange={(e) => completeCustomization(booking, e.currentTarget, 'change')}
+                onblur={(e) => completeCustomization(booking, e.currentTarget, 'blur')}
                 placeholder="z. B. Bitte halten Sie die Geschenke vor unserem Besuch bereit."
                 rows="3"
                 class="w-full resize-none rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"

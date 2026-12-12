@@ -259,6 +259,45 @@ describe('browser allocation intent', () => {
   it.each([
     {
       zone: 'Europe/Berlin',
+      effective: '2027-03-28T00:55:00.000Z',
+      clock: '02:00',
+      roundedDayOffset_d: 0,
+      onGrid: '2027-03-28T01:00:00.000Z',
+      rounded: null,
+    },
+    {
+      zone: 'America/Nuuk',
+      effective: '2027-03-27T01:30:00.000Z',
+      clock: '00:00',
+      roundedDayOffset_d: 1,
+      onGrid: '2027-03-26T02:00:00.000Z',
+      rounded: '2027-03-27T02:00:00.000Z',
+    },
+  ])(
+    'PlanningTimeOverride_SpringForwardIn($zone)_Expect_ValidateTheRequestedLocalDayAndMinute',
+    ({ zone, effective, clock, roundedDayOffset_d, onGrid, rounded }) => {
+      // Arrange
+      vi.stubEnv('TZ', zone);
+      const booking = assignedBooking(false, effective);
+      try {
+        // Act
+        const direct = planningTimeOverride(booking, clock, null);
+        const fromRounding = (): string | null =>
+          planningTimeOverride(booking, clock, roundedDayOffset_d);
+
+        // Assert
+        expect(direct).toBe(onGrid);
+        if (rounded === null) expect(fromRounding).toThrow(TypeError);
+        else expect(fromRounding()).toBe(rounded);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.each([
+    {
+      zone: 'Europe/Berlin',
       day: '2030-12-06',
       clock: '00:30',
       reference: '06.12.2030 00:30 - 01:00 Uhr',
@@ -344,12 +383,12 @@ describe('browser allocation intent', () => {
         const move = planningAssignmentPatch(switched, other, later);
         const moved = planningCandidate(switched, move, [other], [later]);
         const sameDayOverride = withOverride('2030-12-05T23:45:58.999Z');
-        const clear = planningTimeOverride(sameDayOverride, clock);
+        const clear = planningTimeOverride(sameDayOverride, clock, null);
         const cleared = planningCandidate(
           sameDayOverride, { assigned_time_slot_overwrite: clear }, [original], [],
         );
         const effectiveDayOverride = withOverride('2030-12-07T02:15:43.987Z');
-        const effectiveDateEdit = planningTimeOverride(effectiveDayOverride, clock);
+        const effectiveDateEdit = planningTimeOverride(effectiveDayOverride, clock, null);
         const reassign = planningAssignmentPatch(effectiveDayOverride, destination, null);
         const reassigned = planningCandidate(effectiveDayOverride, reassign, [destination], []);
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -359,14 +398,14 @@ describe('browser allocation intent', () => {
           reference: formatPlanningSlot(original, zone),
           select, teamDay: planningDate(getPlanningAppointment(selected)),
           dayWarning: planningDayWarning(initial, selected, original),
-          edit: planningTimeOverride(selected, '10:15'),
+          edit: planningTimeOverride(selected, '10:15', null),
           sameTeam: planningAssignmentPatch(selected, original, team),
           switchTeam, sourceWarning: planningDayWarning(selected, switched, original),
           move, moveWarning: planningDayWarning(switched, moved, other),
           effectiveDateEdit, reassign,
           unassign: planningAssignmentPatch(cleared, null, null),
           clear, exactInstant: getPlanningAppointment(cleared),
-          unchangedClock: planningTimeOverride(cleared, clock),
+          unchangedClock: planningTimeOverride(cleared, clock, null),
           originalLabel: label(cleared),
           nearbyLabel: label(sameDayOverride),
           overrideLabel: label(effectiveDayOverride),
@@ -1092,7 +1131,7 @@ describe('browser allocation intent', () => {
     const booking = assignedBooking(false, new Date(2026, 11, 7, 20).toISOString());
     booking.confirmation!.assigned_team = team;
     // Act
-    const override = planningTimeOverride(booking, '18:00');
+    const override = planningTimeOverride(booking, '18:00', null);
     const candidate = planningCandidate(
       booking,
       { assigned_time_slot_overwrite: null },
@@ -1131,7 +1170,7 @@ describe('browser allocation intent', () => {
       const clockTime = [hour_h, minute_min].map((part) => String(part).padStart(2, '0')).join(':');
 
       // Act
-      const override = planningTimeOverride(booking, clockTime);
+      const override = planningTimeOverride(booking, clockTime, null);
 
       // Assert
       const edited = new Date(override!);

@@ -1,4 +1,9 @@
+<script module lang="ts">
+  export const gridTimeRestoreContext = Symbol('grid-time-restore');
+</script>
+
 <script lang="ts">
+  import { getContext, type Snippet } from 'svelte';
   import type {
     AdminBooking,
     AssignmentInput,
@@ -8,6 +13,7 @@
   } from '$lib/types/admin';
   import { getBookingName } from '$lib/utils/bookingName';
   import { formatAdminCalendarDate } from '$lib/utils/dateFormat';
+  import { completeVisitTimeOnBlur } from './EmailCustomizer.svelte';
   import {
     canEditSlotAssignment,
     compareTeamNames,
@@ -15,6 +21,9 @@
     planningAssignmentPatch,
     planningCandidate,
     getPlanningConflictCheck,
+    roundedVisitTime_ms,
+    VISIT_DAY_ms,
+    VISIT_TIME_STEP_s,
   } from '$lib/utils/bookingPlanning';
 
   interface Props {
@@ -37,6 +46,7 @@
       value: string,
       sourceSlotId: string | null,
       complete: boolean,
+      roundedDayOffset_d: number | null,
     ) => void;
   }
 
@@ -59,6 +69,20 @@
   const bookingId = $derived(booking.documentId);
   const timeSlotId = $derived(timeSlot?.documentId ?? null);
   const confirmation = $derived(booking.confirmation);
+  const getGridTimeRestore = getContext<
+    ((inOptionalSection: boolean) => Snippet<[string, boolean]> | undefined) | undefined
+  >(gridTimeRestoreContext);
+  const gridTimeRestore = $derived(getGridTimeRestore?.(timeSlotId === null));
+  const timeDisabled = $derived(
+    !canEdit ||
+      !confirmation?.assigned_time_slot ||
+      (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId)),
+  );
+  const showGridTimeRestore = $derived(
+    !timeDisabled &&
+      input?.phase === 'input' &&
+      roundedVisitTime_ms(Date.parse(`1970-01-01T${input.timeValue}Z`)) !== undefined,
+  );
   const teamDays = $derived([...new Set((teams ?? []).map((team) => team.date))].sort());
   const assignmentDisabled = $derived(
     !canEditSlotAssignment(bookingId, timeSlot, assignments, allowCapacityOverride, canEdit, input),
@@ -123,24 +147,48 @@
     if (!timeSlotId || !teamId || assignmentDisabled || teams === null) return;
     onAssignTeam(bookingId, timeSlotId, teamId);
   }
+
+  function completeTimeEdit(target: HTMLInputElement, eventType: 'change' | 'blur'): void {
+    if (target.disabled) return;
+    const rounded_ms = roundedVisitTime_ms(target.valueAsNumber);
+    if (eventType === 'change') {
+      onTimeEdit(bookingId, target.value, timeSlotId, rounded_ms === undefined, null);
+    } else if (rounded_ms !== undefined && input?.sourceSlotId === timeSlotId) {
+      const dayOffset_d = Math.floor(rounded_ms / VISIT_DAY_ms);
+      const clock = new Date(rounded_ms).toISOString().slice(11, 16);
+      const changed = dayOffset_d !== 0 || clock !== localPlanningTime(booking);
+      onTimeEdit(bookingId, clock, timeSlotId, changed, dayOffset_d);
+    }
+  }
 </script>
 
 <div class="mt-1 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-  <label class="block min-w-0 text-xs text-gray-700">
-    Geplante Uhrzeit
-    <input
-      type="time"
-      step="300"
-      aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
-      class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
-      value={input?.timeValue ?? localPlanningTime(booking)}
-      disabled={!canEdit ||
-        !confirmation?.assigned_time_slot ||
-        (!!input && (input.phase !== 'input' || input.sourceSlotId !== timeSlotId))}
-      oninput={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false)}
-      onchange={(event) => onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, true)}
-    />
-  </label>
+  <div class="min-w-0 text-xs text-gray-700">
+    <label class="block">
+      Geplante Uhrzeit
+      <input
+        type="time"
+        min="00:00"
+        step={VISIT_TIME_STEP_s}
+        aria-label={`Geplante Uhrzeit: ${getBookingName(booking)}`}
+        class="mt-1 block w-full min-w-0 rounded border-gray-300 text-sm disabled:opacity-50"
+        value={input?.timeValue ?? localPlanningTime(booking)}
+        disabled={timeDisabled}
+        oninput={(event) =>
+          onTimeEdit(bookingId, event.currentTarget.value, timeSlotId, false, null)}
+        onchange={(event) => completeTimeEdit(event.currentTarget, 'change')}
+        onblur={(event) => {
+          const target = event.currentTarget;
+          completeVisitTimeOnBlur(event, target, `assignment-${bookingId}`, () =>
+            completeTimeEdit(target, 'blur'),
+          );
+        }}
+      />
+    </label>
+    {#if showGridTimeRestore}
+      {@render gridTimeRestore?.(bookingId, true)}
+    {/if}
+  </div>
   {#if showTeam}
     <label class="block min-w-0 text-xs text-gray-700">
       Team

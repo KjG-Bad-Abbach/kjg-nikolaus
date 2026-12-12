@@ -1,4 +1,4 @@
-import { page, userEvent, type Locator } from 'vitest/browser';
+import { cdp, page, userEvent, type Locator } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { flushSync } from 'svelte';
@@ -5269,6 +5269,199 @@ describe('AssignmentPage', () => {
       expectAssignmentForms([timeForm, reassignForm, { timeSlotId: '' }]);
       expect(unloadPrevented()).toBe(false);
       await expect.element(pending).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['grid', 'pointer restore'],
+    ['grid', 'keyboard restore'],
+    ['grid', 'bypass'],
+    ['modal', 'keyboard restore'],
+    ['modal', 'bypass'],
+  ] as const)('AssignmentPage_FocusedOffGridTimeIn%s_Expect_%s', async (surface, action) => {
+    // Arrange
+    const data = confirmedData();
+    data.bookings[0].confirmation!.confirmation_sent = false;
+    const rounded = new Date('2026-12-06T17:05').toISOString();
+    if (action === 'bypass')
+      vi.mocked(fetch).mockResolvedValueOnce(saved(null, slot, 'booking-a', false, rounded));
+    if (surface === 'grid')
+      render(LayoutEditorHarness, { data, wizardProps: null, assignmentProps: { data } });
+    else render(AssignmentPage, { data });
+    await expandBookingCopies();
+    const editor = surface === 'grid' ? page : await openBookingDetails('Alex Family', 0);
+    const appointment = editor
+      .getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true })
+      .first();
+    await expect.element(appointment).toBeEnabled();
+    const control = appointment.element() as HTMLInputElement;
+    const savedTime = control.value;
+    const pending = editor.getByRole('group', {
+      name: 'Nicht gespeichert: Alex Family',
+      exact: true,
+    });
+    const restore = editor.getByRole('button', {
+      name: 'Gespeicherten Wert wiederherstellen',
+      exact: true,
+    });
+
+    // Act
+    control.focus();
+    changeTime(control, '17:03', 'input');
+    changeTime(control, '17:03', 'change');
+    await expect.poll(() => restore.elements()).toHaveLength(1);
+    if (action === 'pointer restore') {
+      await restore.click();
+    } else {
+      for (let segment = 0; segment < 6 && document.activeElement === control; segment++) {
+        await userEvent.tab({ shift: surface === 'modal' });
+      }
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+      expect(control.value).toBe('17:03');
+      expectAssignmentForms([]);
+      await expect.element(restore).toHaveFocus();
+      if (action === 'bypass') await userEvent.tab({ shift: surface === 'modal' });
+      else await userEvent.keyboard('{Enter}');
+    }
+    await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+    // Assert
+    await expect.element(pending).not.toBeInTheDocument();
+    await expect.element(appointment).toHaveValue(action === 'bypass' ? '17:05' : savedTime);
+    await expect
+      .element(page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true }))
+      .not.toBeInTheDocument();
+    expectAssignmentForms(
+      action === 'bypass'
+        ? [
+            {
+              assigned_time_slot_overwrite: JSON.stringify(rounded),
+              ...(surface === 'grid' ? { expectedOwnerId: String(user.id) } : {}),
+            },
+          ]
+        : [],
+    );
+  });
+
+  it('AssignmentPage_OptionalDraftAcrossDisclosureToggle_Expect_OneVisibleRestore', async () => {
+    // Arrange
+    await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' });
+    try {
+      const data = confirmedData();
+      const morningSlot = {
+        ...slot,
+        start: '2027-03-28T00:30:00Z',
+        end: '2027-03-28T01:00:00Z',
+      };
+      data.timeSlots = [morningSlot];
+      data.bookings[0].time_slots = [];
+      data.bookings[0].confirmation!.assigned_time_slot = morningSlot;
+      data.bookings[0].confirmation!.confirmation_sent = false;
+      render(LayoutEditorHarness, { data, wizardProps: null, assignmentProps: { data } });
+      const optional = page.getByTestId('optional-bookings');
+      const summary = optional.getByText('Ohne Wunschzeit – optionale Buchungen (1)', {
+        exact: true,
+      });
+      const appointment = optional.getByLabelText('Geplante Uhrzeit: Alex Family', {
+        exact: true,
+      });
+      const restore = page.getByRole('button', { name: 'Gespeicherten Wert wiederherstellen' });
+      const pending = page.getByRole('group', { name: 'Nicht gespeichert: Alex Family' });
+      await summary.click();
+      await expect.element(appointment).toHaveValue('01:30');
+      const control = appointment.element() as HTMLInputElement;
+
+      // Act
+      control.focus();
+      changeTime(control, '01:58', 'input');
+      changeTime(control, '01:58', 'change');
+      control.blur();
+
+      // Assert
+      await expect.element(pending.getByRole('alert')).toBeVisible();
+      await expect.element(appointment).toHaveValue('01:58');
+      expectAssignmentForms([]);
+
+      // Act
+      await summary.click();
+
+      // Assert
+      await expect.element(optional).not.toHaveAttribute('open');
+      await expect
+        .poll(
+          () =>
+            pending.getByRole('button', { name: 'Gespeicherten Wert wiederherstellen' }).elements()
+              .length,
+          { timeout: 1000 },
+        )
+        .toBe(1);
+      expect(restore.elements()).toHaveLength(1);
+
+      // Act
+      await summary.click();
+
+      // Assert
+      await expect
+        .element(optional.getByRole('button', { name: 'Gespeicherten Wert wiederherstellen' }))
+        .toBeVisible();
+      await expect.poll(() => restore.elements()).toHaveLength(1);
+      await expect.element(appointment).toHaveValue('01:58');
+      expectAssignmentForms([]);
+    } finally {
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    }
+  });
+
+  it.each([
+    ['17:02', '17:00', '2026-12-06T17:00', false],
+    ['17:03', '17:05', '2026-12-06T17:05', true],
+    ['23:59', '00:00', '2026-12-07T00:00', true],
+  ] as const)(
+    'AssignmentPage_OffGridEdit%s_Expect_OnBlurDisplay%sAndSaveOnlyIfChanged',
+    async (edited, clock, rounded, changed) => {
+      // Arrange
+      const data = confirmedData();
+      const original = new Date('2026-12-06T17:00:12.123').toISOString();
+      Object.assign(data.bookings[0].confirmation!, {
+        confirmation_sent: false,
+        assigned_time_slot_overwrite: original,
+      });
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(() => {}));
+      render(AssignmentPage, { data });
+      await expandBookingCopies();
+      const locator = page.getByLabelText('Geplante Uhrzeit: Alex Family', { exact: true }).first();
+      await expect.element(locator).toHaveAttribute('step', '300');
+      const control = locator.element() as HTMLInputElement;
+
+      // Act
+      control.focus();
+      changeTime(control, edited, 'input');
+      changeTime(control, edited, 'change');
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(control.value).toBe(edited);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      await expect
+        .element(page.getByRole('group', { name: 'Nicht gespeichert: Alex Family', exact: true }))
+        .toHaveTextContent('Uhrzeit noch nicht abgeschlossen');
+
+      // Act
+      control.blur();
+      const approval = page.getByRole('dialog', { name: 'Bestätigung erforderlich', exact: true });
+      if (edited === '23:59')
+        await approval.getByRole('button', { name: 'Ja, fortfahren' }).click();
+      await vi.advanceTimersByTimeAsync(immediateSaveDelay_ms);
+
+      // Assert
+      expect(control.value).toBe(clock);
+      expectAssignmentForms(
+        changed
+          ? [{ assigned_time_slot_overwrite: JSON.stringify(new Date(rounded).toISOString()) }]
+          : [],
+      );
     },
   );
 

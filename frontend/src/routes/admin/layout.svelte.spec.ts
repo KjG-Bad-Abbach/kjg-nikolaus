@@ -428,6 +428,158 @@ describe('AdminLayout', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Step 2', '17:02', '17:00', '17:35', true],
+    ['Step 2', '17:33', '17:35', '17:35', false],
+    ['Step 2', '17:02', '17:02', '17:02', false],
+    ['details', '17:03', '17:05', '17:35', true],
+    ['details', '17:33', '17:35', '17:35', false],
+    ['details', '17:02', '17:02', '17:02', false],
+    ['details', '23:59', '00:00', '17:35', true],
+  ] as const)(
+    'VisitEditor_OffGridEditIn%sFrom%s_Expect_Display%sForSaved%sAndSaveOnlyIfChanged',
+    async (surface, editClock, resultClock, savedClock, changed) => {
+      // Arrange
+      const edited = `2026-12-06T${editClock}`;
+      const rounded = `${resultClock === '00:00' ? '2026-12-07' : '2026-12-06'}T${resultClock}`;
+      const { props } = wizardFixture();
+      const booking = props.data.bookings[0];
+      booking.confirmation!.assigned_time_slot!.start = new Date('2026-12-06T17:30').toISOString();
+      booking.confirmation!.assigned_time_slot!.end = new Date('2026-12-06T18:00').toISOString();
+      booking.confirmation!.assigned_time_slot_overwrite = new Date(
+        `2026-12-06T${savedClock}:12.123`,
+      ).toISOString();
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const fetch = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal('fetch', fetch);
+      render(LayoutEditorHarness, {
+        ...props,
+        wizardProps: surface === 'Step 2' ? props.wizardProps : null,
+      });
+      if (surface === 'Step 2') {
+        await page.getByRole('checkbox', { name: /Alex Family/ }).click();
+        await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+      } else {
+        await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+        await page.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
+      }
+      const appointment = page.getByLabelText('Besuchstermin', { exact: true });
+      await expect.element(appointment).toHaveAttribute('step', '300');
+      const control = appointment.element() as HTMLInputElement;
+
+      // Act
+      control.focus();
+      if (editClock === savedClock) await appointment.fill('2026-12-06T17:03');
+      await appointment.fill(edited);
+
+      // Assert
+      expect(control.value).toBe(edited);
+      expect(control.validity.customError).toBe(false);
+      expect(control.getAttribute('aria-invalid')).not.toBe('true');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+
+      // Act
+      control.blur();
+
+      // Assert
+      if (!changed) {
+        await expect.element(appointment).toHaveValue(rounded);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(confirm).not.toHaveBeenCalled();
+        expect(control.validity.customError).toBe(false);
+        expect(control.getAttribute('aria-invalid')).not.toBe('true');
+        return;
+      }
+      await expect.poll(() => fetch.mock.calls.length).toBe(1);
+      const body = (vi.mocked(window.fetch).mock.calls[0][1] as RequestInit).body as FormData;
+      expect(body.get('assigned_time_slot_overwrite')).toBe(
+        JSON.stringify(new Date(rounded).toISOString()),
+      );
+      if (surface === 'details') await expect.element(appointment).toHaveValue(rounded);
+    },
+  );
+
+  it.each([
+    ['Step 2', 'pointer reset'],
+    ['Step 2', 'keyboard reset'],
+    ['Step 2', 'keyboard restore'],
+    ['Step 2', 'bypass'],
+    ['details', 'pointer restore'],
+    ['details', 'keyboard restore'],
+    ['details', 'bypass'],
+  ] as const)('VisitEditor_FocusedOffGridDraftIn%s_Expect_%s', async (surface, action) => {
+    // Arrange
+    const { props } = wizardFixture();
+    const booking = props.data.bookings[0];
+    booking.confirmation!.assigned_time_slot_overwrite = '2026-12-06T18:00:00Z';
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fetch = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, {
+      ...props,
+      wizardProps: surface === 'Step 2' ? props.wizardProps : null,
+    });
+    if (surface === 'Step 2') {
+      await page.getByRole('checkbox', { name: /Alex Family/ }).click();
+      await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+      await page.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
+    }
+    const appointment = page.getByLabelText('Besuchstermin', { exact: true });
+    await expect.element(appointment).not.toHaveValue('');
+    const control = appointment.element() as HTMLInputElement;
+    const saved = control.value;
+    const edited = '2026-12-06T17:03';
+    const discard = page.getByRole('button', {
+      name:
+        surface === 'Step 2'
+          ? 'Auf Zeitslot-Zeit zurücksetzen'
+          : 'Gespeicherten Termin wiederherstellen',
+      exact: true,
+    });
+
+    // Act
+    await appointment.fill(edited);
+    control.focus();
+    if (action.startsWith('pointer')) {
+      await discard.click();
+    } else {
+      // Native datetime controls can tab between segments before leaving the input.
+      for (let segment = 0; segment < 10 && document.activeElement === control; segment++) {
+        await userEvent.tab({ shift: surface === 'details' });
+      }
+      expect(control.value).toBe(edited);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      await expect.element(discard).toHaveFocus();
+      if (surface === 'Step 2' && (action === 'keyboard restore' || action === 'bypass')) {
+        await userEvent.tab();
+        await expect
+          .element(page.getByRole('button', { name: 'Gespeicherten Wert wiederherstellen' }))
+          .toHaveFocus();
+        expect(fetch).not.toHaveBeenCalled();
+      }
+      if (action === 'bypass') await userEvent.tab({ shift: surface === 'details' });
+      else await userEvent.keyboard('{Enter}');
+    }
+
+    // Assert
+    if (action === 'bypass' || action.endsWith('reset')) {
+      await expect.poll(() => fetch.mock.calls.length).toBe(1);
+      const body = (vi.mocked(window.fetch).mock.calls[0][1] as RequestInit).body as FormData;
+      expect(body.get('assigned_time_slot_overwrite')).toBe(
+        action === 'bypass' ? JSON.stringify(new Date('2026-12-06T17:05').toISOString()) : 'null',
+      );
+    } else {
+      expect(confirm).not.toHaveBeenCalled();
+      if (surface === 'details') await expect.element(appointment).not.toBeInTheDocument();
+      else await expect.element(appointment).toHaveValue(saved);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+
   it('VisitEditor_OverviewReceiptThenNewLoad_Expect_TableAndDetailsUseSameCurrentBooking', async () => {
     // Arrange
     const { props } = wizardFixture();

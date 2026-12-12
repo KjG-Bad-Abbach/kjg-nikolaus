@@ -45,6 +45,7 @@
   import BookingSlotChooser from '$lib/components/admin/BookingSlotChooser.svelte';
   import BookingSchedulingControls from '$lib/components/admin/BookingSchedulingControls.svelte';
   import {
+    preserveFocusedDraft,
     refreshPlanningAssignment,
     savePlanningAssignment,
     useVisitDrafts,
@@ -90,6 +91,7 @@
     canAdminAssignSlots(data.config?.route_planning_deadline, clock.timestamp_ms),
   );
   const loadingBookings = new SvelteSet<string>();
+  const gridTimeRestoreBookings = new SvelteSet<string>();
   let disposed = false;
   const schedulingInputs = new SvelteMap<string, AssignmentInput>();
   const error = $derived(
@@ -699,11 +701,18 @@
     schedulingInputs.delete(bookingId);
   }
 
+  function trackGridTimeRestore(bookingId: string): () => void {
+    // Keep recovery available in the summary if the editor is removed or locked.
+    gridTimeRestoreBookings.add(bookingId);
+    return () => gridTimeRestoreBookings.delete(bookingId);
+  }
+
   function handleTimeEdit(
     bookingId: string,
     timeValue: string,
     sourceSlotId: string | null,
     complete: boolean,
+    roundedDayOffset_d: number | null,
   ): void {
     const input = schedulingInputs.get(bookingId);
     if (!canEdit || (input && (input.phase !== 'input' || input.sourceSlotId !== sourceSlotId))) {
@@ -716,17 +725,19 @@
       schedulingInputs.delete(bookingId);
       return;
     }
-    schedulingInputs.set(bookingId, { patch: {}, phase: 'input', sourceSlotId, timeValue });
-    if (!complete) return;
+    if (!complete) {
+      schedulingInputs.set(bookingId, { patch: {}, phase: 'input', sourceSlotId, timeValue });
+      return;
+    }
     let override: string | null;
     try {
-      override = planningTimeOverride(booking, timeValue);
+      override = planningTimeOverride(booking, timeValue, roundedDayOffset_d);
     } catch {
       schedulingInputs.set(bookingId, {
         patch: {},
         phase: 'input',
         sourceSlotId,
-        timeValue,
+        timeValue: roundedDayOffset_d === null ? timeValue : input?.timeValue,
         error:
           'Gib eine vollständige gültige Uhrzeit ein oder stelle den gespeicherten Wert wieder her.',
       });
@@ -879,7 +890,20 @@
   }
 </script>
 
-{#snippet pendingFeedback(booking: AdminBooking, input: AssignmentInput)}
+{#snippet restoreAction(bookingId: string, inGrid: boolean)}
+  <button
+    type="button"
+    class="underline"
+    data-visit-time-discard={`assignment-${bookingId}`}
+    {@attach inGrid ? () => trackGridTimeRestore(bookingId) : undefined}
+    onpointerdown={preserveFocusedDraft}
+    onclick={() => restoreSaved(bookingId)}
+  >
+    Gespeicherten Wert wiederherstellen
+  </button>
+{/snippet}
+
+{#snippet pendingFeedback(booking: AdminBooking, input: AssignmentInput, showRestore: boolean)}
   {@const bookingId = booking.documentId}
   {#if input.phase !== 'approval'}
     <section
@@ -910,10 +934,8 @@
           Erneut versuchen
         </button>
       {/if}
-      {#if input.phase !== 'saving' && input.phase !== 'refreshing'}
-        <button type="button" class="underline" onclick={() => restoreSaved(bookingId)}>
-          Gespeicherten Wert wiederherstellen
-        </button>
+      {#if showRestore && input.phase !== 'saving' && input.phase !== 'refreshing'}
+        {@render restoreAction(bookingId, false)}
       {/if}
     </section>
   {/if}
@@ -971,7 +993,7 @@
 
   {#each [...schedulingInputs] as [bookingId, input] (bookingId)}
     {@const booking = bookings.find((booking) => booking.documentId === bookingId)!}
-    {@render pendingFeedback(booking, input)}
+    {@render pendingFeedback(booking, input, !gridTimeRestoreBookings.has(bookingId))}
   {/each}
 
   {#if data.config}
@@ -998,6 +1020,7 @@
         onAssign={handleAssign}
         onAssignTeam={handleAssignTeam}
         onTimeEdit={handleTimeEdit}
+        gridTimeRestore={restoreAction}
         onShowDetails={openDetails}
       />
     </DeadlineGate>
@@ -1031,7 +1054,7 @@
         {@const input = schedulingInputs.get(bookingId)}
         <div class="contents" onchange={recordDetailsControlFocus}>
           {#if input}
-            {@render pendingFeedback(booking, input)}
+            {@render pendingFeedback(booking, input, true)}
           {/if}
           {#if data.config}
             <BookingSlotChooser

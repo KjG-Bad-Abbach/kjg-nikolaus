@@ -67,6 +67,7 @@
       value: string,
       sourceSlotId: string | null,
       complete: boolean,
+      roundedDayOffset_d: number | null,
     ) => void;
     /** Open the page-owned booking details */
     onShowDetails: (bookingId: string) => void;

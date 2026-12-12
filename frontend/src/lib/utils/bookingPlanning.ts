@@ -294,18 +294,59 @@ export function formatPlanningAppointment(booking: AdminBooking, timeZone: strin
 export function localPlanningTime(booking: AdminBooking): string {
   const timestamp = getPlanningAppointment(booking);
   if (!isAppointmentTimestamp(timestamp)) return '';
-  const date = new Date(timestamp);
+  return localClockTime(new Date(timestamp));
+}
+
+function localClockTime(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-export function planningTimeOverride(booking: AdminBooking, time: string): string | null {
+export const VISIT_TIME_STEP_s = 300;
+const millisecondsPerMinute_ms = 60_000;
+const millisecondsPerSecond_ms = 1_000;
+const VISIT_TIME_STEP_ms = VISIT_TIME_STEP_s * millisecondsPerSecond_ms;
+export const VISIT_DAY_ms = 86_400_000;
+
+export function roundedVisitTime_ms(value_ms: number): number | undefined {
+  if (value_ms % millisecondsPerMinute_ms !== 0 || value_ms % VISIT_TIME_STEP_ms === 0) {
+    return undefined;
+  }
+  return Math.round(value_ms / VISIT_TIME_STEP_ms) * VISIT_TIME_STEP_ms;
+}
+
+export function toLocalAppointment(timestamp: string | undefined): string {
+  if (!isAppointmentTimestamp(timestamp)) return '';
+  return `${planningDate(timestamp)}T${localClockTime(new Date(timestamp))}`;
+}
+
+function roundedLocalAppointment(date: Date, time: string, dayOffset_d: number): Date {
+  // Shift only the calendar day in UTC, then resolve the target clock in local time.
+  const nominalDay = new Date(0);
+  nominalDay.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset_d);
+  const expected = `${nominalDay.toISOString().split('T')[0]}T${time}`;
+  const rounded = new Date(expected);
+  if (toLocalAppointment(rounded.toISOString()) !== expected) {
+    throw new TypeError('The rounded local appointment does not exist.');
+  }
+  return rounded;
+}
+
+export function planningTimeOverride(
+  booking: AdminBooking,
+  time: string,
+  roundedDayOffset_d: number | null,
+): string | null {
   const timestamp = getPlanningAppointment(booking);
   if (!isAppointmentTimestamp(timestamp) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new TypeError('Provide a valid appointment and clock time.');
   }
-  const date = new Date(timestamp);
-  const [hours_h, minutes_min] = time.split(':').map(Number);
-  date.setHours(hours_h, minutes_min, 0, 0);
+  let date = new Date(timestamp);
+  if (roundedDayOffset_d === null) {
+    const [hours_h, minutes_min] = time.split(':').map(Number);
+    date.setHours(hours_h, minutes_min, 0, 0);
+  } else {
+    date = roundedLocalAppointment(date, time, roundedDayOffset_d);
+  }
   const original = booking.confirmation?.assigned_time_slot?.start;
   if (isAppointmentTimestamp(original)) {
     const slotDate = new Date(original);
@@ -343,8 +384,6 @@ export interface PlanningInterval {
   start_min: number;
   end_min: number;
 }
-
-const millisecondsPerMinute_ms = 60_000;
 
 export function getPlanningInterval(booking: AdminBooking): PlanningInterval | null {
   const slot = booking.confirmation?.assigned_time_slot;

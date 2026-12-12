@@ -257,8 +257,8 @@ describe('BookingCheckboxGroup', () => {
       expect(onAssign).toHaveBeenCalledExactlyOnceWith('2', null);
       if (timeEditable) {
         expect(onTimeEdit.mock.calls).toEqual([
-          ['1', '19:20', 'slot-1', false],
-          ['1', '19:20', 'slot-1', true],
+          ['1', '19:20', 'slot-1', false, null],
+          ['1', '19:20', 'slot-1', true, null],
         ]);
       } else {
         expect(onTimeEdit).not.toHaveBeenCalled();

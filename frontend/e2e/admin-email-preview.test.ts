@@ -875,6 +875,122 @@ test.describe('Canonical protected email preview', () => {
     });
   }
 
+  test('rounds an off-grid visit on blur and lets keyboard restore and pointer reset discard edits', async ({
+    page,
+    adminBackend,
+  }) => {
+    // Arrange
+    await adminBackend({ action: 'reset', scenario: appointmentScenario() });
+    await openEmailSelection(page);
+    await selectBooking(page, 'Grace Bravo');
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    const appointment = page.getByLabel('Besuchstermin', { exact: true });
+    const edited = '2024-12-06T23:59';
+    const rounded = '2024-12-07T00:00';
+    const timestamp = await page.evaluate((local) => new Date(local).toISOString(), rounded);
+    await expect(appointment).toHaveAttribute('step', '300');
+
+    // Act
+    await appointment.focus();
+    await appointment.fill(edited);
+    await page.clock.runFor(saveTurn_ms);
+
+    // Assert
+    await expect(appointment).toBeFocused();
+    await expect(appointment).toHaveValue(edited);
+    await expect(appointment).toHaveAttribute('aria-invalid', 'false');
+    expect(emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath)).toEqual(
+      [],
+    );
+
+    // Act
+    await appointment.blur();
+    await page.clock.runFor(saveTurn_ms);
+
+    // Assert
+    await expect(page.getByTestId('autosave-success')).toBeVisible();
+    await expect(appointment).toHaveValue(rounded);
+    const snapshot = await adminBackend({ action: 'snapshot' });
+    expect(emailRequests(snapshot, customizationPath).map(({ body }) => body)).toEqual([
+      { data: { booking: graceId, assigned_time_slot_overwrite: timestamp } },
+    ]);
+
+    // Act
+    await appointment.focus();
+    await appointment.fill('2024-12-07T17:03');
+    // Native datetime controls can tab between segments before leaving the input.
+    for (let segment = 0; segment < 10; segment++) {
+      await page.keyboard.press('Tab');
+      if (!(await appointment.evaluate((input) => input === document.activeElement))) break;
+    }
+
+    // Assert
+    await expect(
+      page.getByRole('button', { name: 'Auf Zeitslot-Zeit zurücksetzen', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(
+      page.getByRole('button', { name: 'Gespeicherten Wert wiederherstellen', exact: true }),
+    ).toBeFocused();
+    await expect(appointment).toHaveValue('2024-12-07T17:03');
+
+    // Act
+    await page.keyboard.press('Enter');
+    await page.clock.runFor(saveTurn_ms);
+
+    // Assert
+    await expect(appointment).toHaveValue(rounded);
+    expect(
+      emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath).map(
+        ({ body }) => body,
+      ),
+    ).toEqual([{ data: { booking: graceId, assigned_time_slot_overwrite: timestamp } }]);
+
+    // Act
+    await appointment.focus();
+    await appointment.fill('2024-12-07T17:03');
+    await page.getByRole('button', { name: 'Auf Zeitslot-Zeit zurücksetzen', exact: true }).click();
+    await page.clock.runFor(saveTurn_ms);
+
+    // Assert
+    await expect
+      .poll(async () =>
+        emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath).map(
+          ({ body }) => body,
+        ),
+      )
+      .toEqual([
+        { data: { booking: graceId, assigned_time_slot_overwrite: timestamp } },
+        { data: { booking: graceId, assigned_time_slot_overwrite: null } },
+      ]);
+  });
+
+  test('rejects a rounded visit edit in the Berlin spring-forward gap', async ({
+    page,
+    adminBackend,
+  }) => {
+    // Arrange
+    await adminBackend({ action: 'reset', scenario: appointmentScenario() });
+    await openEmailSelection(page);
+    await selectBooking(page, 'Grace Bravo');
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+    const appointment = page.getByLabel('Besuchstermin', { exact: true });
+
+    // Act
+    await appointment.focus();
+    await appointment.fill('2027-03-28T01:58');
+    await appointment.blur();
+    await page.clock.runFor(saveTurn_ms);
+
+    // Assert
+    await expect(appointment).toHaveValue('2027-03-28T01:58');
+    await expect(appointment).toHaveAttribute('aria-invalid', 'true');
+    await expect(appointment.locator('..').getByRole('alert')).toContainText('gültige Uhrzeit');
+    expect(emailRequests(await adminBackend({ action: 'snapshot' }), customizationPath)).toEqual(
+      [],
+    );
+  });
+
   test('forwards document identities and draft fields through private actions and displays all three canonical outputs', async ({
     page,
     adminBackend,

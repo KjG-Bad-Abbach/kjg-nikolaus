@@ -555,22 +555,33 @@ describe('EmailCustomizer', () => {
       },
     );
 
-    it.each(['invalid-calendar', 'unsupported-year'])(
+    it.each([
+      ['invalid-calendar', '2024-12-06T19:30', 'Invalid calendar fields'],
+      ['invalid-off-grid-calendar', '2024-12-06T19:32', 'Invalid calendar fields'],
+      ['unsupported-year', '10000-12-06T19:30', ''],
+    ])(
       'EmailCustomizer_InvalidNativeInput(%s)_Expect_ActionableErrorWithoutClearingSavedOverride',
-      async (scenario) => {
+      async (_scenario, value, validationMessage) => {
         // Arrange
+        const booking = structuredClone(mockBookings[0]);
+        booking.confirmation!.assigned_time_slot_overwrite = new Date(
+          '2024-12-06T19:30',
+        ).toISOString();
         const onCustomizationChange = vi.fn();
-        renderCustomizer({ selectedBookings: [mockBookings[0]], onCustomizationChange });
-        const input = page
-          .getByTestId('timeslot-overwrite-input-booking-1')
-          .element() as HTMLInputElement;
+        renderCustomizer({ selectedBookings: [booking], onCustomizationChange });
+        const appointment = page.getByTestId('timeslot-overwrite-input-booking-1');
+        await expect.element(appointment).toHaveValue('2024-12-06T19:30');
+        const input = appointment.element() as HTMLInputElement;
+
         // Act
-        if (scenario === 'invalid-calendar') input.setCustomValidity('Invalid calendar fields');
-        else input.value = '10000-12-06T19:30';
+        input.value = value;
+        input.setCustomValidity(validationMessage);
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        await completeEdit(page.getByTestId('timeslot-overwrite-input-booking-1'));
+        await completeEdit(appointment);
+
         // Assert
         await expect.element(page.getByRole('alert')).toHaveTextContent(/gültig.*Datum/i);
+        await expect.element(appointment).toHaveValue(value);
         expect(onCustomizationChange).not.toHaveBeenCalled();
       },
     );
