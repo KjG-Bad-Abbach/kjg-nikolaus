@@ -9,7 +9,13 @@
 
   const handleSubmit: SubmitFunction = () => {
     isLoading = true;
-    return async ({ update }) => {
+    return async ({ result, update }) => {
+      if (result.type === 'redirect') {
+        // Start a same-site document navigation so reloads after cross-site entry send Strict cookies.
+        window.location.replace(result.location);
+        return;
+      }
+
       try {
         await update({ reset: false });
       } finally {

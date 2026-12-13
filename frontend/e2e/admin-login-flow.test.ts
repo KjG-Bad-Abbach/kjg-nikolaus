@@ -40,6 +40,54 @@ test('login form retains branding, associated labels, native validation and keyb
   await expect(page).toHaveURL(/\/admin$/);
 });
 
+test('login retry from another site opens a dashboard that stays signed in after reload', async ({
+  page,
+  baseURL,
+}) => {
+  // Arrange
+  const externalUrl = 'http://127.0.0.2/';
+  await page.route(externalUrl, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<a href="${new URL('/admin/login', baseURL)}">Admin portal</a>`,
+    }),
+  );
+  await page.goto(externalUrl);
+  await page.getByRole('link', { name: 'Admin portal' }).click();
+  await expect(page).toHaveURL(/\/admin\/login$/);
+  const password = page.getByLabel('Passwort', { exact: true });
+  const submit = page.getByRole('button', { name: 'Anmelden', exact: true });
+  await page.getByLabel('E-Mail oder Benutzername').fill(ADMIN_CREDENTIALS.identifier);
+  await password.fill('wrong-password');
+  await submit.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await password.fill(ADMIN_CREDENTIALS.password);
+
+  // Capture the login UI at document exit, which client-side navigation would not trigger.
+  await page.evaluate(() =>
+    window.addEventListener(
+      'pagehide',
+      () => {
+        const hasAlert = !!document.querySelector('[role="alert"]');
+        const isSubmitting = !!document.querySelector('form button[type="submit"]:disabled');
+        sessionStorage.setItem('login-exit-state', JSON.stringify({ hasAlert, isSubmitting }));
+      },
+      { once: true },
+    ),
+  );
+
+  // Act
+  await submit.click();
+  await expect(page.getByTestId('deadline-summary')).toBeVisible();
+  const loginExitState = await page.evaluate(() => sessionStorage.getItem('login-exit-state'));
+  await page.reload();
+
+  // Assert
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByTestId('deadline-summary')).toBeVisible();
+  expect(loginExitState).toBe(JSON.stringify({ hasAlert: false, isSubmitting: true }));
+});
+
 for (const failure of ['credentials', 'unavailable', 'disconnect'] as const) {
   test(`failed ${failure} login exposes an accessible error without credentials or a session`, async ({
     page,

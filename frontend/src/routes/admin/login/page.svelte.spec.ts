@@ -118,6 +118,7 @@ describe('AdminLoginPage', () => {
     const retry = await submittedAction();
 
     // Assert
+    expect(retry.input.formData.get('password')).toBe('corrected-password');
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
 
     // Act
@@ -151,32 +152,26 @@ describe('AdminLoginPage', () => {
     await password.fill('corrected-password');
     await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
     const successfulRetry = await submittedAction();
-    let finishRedirectUpdate!: () => void;
-    const redirectUpdate = vi.fn(async () => {
-      await new Promise<void>((resolve) => {
-        finishRedirectUpdate = resolve;
+    const originalUrl = window.location.href;
+    const updateAfterRedirect = vi.fn();
+
+    try {
+      // Act: use a fragment to exercise the real redirect callback without unloading Vitest.
+      await successfulRetry.respond({
+        ...successfulRetry.input,
+        result: { type: 'redirect', status: 303, location: '#admin-dashboard' },
+        update: updateAfterRedirect,
       });
-      await rerender({ form: null });
-    });
-    const redirectCompletion = successfulRetry.respond({
-      ...successfulRetry.input,
-      result: { type: 'redirect', status: 303, location: '/admin' },
-      update: redirectUpdate,
-    });
 
-    // Assert
-    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
-
-    // Act
-    finishRedirectUpdate();
-    await redirectCompletion;
-
-    // Assert
-    expect(submission.capture).toHaveBeenCalledTimes(3);
-    expect(retry.input.formData.get('password')).toBe('corrected-password');
-    expect(redirectUpdate).toHaveBeenCalledExactlyOnceWith({ reset: false });
-    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
-    await expect.element(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeEnabled();
+      // Assert
+      expect(submission.capture).toHaveBeenCalledTimes(3);
+      expect(window.location.hash).toBe('#admin-dashboard');
+      expect(updateAfterRedirect).not.toHaveBeenCalled();
+      await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+      await expect.element(page.getByRole('button', { name: 'Anmeldung läuft …' })).toBeDisabled();
+    } finally {
+      window.history.replaceState(window.history.state, '', originalUrl);
+    }
   });
 
   it('LoginForm_ActionUpdateRejects_Expect_EditableCredentialsAndRetryEnabled', async () => {
