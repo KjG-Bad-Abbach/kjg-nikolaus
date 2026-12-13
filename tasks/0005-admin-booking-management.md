@@ -78,6 +78,7 @@ Goal: Authorized admins can log in and inspect all bookings through protected se
 - [x] Logout explicitly targets only the current login's native device group and clears frontend token cookies; repeated logout is safe, failed or unconfirmed revocation is reported, and unrelated logins remain usable; already-issued access tokens retain their native validity.
 - [x] Authentication status comes from server verification, not a client store flag; login/refresh/logout, refresh-idle/absolute expiry, invalid sessions, and native parallel-refresh limitations have isolated behavioral coverage without custom cross-request rotation coordination.
 - [x] Login throttling covers proxied and direct authentication paths, failure messages avoid account enumeration, and authentication/session lifecycle events are logged without passwords or raw tokens.
+- [x] Retrying login hides the previous error while the submission and any subsequent redirect are pending; a failed retry still shows its own error.
 - [x] Dashboard loads all bookings and required relations across pagination using actual backend field names and document identifiers.
 - [x] Dashboard SSR consumes request-supplied page data without mutating module-global admin data stores; independent requests and component instances cannot share mutable booking state.
 - [x] Required columns, 300-ms debounced search, sorting, filters, status indicators, deadline countdown, loading, empty, and failure states work; status follows the explicit completion contracts below.

@@ -28,7 +28,7 @@
     <h1 class="mb-6 text-center text-2xl font-bold text-gray-900">Admin-Anmeldung</h1>
 
     <form method="POST" use:enhance={handleSubmit}>
-      {#if form?.error}
+      {#if form?.error && !isLoading}
         <div class="mb-4 rounded border border-red-400 bg-red-100 p-3 text-red-700" role="alert">
           {form.error}
         </div>

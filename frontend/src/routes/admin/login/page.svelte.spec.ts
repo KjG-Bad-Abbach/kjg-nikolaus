@@ -116,17 +116,63 @@ describe('AdminLoginPage', () => {
     await password.fill('corrected-password');
     await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
     const retry = await submittedAction();
+
+    // Assert
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+
+    // Act
+    const retryFailure = {
+      error: 'Der erneute Anmeldeversuch ist fehlgeschlagen.',
+    };
+    let finishRetryUpdate!: () => void;
+    const retryUpdate = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        finishRetryUpdate = resolve;
+      });
+      await rerender({ form: retryFailure });
+    });
+    const retryCompletion = retry.respond({
+      ...retry.input,
+      result: { type: 'failure', status: 400, data: retryFailure },
+      update: retryUpdate,
+    });
+
+    // Assert
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+
+    // Act
+    finishRetryUpdate();
+    await retryCompletion;
+
+    // Assert
+    await expect.element(page.getByRole('alert')).toHaveTextContent(retryFailure.error);
+
+    // Act
+    await password.fill('corrected-password');
+    await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+    const successfulRetry = await submittedAction();
+    let finishRedirectUpdate!: () => void;
     const redirectUpdate = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        finishRedirectUpdate = resolve;
+      });
       await rerender({ form: null });
     });
-    await retry.respond({
-      ...retry.input,
+    const redirectCompletion = successfulRetry.respond({
+      ...successfulRetry.input,
       result: { type: 'redirect', status: 303, location: '/admin' },
       update: redirectUpdate,
     });
 
     // Assert
-    expect(submission.capture).toHaveBeenCalledTimes(2);
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+
+    // Act
+    finishRedirectUpdate();
+    await redirectCompletion;
+
+    // Assert
+    expect(submission.capture).toHaveBeenCalledTimes(3);
     expect(retry.input.formData.get('password')).toBe('corrected-password');
     expect(redirectUpdate).toHaveBeenCalledExactlyOnceWith({ reset: false });
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
