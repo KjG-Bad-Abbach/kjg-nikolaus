@@ -610,7 +610,16 @@
   {@const savedTime = mounted ? toLocalAppointment(getPlanningAppointment(booking)) : ''}
   {@const appointmentDraftKey = `details-${bookingId}`}
   {@const completeAppointment = (target: HTMLInputElement, eventType: 'change' | 'blur'): void => {
-    if (!inline?.active() || target.disabled || !draft.work.has(bookingId)) return;
+    if (!inline?.active() || target.disabled) return;
+    if (eventType === 'blur') {
+      // Filling or erasing a partial date may not emit input while the value stays empty.
+      if (target.validity.badInput) {
+        if (!target.validity.customError) editVisitTime(target);
+        return;
+      }
+      if (savedTime === '' && target.value === '') target.setCustomValidity('');
+    }
+    if (!draft.work.has(bookingId)) return;
     const state = prepareAppointmentDraft(target, savedTime, eventType);
     if (state === 'unchanged') {
       draft.work.delete(bookingId);

@@ -1100,6 +1100,74 @@ describe('AdminLayout', () => {
     },
   );
 
+  it('VisitEditor_IncompleteAppointment_Expect_ReportOncePerPartialEditWithoutSaving', async () => {
+    // Arrange
+    const { props } = wizardFixture();
+    delete props.data.bookings[0].confirmation;
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(LayoutEditorHarness, { ...props, wizardProps: null });
+    await page.getByRole('button', { name: 'Details: Alex Family' }).click();
+    await page.getByRole('button', { name: 'Besuchstermin bearbeiten' }).click();
+    const appointment = page.getByLabelText('Besuchstermin', { exact: true });
+    const input = appointment.element() as HTMLInputElement;
+    const reportValidity = vi.spyOn(input, 'reportValidity');
+
+    // Act
+    input.blur();
+
+    // Assert
+    expect(input.validationMessage).toBe('');
+    expect(reportValidity).not.toHaveBeenCalled();
+
+    // Act
+    input.focus();
+    await userEvent.keyboard('{ArrowUp}');
+
+    // Assert
+    expect(input.value).toBe('');
+    expect(input.validity.badInput).toBe(true);
+    expect(reportValidity).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByRole('button', { name: 'Gespeicherten Termin wiederherstellen' }))
+      .not.toBeInTheDocument();
+
+    // Act
+    input.blur();
+
+    // Assert
+    expect(input.validationMessage).toBe('Wähle ein gültiges Datum und eine gültige Uhrzeit.');
+    expect(reportValidity).toHaveBeenCalledTimes(1);
+
+    // Act
+    input.focus();
+    input.blur();
+
+    // Assert
+    expect(reportValidity).toHaveBeenCalledTimes(1);
+
+    // Act
+    input.focus();
+    await userEvent.keyboard('{Delete}');
+    expect(input.validity.badInput).toBe(false);
+    input.blur();
+
+    // Assert
+    expect(input.validationMessage).toBe('');
+    expect(reportValidity).toHaveBeenCalledTimes(1);
+
+    // Act
+    input.focus();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(input.validity.badInput).toBe(true);
+    input.blur();
+
+    // Assert
+    expect(input.validationMessage).toBe('Wähle ein gültiges Datum und eine gültige Uhrzeit.');
+    expect(reportValidity).toHaveBeenCalledTimes(2);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('VisitEditor_SlotResetRetry_Expect_NoSecondWriteUntilFreshVisitIsApproved', async () => {
     // Arrange
     const { props } = wizardFixture();
