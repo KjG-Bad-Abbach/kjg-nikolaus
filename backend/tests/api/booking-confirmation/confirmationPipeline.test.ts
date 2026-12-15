@@ -1190,6 +1190,27 @@ describe('Canonical confirmation pipeline', () => {
     expect(f.log.error).toHaveBeenCalledExactlyOnceWith('Confirmation email processing failed.');
   });
 
+  it('SendEmails_DuplicateBookingId_Expect_SingleTransportAndFirstUncertainResult', async () => {
+    // Arrange
+    const f = setup();
+    f.send.mockRejectedValueOnce(new Error('SMTP accepted before connection closed'));
+    // Act
+    const result = await f.service.sendConfirmationEmails({
+      bookingIds: ['booking', 'booking'],
+      timeZone,
+    });
+    // Assert
+    expect(result.results.booking).toEqual({
+      success: false,
+      error: 'Email delivery could not be confirmed. Check sent status before retrying.',
+      deliveryUncertain: true,
+    });
+    expect(f.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ to: 'alex@example.invalid' })
+    );
+    expect(f.update).not.toHaveBeenCalled();
+  });
+
   it('RenderConfirmationEmail_FrozenInputs_Expect_DeterministicOutputWithoutIOOrMutation', () => {
     // Arrange
     const f = setup();

@@ -27,15 +27,6 @@ pnpm exec playwright test e2e/admin-email-preview.test.ts --project=firefox --gr
 - Verify in the application across all three browser projects without request blockers masking failures.
 - Any new HTML endpoint or nested-frame design requires a separate decision.
 
-# Task Description
-
-- **FU-002 — Cover duplicate IDs in confirmation dispatch**
-- **Source:** [Dispatch loop](../backend/src/api/booking-confirmation/services/booking-confirmation.ts).
-
-## Acceptance criteria
-
-- [ ] A regression test verifies that repeated booking IDs in one request do not repeat transport or overwrite the first outcome. Keep the existing dispatch behavior.
-
 # Bug Description
 
 - **FU-003 — Verification email logs raw provider errors**
