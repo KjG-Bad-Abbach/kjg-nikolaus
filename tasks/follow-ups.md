@@ -42,10 +42,12 @@ pnpm exec playwright test e2e/admin-email-preview.test.ts --project=firefox --gr
 
 - Raw provider errors can expose recipient addresses, SMTP details, or credentials in application logs.
 
-## Expected behaviour
+## Acceptance criteria
 
-- Fixed or controlled-classification diagnostics; retain rejection behavior without logging provider/recipient details.
-- Verification-service regression checks every log argument for excluded details.
+- [ ] Production failures log a stable event, failure stage, and allowlisted category, with a generated reference to correlate the failure.
+- [ ] An opt-in development switch adds only allowlisted transport metadata and has no effect outside development.
+- [ ] Provider failures still reject, but raw provider errors never reach application logs, caller errors, or responses.
+- [ ] Tests check useful diagnostics, unknown values, production with the switch set, and sensitive values in synthetic errors.
 
 # Bug Description
 
