@@ -9,6 +9,15 @@ import createConfigService from "@/api/config/services/config";
 import defaults from "@/locales/de.json";
 import { renderRichTextEmail } from "@/utils/RichTextEmail";
 
+function getFailureDiagnostic(
+  log: ReturnType<typeof vi.spyOn>
+): Record<string, unknown> {
+  expect(log.mock.calls).toEqual([
+    ["verification_email_failed", expect.any(String)],
+  ]);
+  return JSON.parse(log.mock.calls[0][1]);
+}
+
 describe("sendVerificationEmail", () => {
   let config: any;
   let booking: any;
@@ -198,7 +207,7 @@ describe("sendVerificationEmail", () => {
   it("sendVerificationEmail_UnsafeBaseUrl_Expect_ActionableErrorWithoutDelivery", async () => {
     // Arrange
     vi.stubEnv("EXTERNAL_FRONTEND_URL", "javascript:alert(1)");
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     // Act
     const result = service.sendVerificationEmail("booking-1");
     // Assert
@@ -206,38 +215,117 @@ describe("sendVerificationEmail", () => {
       "Set EXTERNAL_FRONTEND_URL to a valid public HTTP(S) URL in the backend environment, then restart"
     );
     expect(send).not.toHaveBeenCalled();
+    expect(getFailureDiagnostic(log)).toEqual({
+      stage: "configuration",
+      category: "invalid-configuration",
+      reference: expect.any(String),
+    });
   });
 
-  it.each(["missing-id", "missing-booking", "provider-failure"])(
-    "sendVerificationEmail_Failure_%s_Expect_PropagatedError",
-    async (failure) => {
+  it.each([
+    ["input", "", "invalid-input", "Booking ID is required"],
+    ["lookup", "booking-1", "booking-not-found", "Booking not found"],
+  ])(
+    "sendVerificationEmail_FailureAt%s_Expect_ActionableErrorWithoutDelivery",
+    async (stage, bookingId, category, message) => {
       // Arrange
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
-      const bookingId = failure === "missing-id" ? "" : "booking-1";
-      if (failure === "missing-booking") booking = null;
-      if (failure === "provider-failure")
-        send.mockRejectedValue(new Error("SMTP failed"));
-      const message =
-        failure === "missing-id"
-          ? "Booking ID is required"
-          : failure === "missing-booking"
-            ? "Booking not found"
-            : "SMTP failed";
+      booking = null;
       // Act
       const result = service.sendVerificationEmail(bookingId);
       // Assert
-      try {
-        await expect(result).rejects.toThrow(message);
-        expect(send).toHaveBeenCalledTimes(
-          failure === "provider-failure" ? 1 : 0
-        );
-        expect(log).toHaveBeenCalledWith(
-          "Email sending failed:",
-          expect.any(Error)
-        );
-      } finally {
-        log.mockRestore();
-      }
+      await expect(result).rejects.toThrow(message);
+      expect(send).not.toHaveBeenCalled();
+      expect(getFailureDiagnostic(log)).toEqual({
+        stage,
+        category,
+        reference: expect.any(String),
+      });
+    }
+  );
+
+  it.each([
+    {
+      mode: "production",
+      debug: "true",
+      code: "EAUTH",
+      responseCode: 535,
+      category: "smtp-authentication",
+    },
+    {
+      mode: undefined,
+      debug: "true",
+      code: "EAUTH",
+      responseCode: 535,
+      category: "smtp-authentication",
+    },
+    {
+      mode: "development",
+      debug: undefined,
+      code: "EAUTH",
+      responseCode: 535,
+      category: "smtp-authentication",
+    },
+    {
+      mode: "development",
+      debug: "true",
+      code: "EAUTH",
+      responseCode: 535,
+      category: "smtp-authentication",
+      diagnostics: { smtpCode: "EAUTH", smtpResponseCode: 535 },
+    },
+    {
+      mode: "development",
+      debug: "true",
+      code: "constructor",
+      responseCode: 999,
+      category: "unknown-transport-error",
+    },
+  ])(
+    "sendVerificationEmail_ProviderFailure[$mode/$debug/$code]_Expect_SafeRejectionAndDiagnostics",
+    async ({ mode, debug, code, responseCode, category, diagnostics }) => {
+      // Arrange
+      vi.stubEnv("NODE_ENV", mode);
+      vi.stubEnv("VERIFICATION_EMAIL_DEBUG", debug);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const secret = "alex@example.com SMTP password hunter2";
+      const providerError = Object.assign(new Error(secret), {
+        code,
+        responseCode,
+        status: 418,
+        expose: true,
+        command: `AUTH PLAIN ${secret}`,
+        response: `535 ${secret}`,
+        rejected: [booking.contact_person.email],
+        stack: secret,
+        cause: new Error(secret),
+      });
+      send.mockRejectedValue(providerError);
+
+      // Act
+      const error = await service
+        .sendVerificationEmail("booking-1")
+        .catch((rejection) => rejection);
+
+      // Assert
+      expect(send).toHaveBeenCalledOnce();
+      const diagnostic = getFailureDiagnostic(log);
+      const { reference } = diagnostic;
+      expect(reference).toMatch(
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+      );
+      expect(diagnostic).toEqual({
+        stage: "transport",
+        category,
+        reference,
+        ...diagnostics,
+      });
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBe(providerError);
+      expect(error.message).toBe(
+        `Verification email failed (reference: ${reference}).`
+      );
+      expect(Object.getOwnPropertyNames(error)).toEqual(["message"]);
     }
   );
 });

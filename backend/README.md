@@ -26,6 +26,13 @@ Build your admin panel. [Learn more](https://docs.strapi.io/dev-docs/cli#strapi-
 pnpm build
 ```
 
+## Diagnose verification email failures without exposing mail data
+
+Find `verification_email_failed` in the backend logs and use its stage, category, and reference to identify the failure.
+To see allowlisted SMTP codes and numeric replies, set `VERIFICATION_EMAIL_DEBUG=true` in the backend environment and restart in development (`NODE_ENV=development`).
+The switch is off by default and has no effect outside development.
+Neither mode logs provider messages, addresses, message content, raw SMTP replies, or provider stacks.
+
 ## Check and apply Strapi codemods
 
 Run these commands from the repository root.

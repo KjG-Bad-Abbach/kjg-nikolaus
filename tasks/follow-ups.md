@@ -29,28 +29,6 @@ pnpm exec playwright test e2e/admin-email-preview.test.ts --project=firefox --gr
 
 # Bug Description
 
-- **FU-003 — Verification email logs raw provider errors**
-- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
-- **Source:** [Public verification-email service](../backend/src/api/booking/services/booking.ts).
-
-## Steps to reproduce
-
-- Reject verification transport with a synthetic error containing recipient/provider details.
-- Independent review reproduced those details reaching `console.error` unchanged.
-
-## Faulty behaviour
-
-- Raw provider errors can expose recipient addresses, SMTP details, or credentials in application logs.
-
-## Acceptance criteria
-
-- [ ] Production failures log a stable event, failure stage, and allowlisted category, with a generated reference to correlate the failure.
-- [ ] An opt-in development switch adds only allowlisted transport metadata and has no effect outside development.
-- [ ] Provider failures still reject, but raw provider errors never reach application logs, caller errors, or responses.
-- [ ] Tests check useful diagnostics, unknown values, production with the switch set, and sensitive values in synthetic errors.
-
-# Bug Description
-
 - **FU-004 — HTTP fixture permits impossible successful delivery**
 - **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
 - **Source:** [Admin HTTP fixture](../frontend/e2e/fixtures/adminHttpBackend.ts) and [fixture checks](../frontend/e2e/fixtures/adminHttpBackend.check.ts).
