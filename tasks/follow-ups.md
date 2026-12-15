@@ -27,24 +27,14 @@ pnpm exec playwright test e2e/admin-email-preview.test.ts --project=firefox --gr
 - Verify in the application across all three browser projects without request blockers masking failures.
 - Any new HTML endpoint or nested-frame design requires a separate decision.
 
-# Bug Description
+# Task Description
 
-- **FU-002 — Duplicate IDs can repeat confirmation dispatch**
-- **Status:** Pre-existing; separate follow-up, outside task 0005 implementation.
-- **Source:** [Send validation](../backend/src/utils/ConfirmationEmail.ts) and [dispatch loop](../backend/src/api/booking-confirmation/services/booking-confirmation.ts).
+- **FU-002 — Cover duplicate IDs in confirmation dispatch**
+- **Source:** [Dispatch loop](../backend/src/api/booking-confirmation/services/booking-confirmation.ts).
 
-## Steps to reproduce
+## Acceptance criteria
 
-- With a synthetic booking and deterministic transport double, invoke the send service with the same booking ID twice.
-- Reject the first transport call and resolve the second; independent review reproduced two invocations.
-
-## Faulty behaviour
-
-- Duplicate dispatch; only the final result retained under that booking ID, masking the earlier uncertain outcome.
-
-## Expected behaviour
-
-- Reject duplicate booking IDs before protected dispatch work; regression asserts no transport invocation.
+- [ ] A regression test verifies that repeated booking IDs in one request do not repeat transport or overwrite the first outcome. Keep the existing dispatch behavior.
 
 # Bug Description
 

@@ -340,7 +340,7 @@ Update visible sent status, filters, and subsequent selection from acknowledged 
 An email already accepted by SMTP cannot be rolled back with database writes; this workflow does not promise exactly-once delivery or add a queue/outbox.
 
 The backend certainty/agreement implementation passes independent review without introduced defects; final regression and build evidence is recorded in Phase 5.
-Pre-existing duplicate-ID dispatch and raw verification-provider logging issues are tracked as FU-002/FU-003 in [follow-ups](follow-ups.md).
+Duplicate-ID dispatch regression coverage and raw verification-provider logging are tracked as FU-002 and FU-003 in [follow-ups](follow-ups.md).
 Frontend classification, read-only reconciliation, and separately confirmed resend pass independent review with no introduced findings.
 Final frontend regression, browser acceptance, production build, and unchanged screenshot results are recorded in Phase 5.
 The earlier blob-ownership audit verified 53 browser-owned maps and no Node component maps; collection configuration remains unchanged.
