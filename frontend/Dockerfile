@@ -1,13 +1,13 @@
 # Use Node.js LTS version
 # Build stage
-FROM node:22.23.5-slim AS builder
+FROM node:22.24.0-slim AS builder
 
 # Set working directory
 WORKDIR /app
 
 # Install pnpm globally
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.23.0
+ARG PNPM_VERSION=12.29.0
 RUN npm install -g pnpm@"${PNPM_VERSION}"
 
 # Copy package files

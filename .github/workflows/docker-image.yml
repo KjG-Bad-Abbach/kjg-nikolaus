@@ -24,9 +24,9 @@ jobs:
       contents: read
     env:
       # renovate: datasource=node-version depName=node
-      NODE_VERSION: '22.23.5'
+      NODE_VERSION: '22.24.0'
       # renovate: datasource=npm depName=pnpm
-      PNPM_VERSION: '12.23.0'
+      PNPM_VERSION: '12.29.0'
       CI: 'true'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright

@@ -1,4 +1,4 @@
-FROM node:22.23.5-alpine
+FROM node:22.24.0-alpine
 # Installing libvips-dev for sharp Compatibility
 RUN apk update && apk add --no-cache build-base gcc autoconf automake zlib-dev libpng-dev nasm bash vips-dev git
 ARG NODE_ENV=development
@@ -12,7 +12,7 @@ COPY shared/booking-completion /opt/shared/booking-completion
 # renovate: datasource=npm depName=node-gyp
 ARG NODE_GYP_VERSION=11.5.0
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.23.0
+ARG PNPM_VERSION=12.29.0
 RUN npm install -g node-gyp@"${NODE_GYP_VERSION}" pnpm@"${PNPM_VERSION}" && pnpm config set fetch-retry-maxtimeout 600000 -g && pnpm install --frozen-lockfile
 ENV PATH=/opt/app/node_modules/.bin:$PATH
 
