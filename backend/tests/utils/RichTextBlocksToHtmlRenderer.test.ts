@@ -5,6 +5,84 @@ import {
 } from "@/utils/RichTextBlocksToHtmlRenderer";
 
 describe("RichTextBlocksToHtmlRenderer", () => {
+  it.each([
+    ["javascript:alert(1)", false],
+    ["java\nscript:alert(1)", false],
+    ["data:text/html,<script>alert(1)</script>", false],
+    ["https://[invalid", false],
+    [undefined, false],
+    ["  ", false],
+    ["https://example.com/?x=\"&y='", true],
+    ["http://example.com", true],
+    ["mailto:mail@example.com", true],
+    ["tel:+49123", true],
+    ["/relative", true],
+    ["#anchor", true],
+    ["//example.com/path", true],
+  ])("render_Link_%s_Expect_SafeUrlPolicy", (url, allowed) => {
+    // Arrange
+    const renderer = new RichTextBlocksToHtmlRenderer([
+      { type: "link", url, children: [{ text: "<label>" }] },
+    ]);
+    // Act
+    const html = renderer.render();
+    // Assert
+    expect(html).toContain("&lt;label&gt;");
+    expect(html.includes("<a ")).toBe(allowed);
+    if (typeof url === "string" && url.includes("?x=")) {
+      expect(html).toContain(
+        'href="https://example.com/?x=&quot;&amp;y=&#39;"'
+      );
+    }
+  });
+
+  it.each([undefined, 0, -1, 7, 1.5, Infinity, '2 onclick="alert(1)"', 1, 6])(
+    "render_HeadingLevel_%s_Expect_BoundedTag",
+    (level) => {
+      // Arrange
+      const renderer = new RichTextBlocksToHtmlRenderer([
+        { type: "heading", level, children: [{ text: "Title" }] },
+      ]);
+      // Act
+      const html = renderer.render();
+      // Assert
+      const expectedLevel = level === 6 ? 6 : 1;
+      expect(html).toMatch(
+        new RegExp(
+          `^<h${expectedLevel} class="[^"]+">Title</h${expectedLevel}>$`
+        )
+      );
+    }
+  );
+
+  it("render_TextAndClasses_Expect_EscapedValuesAndLinebreaks", () => {
+    // Arrange
+    const renderer = new RichTextBlocksToHtmlRenderer(
+      [
+        {
+          type: "paragraph",
+          children: [
+            {
+              text: "<script>\"&'</script>\r\nnext",
+              rawHTML: true,
+              code: true,
+            },
+          ],
+        },
+      ],
+      { paragraph: 'custom" onclick="bad', code: 'code" bad="' }
+    );
+    // Act
+    const html = renderer.render();
+    // Assert
+    expect(html).toContain('class="custom&quot; onclick=&quot;bad"');
+    expect(html).toContain('class="code&quot; bad=&quot;"');
+    expect(html).toContain(
+      "&lt;script&gt;&quot;&amp;&#39;&lt;/script&gt;<br />next"
+    );
+    expect(html).not.toContain("<script>");
+  });
+
   it("renders structural nodes with formatting and class overrides", () => {
     const renderer = new RichTextBlocksToHtmlRenderer(
       [
@@ -74,9 +152,7 @@ describe("RichTextBlocksToHtmlRenderer", () => {
 
     const html = renderer.render();
 
-    expect(html).toContain(
-      '<h2 class="custom-heading">Overview</h2>'
-    );
+    expect(html).toContain('<h2 class="custom-heading">Overview</h2>');
     expect(html).toContain(
       '<p class="custom-p"><span class="line-through"><span class="underline"><em class="italic"><strong class="font-bold"><code class="bg-gray-100 rounded-sm px-1 font-mono">inline</code></strong></em></span></span></p>'
     );

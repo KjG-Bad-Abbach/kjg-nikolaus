@@ -4,6 +4,45 @@ import { registerScenario } from './fixtures/registerHook';
 import { freezeDate } from './fixtures/visual';
 import { WizardPage } from './pages/wizardPage';
 
+test('public booking body defaults return after client navigation through admin login', async ({
+  page,
+}) => {
+  // Arrange
+  await registerScenario(page, createResumeScenario());
+  await freezeDate(page);
+  await page.goto('/');
+  const body = page.locator('body');
+  await expect(page.getByTestId('qa-view-intro')).toBeVisible();
+  await expect(body).toHaveCSS('margin-top', '16px');
+  await expect(body).toHaveCSS('margin-bottom', '16px');
+  await expect(body).toHaveCSS('background-color', 'rgb(0, 182, 190)');
+
+  // Act
+  // Exercise SvelteKit client navigation without adding a production-only navigation control.
+  await page.evaluate(() => {
+    const link = document.createElement('a');
+    link.href = '/admin/login';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  });
+
+  // Assert
+  await expect(page.getByRole('heading', { name: 'Admin-Anmeldung' })).toBeVisible();
+  await expect(body).toHaveCSS('margin-top', '0px');
+  await expect(body).toHaveCSS('margin-bottom', '0px');
+  await expect(body).toHaveCSS('padding', '0px');
+
+  // Act
+  await page.goBack();
+
+  // Assert
+  await expect(page.getByTestId('qa-view-intro')).toBeVisible();
+  await expect(body).toHaveCSS('margin-top', '16px');
+  await expect(body).toHaveCSS('margin-bottom', '16px');
+  await expect(body).toHaveCSS('background-color', 'rgb(0, 182, 190)');
+});
+
 for (const width_px of [320, 375, 768, 1440]) {
   test(`booking remains usable by keyboard without horizontal overflow at ${width_px}px`, async ({
     page,

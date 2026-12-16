@@ -41,47 +41,43 @@ describe('DeadlineBanner', () => {
   });
 
   it('should apply strikethrough when route planning deadline passed', async () => {
-    const { container } = render(DeadlineBanner, {
+    render(DeadlineBanner, {
       routePlanningDeadline,
       finalDeadline,
       canEditRoutePlanning: false,
       canEditAnything: true,
     });
 
-    const routePlanningElement = container.querySelector(
-      '[data-testid="qa-deadline-route-planning"]',
-    );
-    expect(routePlanningElement?.classList.contains('line-through')).toBe(true);
-    expect(routePlanningElement?.classList.contains('text-calypso-700')).toBe(true);
+    const routePlanningElement = page.getByTestId('qa-deadline-route-planning');
+    await expect.element(routePlanningElement).toHaveClass('line-through');
+    await expect.element(routePlanningElement).toHaveClass('text-calypso-700');
   });
 
   it('should apply strikethrough when final deadline passed', async () => {
-    const { container } = render(DeadlineBanner, {
+    render(DeadlineBanner, {
       routePlanningDeadline,
       finalDeadline,
       canEditRoutePlanning: false,
       canEditAnything: false,
     });
 
-    const finalElement = container.querySelector('[data-testid="qa-deadline-final"]');
-    expect(finalElement?.classList.contains('line-through')).toBe(true);
-    expect(finalElement?.classList.contains('text-calypso-700')).toBe(true);
+    const finalElement = page.getByTestId('qa-deadline-final');
+    await expect.element(finalElement).toHaveClass('line-through');
+    await expect.element(finalElement).toHaveClass('text-calypso-700');
   });
 
   it('should not apply strikethrough when deadlines are active', async () => {
-    const { container } = render(DeadlineBanner, {
+    render(DeadlineBanner, {
       routePlanningDeadline,
       finalDeadline,
       canEditRoutePlanning: true,
       canEditAnything: true,
     });
 
-    const routePlanningElement = container.querySelector(
-      '[data-testid="qa-deadline-route-planning"]',
-    );
-    const finalElement = container.querySelector('[data-testid="qa-deadline-final"]');
+    const routePlanningElement = page.getByTestId('qa-deadline-route-planning');
+    const finalElement = page.getByTestId('qa-deadline-final');
 
-    expect(routePlanningElement?.classList.contains('line-through')).toBe(false);
-    expect(finalElement?.classList.contains('line-through')).toBe(false);
+    await expect.element(routePlanningElement).not.toHaveClass('line-through');
+    await expect.element(finalElement).not.toHaveClass('line-through');
   });
 });

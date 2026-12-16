@@ -3,37 +3,42 @@ FROM node:22.24.0-alpine AS build
 RUN apk update && apk add --no-cache build-base gcc autoconf automake zlib-dev libpng-dev vips-dev git > /dev/null 2>&1
 ARG NODE_ENV=production
 ENV NODE_ENV=${NODE_ENV}
+ENV PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error \
+    pnpm_config_verify_deps_before_run=error
 
-WORKDIR /opt/
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+WORKDIR /opt/app
+COPY backend/package.json backend/pnpm-lock.yaml backend/pnpm-workspace.yaml ./
+COPY shared/booking-completion /opt/shared/booking-completion
 # renovate: datasource=npm depName=node-gyp
 ARG NODE_GYP_VERSION=11.5.0
 # renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=12.29.0
-RUN npm install -g node-gyp@"${NODE_GYP_VERSION}" pnpm@"${PNPM_VERSION}" && pnpm config set fetch-retry-maxtimeout 600000 -g && pnpm install --prod
-ENV PATH=/opt/node_modules/.bin:$PATH
+RUN npm install -g node-gyp@"${NODE_GYP_VERSION}" pnpm@"${PNPM_VERSION}" && pnpm config set fetch-retry-maxtimeout 600000 -g && pnpm install --prod=false --frozen-lockfile
+ENV PATH=/opt/app/node_modules/.bin:$PATH
 
-WORKDIR /opt/app
-COPY . .
-RUN pnpm run build
+COPY backend/ .
+RUN pnpm run build && pnpm install --prod --frozen-lockfile
 
 # Creating final production image
 FROM node:22.24.0-alpine
 RUN apk add --no-cache vips-dev
 ARG NODE_ENV=production
 ENV NODE_ENV=${NODE_ENV}
+ENV PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error \
+    pnpm_config_verify_deps_before_run=error
 
-WORKDIR /opt/
+WORKDIR /opt/app
 # renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=12.29.0
 RUN npm install -g pnpm@"${PNPM_VERSION}"
-COPY --from=build /opt/node_modules ./node_modules
-
-WORKDIR /opt/app
 COPY --from=build /opt/app ./
-ENV PATH=/opt/node_modules/.bin:$PATH
+COPY LICENSE ./LICENSE
+COPY --from=build /opt/shared/booking-completion /opt/shared/booking-completion
+COPY scripts/image-inventory.cjs /tmp/image-inventory.cjs
+RUN node /tmp/image-inventory.cjs /opt /usr/local/lib/node_modules && rm /tmp/image-inventory.cjs
+ENV PATH=/opt/app/node_modules/.bin:$PATH
 
-RUN chown -R node:node /opt/app
+RUN mkdir -p public/uploads && chown node:node public/uploads
 USER node
 EXPOSE 1337
 VOLUME [ "/opt/app/public/uploads" ]

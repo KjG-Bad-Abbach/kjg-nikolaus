@@ -10,7 +10,7 @@ Passing regression tests establish the exercised scenarios, not universal equiva
 - Passes: correctness, tests, architecture/simplicity, separate adversarial security read, cross-cutting merge.
 - Execution: four sequential comparison parts; delegation and code-intelligence tools unavailable, so no independently delegated security reviewer or graph-assisted dependency analysis.
 - Exclusions: generated output and dependency internals; dependency lockfile contents; exhaustive manual inspection of every PNG pixel.
-- Workspace: [review evidence](../.reviews/20261109-223843/), including plan, responsibility matrix, finalized parts, comparison diffs, probe scripts and logs.
+- Review evidence included the plan, responsibility matrix, finalized parts, comparison diffs, probe scripts and logs.
 - Review started November 9; finalized November 10, 2026.
 
 ### Verification supplied before review

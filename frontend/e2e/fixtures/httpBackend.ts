@@ -77,7 +77,7 @@ export async function startHttpBackend(
   const violations: string[] = [];
   const verificationLinks: string[] = [];
   const timeSlots = state.timeSlots.map((slot, index) => ({ ...slot, id: index + 101 }));
-  state.config.base_url = frontendOrigin;
+  state.config.external_frontend_url = frontendOrigin;
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://127.0.0.1');
@@ -128,14 +128,16 @@ export async function startHttpBackend(
 
       if (entry.method === 'OPTIONS') {
         assert.equal(rawBody, '');
-        assert.deepEqual(
-          String(request.headers['access-control-request-headers'])
-            .toLowerCase()
-            .split(',')
-            .map((header) => header.trim())
-            .sort(),
-          ['authorization', 'content-type'],
-        );
+        const headers = String(request.headers['access-control-request-headers'])
+          .toLowerCase()
+          .split(',')
+          .map((header) => header.trim())
+          .sort();
+        if (url.pathname === '/api/config' && !headers.includes('authorization')) {
+          assert.deepEqual(headers, ['content-type']);
+        } else {
+          assert.deepEqual(headers, ['authorization', 'content-type']);
+        }
         response.setHeader('Access-Control-Allow-Methods', methods.join(', '));
         response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
         entry.status = 204;
@@ -143,7 +145,9 @@ export async function startHttpBackend(
         return;
       }
 
-      assert.equal(request.headers.authorization, `Bearer ${HTTP_TOKEN}`);
+      if (url.pathname !== '/api/config' || request.headers.authorization) {
+        assert.equal(request.headers.authorization, `Bearer ${HTTP_TOKEN}`);
+      }
       assert.equal(request.headers['content-type'], 'application/json');
       let stage: FailureStage;
       let data: Partial<BookingRecord> | undefined;
@@ -201,7 +205,7 @@ export async function startHttpBackend(
         result = { data: timeSlots };
       } else if (stage === 'send-verification') {
         assert.ok(state.bookings[0]);
-        verificationLinks.push(`${state.config.base_url}/?id=${documentId}`);
+        verificationLinks.push(`${state.config.external_frontend_url}/?id=${documentId}`);
         state.bookings[0].email_resend_count = (state.bookings[0].email_resend_count ?? 0) + 1;
         result = { success: true };
       } else {

@@ -5,57 +5,85 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetTestApiWarning, sendRequest } from './client';
+import { initializeBrowserApiConfig, type PublicApiConfig } from '$lib/config';
+
+it('sendRequest_UninitializedBrowser_Expect_ConfigurationErrorBeforeFetch', async () => {
+  // Arrange
+  vi.resetModules();
+  const { sendRequest: uninitializedRequest } = await import('./client');
+  const fetchRequest = vi.fn();
+  vi.stubGlobal('fetch', fetchRequest);
+
+  try {
+    // Act
+    const request = uninitializedRequest({ url: '/api/test' });
+
+    // Assert
+    await expect(request).rejects.toMatchObject({
+      message: 'Browser API configuration is not initialized',
+    });
+    expect(fetchRequest).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('API client', () => {
+  let publicConfig: PublicApiConfig;
+  let configurationCount = 0;
+
   beforeEach(() => {
     // Clear all mocks before each test
     vi.restoreAllMocks();
-    vi.stubEnv('VITE_API_BASE_URL', undefined);
-    vi.stubEnv('VITE_API_TOKEN', undefined);
     // Reset test hook warning flag
     resetTestApiWarning();
+    publicConfig = {
+      externalApiBaseUrl: `https://api-${++configurationCount}.example.com`,
+      externalApiToken: '',
+    };
+    initializeBrowserApiConfig(publicConfig);
     if (typeof window !== 'undefined') {
       (window as { __bookingTestApi?: unknown }).__bookingTestApi = undefined;
     }
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
-    delete (window as { API_BASE_URL?: string }).API_BASE_URL;
-    delete (window as { API_TOKEN?: string }).API_TOKEN;
+    vi.unstubAllGlobals();
   });
 
   describe('sendRequest', () => {
     it.each([
       {
-        state: 'WindowConfigurationAbsent_Expect_EnvironmentConfiguration',
-        overrides: {},
-        expectedBaseUrl: 'https://env.example.com',
-        expectedHeaders: { Authorization: 'Bearer env-token' },
-      },
-      {
-        state: 'WindowConfigurationNull_Expect_EnvironmentConfiguration',
-        overrides: { API_BASE_URL: null, API_TOKEN: null },
-        expectedBaseUrl: 'https://env.example.com',
-        expectedHeaders: { Authorization: 'Bearer env-token' },
-      },
-      {
-        state: 'WindowConfigurationSet_Expect_WindowOverrides',
-        overrides: { API_BASE_URL: 'https://window.example.com', API_TOKEN: 'window-token' },
-        expectedBaseUrl: 'https://window.example.com',
-        expectedHeaders: { Authorization: 'Bearer window-token' },
-      },
-      {
-        state: 'WindowConfigurationEmpty_Expect_SameOriginWithoutToken',
-        overrides: { API_BASE_URL: '', API_TOKEN: '' },
-        expectedBaseUrl: '',
+        state: 'ExplicitOrigin_Expect_ConfiguredRequest',
+        externalApiBaseUrl: 'https://api.example.com',
+        externalApiToken: '',
         expectedHeaders: {},
       },
-    ])('sendRequest_$state', async ({ overrides, expectedBaseUrl, expectedHeaders }) => {
+      {
+        state: 'ExplicitFrontendOrigin_Expect_SameOriginRequest',
+        externalApiBaseUrl: window.location.origin,
+        externalApiToken: '',
+        expectedHeaders: {},
+      },
+      {
+        state: 'ExplicitToken_Expect_AuthenticatedRequest',
+        externalApiBaseUrl: 'https://authenticated.example.com',
+        externalApiToken: 'public-token',
+        expectedHeaders: { Authorization: 'Bearer public-token' },
+      },
+      {
+        state: 'ChangedInput_Expect_PreviousTokenReplaced',
+        externalApiBaseUrl: 'https://replacement.example.com',
+        externalApiToken: '',
+        expectedHeaders: {},
+      },
+    ])('sendRequest_$state', async ({ externalApiBaseUrl, externalApiToken, expectedHeaders }) => {
       // Arrange
-      vi.stubEnv('VITE_API_BASE_URL', 'https://env.example.com');
-      vi.stubEnv('VITE_API_TOKEN', 'env-token');
-      Object.assign(window, overrides);
+      initializeBrowserApiConfig({
+        externalApiBaseUrl: 'https://previous.example.com',
+        externalApiToken: 'previous-token',
+      });
+      initializeBrowserApiConfig({ externalApiBaseUrl, externalApiToken });
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ data: 'test' }),
@@ -65,22 +93,26 @@ describe('API client', () => {
       await sendRequest({ url: '/api/test' });
 
       // Assert
-      expect(global.fetch).toHaveBeenCalledExactlyOnceWith(`${expectedBaseUrl}/api/test`, {
+      expect(global.fetch).toHaveBeenCalledExactlyOnceWith(`${externalApiBaseUrl}/api/test`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json', ...expectedHeaders },
       });
     });
 
     it('should send GET request successfully', async () => {
+      // Arrange
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ data: 'test' }),
       });
 
+      // Act
       const result = await sendRequest({ url: 'test' });
+
+      // Assert
       expect(result).toEqual({ data: 'test' });
       expect(global.fetch).toHaveBeenCalledWith(
-        '/api/test',
+        `${publicConfig.externalApiBaseUrl}/api/test`,
         expect.objectContaining({
           method: 'GET',
           headers: expect.objectContaining({
@@ -90,19 +122,21 @@ describe('API client', () => {
       );
     });
 
-    it('should include Authorization header when API_TOKEN is set', async () => {
-      // Set API_TOKEN on window
-      (window as { API_TOKEN?: string }).API_TOKEN = 'test-token-123';
+    it('should include Authorization header when the public token is set', async () => {
+      // Arrange
+      initializeBrowserApiConfig({ ...publicConfig, externalApiToken: 'test-token-123' });
 
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ data: 'test' }),
       });
 
+      // Act
       await sendRequest({ url: 'test' });
 
+      // Assert
       expect(global.fetch).toHaveBeenCalledWith(
-        '/api/test',
+        `${publicConfig.externalApiBaseUrl}/api/test`,
         expect.objectContaining({
           headers: expect.objectContaining({
             'Content-Type': 'application/json',
@@ -110,22 +144,23 @@ describe('API client', () => {
           }),
         }),
       );
-
-      // Clean up
-      delete (window as { API_TOKEN?: string }).API_TOKEN;
     });
 
     it('should send POST request with body', async () => {
+      // Arrange
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ success: true }),
       });
 
       const body = { name: 'test' };
+
+      // Act
       await sendRequest({ url: 'test', method: 'POST', body });
 
+      // Assert
       expect(global.fetch).toHaveBeenCalledWith(
-        '/api/test',
+        `${publicConfig.externalApiBaseUrl}/api/test`,
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify(body),
@@ -134,19 +169,23 @@ describe('API client', () => {
     });
 
     it('should strip leading slash and api/ prefix from URL', async () => {
+      // Arrange
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({}),
       });
 
+      // Act
       await sendRequest({ url: '/api/test' });
-      expect(global.fetch).toHaveBeenCalledWith('/api/test', expect.any(Object));
-
       await sendRequest({ url: 'api/test' });
-      expect(global.fetch).toHaveBeenCalledWith('/api/test', expect.any(Object));
-
       await sendRequest({ url: '/test' });
-      expect(global.fetch).toHaveBeenCalledWith('/api/test', expect.any(Object));
+
+      // Assert
+      expect(global.fetch).toHaveBeenCalledTimes(3);
+      for (const [url, options] of vi.mocked(global.fetch).mock.calls) {
+        expect(url).toBe(`${publicConfig.externalApiBaseUrl}/api/test`);
+        expect(options).toMatchObject({ method: 'GET' });
+      }
     });
 
     it('should handle validation errors', async () => {

@@ -4,6 +4,11 @@
  */
 
 import { clone } from './object';
+import {
+  adoptBrowserApiToken,
+  initializeBrowserApiConfig,
+  type PublicApiConfig,
+} from '$lib/config';
 import { registerCheckUnsavedChanges } from './unsavedChanges';
 import { loadConfig, loadBooking, loadTimeSlots } from './bookingApi';
 import { getFirstIncompleteStep, calculateStepCompletionStatus } from './stepNavigation';
@@ -28,12 +33,10 @@ export interface LoadBookingParams extends InitializeParams {
  * Initialize the booking application
  * Loads config and sets up initial state
  */
-export async function initializeBooking({
-  uiStore,
-  optionsStore,
-  bookingStore,
-  validationStore,
-}: InitializeParams): Promise<void> {
+export async function initializeBooking(
+  { uiStore, optionsStore, bookingStore, validationStore }: InitializeParams,
+  publicConfig: PublicApiConfig,
+): Promise<void> {
   if (uiStore.isLoading) {
     return;
   }
@@ -46,24 +49,17 @@ export async function initializeBooking({
   registerCheckUnsavedChanges(() => bookingStore.hasChanges());
 
   try {
+    // The first config request already needs the explicit browser runtime settings.
+    if (typeof window !== 'undefined' && initializeBrowserApiConfig(publicConfig)) {
+      optionsStore.reset();
+    }
     // Load config if not already loaded
     if (!optionsStore.id) {
-      const apiWindow =
-        typeof window !== 'undefined'
-          ? (window as Window & { API_TOKEN?: string; API_BASE_URL?: string | null })
-          : undefined;
-      // The first config request already needs the browser/build fallback.
-      if (apiWindow) {
-        apiWindow.API_TOKEN ||= import.meta.env.VITE_API_TOKEN;
-        apiWindow.API_BASE_URL ||= import.meta.env.VITE_API_BASE_URL;
-      }
-
       const config = await loadConfig();
       optionsStore.update(config);
 
-      if (apiWindow) {
-        apiWindow.API_TOKEN ||= config.api_token;
-        apiWindow.API_BASE_URL ||= config.api_base_url;
+      if (typeof window !== 'undefined') {
+        adoptBrowserApiToken(config.api_token);
       }
 
       // Set view based on intro text

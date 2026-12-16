@@ -1,20 +1,73 @@
 import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import * as frontendNavigation from './stepNavigation';
 import {
-  isContactComplete,
   isContactAnyFilled,
-  isAddressComplete,
   isAddressAnyFilled,
-  areTimeSlotsComplete,
+  isStreetAddressAnyFilled,
   areTimeSlotsAnyFilled,
-  areChildrenComplete,
   areChildrenAnyFilled,
   getFirstIncompleteStep,
   calculateStepCompletionStatus,
 } from './stepNavigation';
 import type { Booking } from '$lib/types/booking';
 
+const canonicalCompletion = createRequire(import.meta.url)(
+  '../../../../shared/booking-completion/index.js',
+) as typeof import('@kjg/booking-completion');
+
+const completionImplementations = [
+  ['installed package through frontend helpers', frontendNavigation],
+  ['canonical shared source', canonicalCompletion],
+] as const;
+
 describe('stepNavigation', () => {
-  describe('isContactComplete', () => {
+  it.each([
+    { location: undefined, expected: false },
+    {
+      location: { street: ' \t', house_number: '\n', zip_code: ' ', place: ' \u00AD ' },
+      expected: false,
+    },
+    ...(['street', 'house_number', 'zip_code', 'place'] as const).map((field) => ({
+      location: { street: '', house_number: '', zip_code: '', place: '', [field]: 'value' },
+      expected: true,
+    })),
+  ])(
+    'IsStreetAddressAnyFilled_Location_Expect_ExpectedState ($location, $expected)',
+    ({ location, expected }) => {
+      // Arrange
+      // Act
+      const streetFilled = isStreetAddressAnyFilled(location);
+      const combinedFilled = isAddressAnyFilled(location, 'Hallway');
+
+      // Assert
+      expect(streetFilled).toBe(expected);
+      expect(combinedFilled).toBe(true);
+    },
+  );
+
+  describe.each(completionImplementations)('isRoutePlanningComplete (%s)', (_, completion) => {
+    it.each([
+      { street: 'Street', maxTimeSlots: 2, expected: true },
+      { street: 'Street', maxTimeSlots: 3, expected: false },
+      { street: ' \u00AD ', maxTimeSlots: 2, expected: false },
+    ])(
+      'isRoutePlanningComplete_Street=$street_SlotLimit=$maxTimeSlots_Expect_$expected',
+      ({ street, maxTimeSlots, expected }) => {
+        // Arrange
+        const booking = {
+          location: { street, house_number: '1', zip_code: '12345', place: 'Place' },
+          time_slots: [{}, {}],
+        };
+        // Act
+        const complete = completion.isRoutePlanningComplete(booking, maxTimeSlots);
+        // Assert
+        expect(complete).toBe(expected);
+      },
+    );
+  });
+
+  describe.each(completionImplementations)('isContactComplete (%s)', (_, { isContactComplete }) => {
     it('should return true for complete contact', () => {
       const contact = {
         first_name: 'Max',
@@ -96,7 +149,7 @@ describe('stepNavigation', () => {
     });
   });
 
-  describe('isAddressComplete', () => {
+  describe.each(completionImplementations)('isAddressComplete (%s)', (_, { isAddressComplete }) => {
     const validLocation = {
       street: 'Hauptstraße',
       house_number: '123',
@@ -173,30 +226,33 @@ describe('stepNavigation', () => {
     });
   });
 
-  describe('areTimeSlotsComplete', () => {
-    it('should return true when enough slots selected', () => {
-      const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }, { documentId: 'id3' }];
-      expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'], 3)).toBe(true);
-    });
+  describe.each(completionImplementations)(
+    'areTimeSlotsComplete (%s)',
+    (_, { areTimeSlotsComplete }) => {
+      it('should return true when enough slots selected', () => {
+        const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }, { documentId: 'id3' }];
+        expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'], 3)).toBe(true);
+      });
 
-    it('should return false when not enough slots selected', () => {
-      const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }];
-      expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'], 3)).toBe(false);
-    });
+      it('should return false when not enough slots selected', () => {
+        const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }];
+        expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'], 3)).toBe(false);
+      });
 
-    it('should return false when no slots selected', () => {
-      expect(areTimeSlotsComplete([], 3)).toBe(false);
-    });
+      it('should return false when no slots selected', () => {
+        expect(areTimeSlotsComplete([], 3)).toBe(false);
+      });
 
-    it('should return false when timeSlots is undefined', () => {
-      expect(areTimeSlotsComplete(undefined, 3)).toBe(false);
-    });
+      it('should return false when timeSlots is undefined', () => {
+        expect(areTimeSlotsComplete(undefined, 3)).toBe(false);
+      });
 
-    it('should use default maxTimeSlots of 3', () => {
-      const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }];
-      expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'])).toBe(false);
-    });
-  });
+      it('should use default maxTimeSlots of 3', () => {
+        const timeSlots = [{ documentId: 'id1' }, { documentId: 'id2' }];
+        expect(areTimeSlotsComplete(timeSlots as Booking['time_slots'])).toBe(false);
+      });
+    },
+  );
 
   describe('areTimeSlotsAnyFilled', () => {
     it('should return true when at least one slot selected', () => {
@@ -213,47 +269,50 @@ describe('stepNavigation', () => {
     });
   });
 
-  describe('areChildrenComplete', () => {
-    const validChild = {
-      name: 'Anna',
-      identification_trait: 'Blondes Haar',
-      speech: 'Gedicht',
-    };
+  describe.each(completionImplementations)(
+    'areChildrenComplete (%s)',
+    (_, { areChildrenComplete }) => {
+      const validChild = {
+        name: 'Anna',
+        identification_trait: 'Blondes Haar',
+        speech: 'Gedicht',
+      };
 
-    it('should return true for complete children', () => {
-      expect(areChildrenComplete([validChild])).toBe(true);
-    });
+      it('should return true for complete children', () => {
+        expect(areChildrenComplete([validChild])).toBe(true);
+      });
 
-    it('should return false when no children provided', () => {
-      expect(areChildrenComplete([])).toBe(false);
-    });
+      it('should return false when no children provided', () => {
+        expect(areChildrenComplete([])).toBe(false);
+      });
 
-    it('should return false when children is undefined', () => {
-      expect(areChildrenComplete(undefined)).toBe(false);
-    });
+      it('should return false when children is undefined', () => {
+        expect(areChildrenComplete(undefined)).toBe(false);
+      });
 
-    it('should return false when child name missing', () => {
-      const child = { ...validChild, name: '' };
-      expect(areChildrenComplete([child])).toBe(false);
-    });
+      it('should return false when child name missing', () => {
+        const child = { ...validChild, name: '' };
+        expect(areChildrenComplete([child])).toBe(false);
+      });
 
-    it('should return false when identification_trait missing', () => {
-      const child = { ...validChild, identification_trait: '' };
-      expect(areChildrenComplete([child])).toBe(false);
-    });
+      it('should return false when identification_trait missing', () => {
+        const child = { ...validChild, identification_trait: '' };
+        expect(areChildrenComplete([child])).toBe(false);
+      });
 
-    it('should return false when speech missing', () => {
-      const child = { ...validChild, speech: '' };
-      expect(areChildrenComplete([child])).toBe(false);
-    });
+      it('should return false when speech missing', () => {
+        const child = { ...validChild, speech: '' };
+        expect(areChildrenComplete([child])).toBe(false);
+      });
 
-    it('should return true only when all children are complete', () => {
-      const completeChild = validChild;
-      const incompleteChild = { ...validChild, name: '' };
-      expect(areChildrenComplete([completeChild, incompleteChild])).toBe(false);
-      expect(areChildrenComplete([completeChild, completeChild])).toBe(true);
-    });
-  });
+      it('should return true only when all children are complete', () => {
+        const completeChild = validChild;
+        const incompleteChild = { ...validChild, name: '' };
+        expect(areChildrenComplete([completeChild, incompleteChild])).toBe(false);
+        expect(areChildrenComplete([completeChild, completeChild])).toBe(true);
+      });
+    },
+  );
 
   describe('areChildrenAnyFilled', () => {
     it('should return true when children array has elements', () => {

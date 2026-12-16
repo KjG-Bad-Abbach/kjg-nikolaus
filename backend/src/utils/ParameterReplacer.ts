@@ -1,13 +1,34 @@
-function replaceInString(
+type SubstitutedSegment<T> =
+  | { kind: "literal"; value: string }
+  | {
+      kind: "placeholder";
+      value: string | T;
+      trimBefore: boolean;
+      trimAfter: boolean;
+    };
+
+const KEY_AND_ARGUMENTS = /(?<key>[\w\-_]+)(?:\((?:'[^']*'(?:,\s*)?)*\))?/
+  .source;
+
+export function* substituteString<T>(
   input: string,
-  parameters: { [key: string]: string | Function }
-): string {
-  const keyRegex =
-    /{{(?<key>[\w\-_]+)(?:\((?:'(?<param>[^']*)'(?:,\s*)?)*\))?}}/g;
+  parameters: { [key: string]: T | Function },
+  mode: "body" | "scalar"
+): Generator<SubstitutedSegment<T>> {
+  const keyRegex = new RegExp(
+    mode === "body"
+      ? `{{(?<before>!)?${KEY_AND_ARGUMENTS}(?<after>!)?}}`
+      : `{{${KEY_AND_ARGUMENTS}}}`,
+    "g"
+  );
   const paramRegex = /'([^']*)'/g;
 
-  input = (input || "").replace(keyRegex, (placeholder, ...captures) => {
-    const key = captures[captures.length - 1].key;
+  let position = 0;
+  input = input || "";
+  for (const match of input.matchAll(keyRegex)) {
+    const placeholder = match[0];
+    const { key, before, after } = match.groups;
+    yield { kind: "literal", value: input.slice(position, match.index) };
     let replacement =
       (Object.keys(parameters).includes(key) ? parameters[key] : "") || "";
 
@@ -16,13 +37,39 @@ function replaceInString(
       for (const match of placeholder.matchAll(paramRegex)) {
         params.push(match[1]);
       }
-      replacement = replacement(placeholder, ...params);
+      replacement = (replacement as (...args: string[]) => T)(
+        placeholder,
+        ...params
+      );
     }
 
-    return replacement as string;
-  });
+    yield {
+      kind: "placeholder",
+      value: replacement as T | string,
+      trimBefore: before === "!",
+      trimAfter: after === "!",
+    };
+    position = match.index + placeholder.length;
+  }
+  yield { kind: "literal", value: input.slice(position) };
+}
 
-  return input;
+export function replaceStringParts<T>(
+  input: string,
+  parameters: { [key: string]: T | Function }
+): (string | T)[] {
+  const parts: (string | T)[] = [];
+  for (const segment of substituteString(input, parameters, "scalar")) {
+    parts.push(segment.value);
+  }
+  return parts;
+}
+
+function replaceInString(
+  input: string,
+  parameters: { [key: string]: string | Function }
+): string {
+  return replaceStringParts(input, parameters).map(String).join("");
 }
 
 function replaceInAny(

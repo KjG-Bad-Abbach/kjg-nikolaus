@@ -3,23 +3,7 @@ set -Eeuo pipefail
 
 repositoryRoot="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-finish() {
-  local status=$?
-  if [[ "$status" -eq 0 ]]; then
-    printf '\n\033[32m%s\033[0m\n' 'GREEN: repository pre-commit checks passed'
-  else
-    printf '\n\033[31mRED: repository pre-commit checks failed (exit %s)\033[0m\n' "$status" >&2
-  fi
-}
+pnpm --dir "$repositoryRoot/backend" install --frozen-lockfile --offline --ignore-scripts --ignore-pnpmfile
+pnpm --dir "$repositoryRoot/frontend" install --frozen-lockfile --offline --ignore-scripts --ignore-pnpmfile
 
-trap finish EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-cd "$repositoryRoot"
-node --test scripts/strapi-versions.test.mjs
-node scripts/check-strapi-versions.mjs
-
-"$repositoryRoot/backend/pre-commit.sh"
-"$repositoryRoot/frontend/pre-commit.sh"
+exec node "$repositoryRoot/scripts/test-full.mjs" repository "$@"

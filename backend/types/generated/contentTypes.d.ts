@@ -460,11 +460,20 @@ export interface ApiBookingConfirmationBookingConfirmation
     additional_hint_type: Schema.Attribute.Enumeration<['text', 'rich']> &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<'text'>;
+    assigned_team: Schema.Attribute.Relation<'manyToOne', 'api::team.team'>;
     assigned_time_slot: Schema.Attribute.Relation<
-      'oneToOne',
+      'manyToOne',
       'api::time-slot.time-slot'
     >;
-    assigned_time_slot_overwrite: Schema.Attribute.String;
+    assigned_time_slot_overwrite: Schema.Attribute.DateTime;
+    assigned_visit_duration_ms: Schema.Attribute.Float &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 9007199254740991;
+          min: 1;
+        },
+        number
+      >;
     booking: Schema.Attribute.Relation<'oneToOne', 'api::booking.booking'>;
     confirmation_sent: Schema.Attribute.Boolean &
       Schema.Attribute.Required &
@@ -497,7 +506,8 @@ export interface ApiBookingHistoryBookingHistory
     draftAndPublish: false;
   };
   attributes: {
-    booking: Schema.Attribute.Relation<'oneToOne', 'api::booking.booking'>;
+    booking: Schema.Attribute.Relation<'manyToOne', 'api::booking.booking'>;
+    booking_document_id: Schema.Attribute.String & Schema.Attribute.Private;
     change: Schema.Attribute.JSON;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
@@ -600,18 +610,78 @@ export interface ApiConfigConfig extends Struct.SingleTypeSchema {
         number
       > &
       Schema.Attribute.DefaultTo<3>;
+    organizer_contact_email: Schema.Attribute.String;
+    organizer_contact_link: Schema.Attribute.String;
+    organizer_contact_subject: Schema.Attribute.String;
     privacy_policy_link: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    registration_start: Schema.Attribute.DateTime;
     route_planning_deadline: Schema.Attribute.DateTime;
     show_search_for_time_slots: Schema.Attribute.Boolean &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<false>;
+    time_zone: Schema.Attribute.Enumeration<
+      [
+        'UTC',
+        'Europe/Berlin',
+        'Europe/London',
+        'Europe/Paris',
+        'Europe/Madrid',
+        'Europe/Rome',
+        'Europe/Athens',
+        'Europe/Istanbul',
+        'America/New_York',
+        'America/Chicago',
+        'America/Denver',
+        'America/Los_Angeles',
+        'America/Sao_Paulo',
+        'Africa/Johannesburg',
+        'Asia/Dubai',
+        'Asia/Kolkata',
+        'Asia/Bangkok',
+        'Asia/Shanghai',
+        'Asia/Tokyo',
+        'Australia/Sydney',
+      ]
+    > &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'Europe/Berlin'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     verification_email_body_template: Schema.Attribute.Blocks;
     verification_email_subject_template: Schema.Attribute.String &
       Schema.Attribute.Required;
+  };
+}
+
+export interface ApiTeamTeam extends Struct.CollectionTypeSchema {
+  collectionName: 'teams';
+  info: {
+    displayName: 'Team';
+    pluralName: 'teams';
+    singularName: 'team';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    date: Schema.Attribute.Date & Schema.Attribute.Required;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<'oneToMany', 'api::team.team'> &
+      Schema.Attribute.Private;
+    name: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        minLength: 1;
+      }>;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
   };
 }
 
@@ -1170,6 +1240,7 @@ declare module '@strapi/strapi' {
       'api::booking-history.booking-history': ApiBookingHistoryBookingHistory;
       'api::booking.booking': ApiBookingBooking;
       'api::config.config': ApiConfigConfig;
+      'api::team.team': ApiTeamTeam;
       'api::time-slot.time-slot': ApiTimeSlotTimeSlot;
       'plugin::content-releases.release': PluginContentReleasesRelease;
       'plugin::content-releases.release-action': PluginContentReleasesReleaseAction;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TimeSlot } from '$lib/types/booking';
-  import { formatDateTime, formatTimeSlotGroup } from '$lib/utils/dateFormat';
+  import { formatDateTime } from '$lib/utils/dateFormat';
+  import { groupTimeSlotsByDay, isTimeSlotFull } from '$lib/utils/bookingInventory';
 
   /**
    * Time slot selection step form
@@ -48,21 +49,7 @@
   const isUnderMin = $derived(selectedTimeSlotIds.length < maxTimeSlots);
 
   // Group time slots by date
-  const groupedSlots = $derived.by(() => {
-    const groups: Record<string, TimeSlot[]> = {};
-
-    for (const slot of availableTimeSlots) {
-      const date = new Date(slot.start);
-      const dateKey = formatTimeSlotGroup(date);
-
-      if (!groups[dateKey]) {
-        groups[dateKey] = [];
-      }
-      groups[dateKey].push(slot);
-    }
-
-    return groups;
-  });
+  const groupedSlots = $derived(groupTimeSlotsByDay(availableTimeSlots));
 
   // Filter slots by search query
   const filteredGroupedSlots = $derived.by(() => {
@@ -108,7 +95,7 @@
 
   function isSlotDisabled(slot: TimeSlot): boolean {
     // Disabled if max reached and not already selected
-    return (isMaxReached && !isSlotSelected(slot.id)) || slot.available_reservations! <= 0;
+    return (isMaxReached && !isSlotSelected(slot.id)) || isTimeSlotFull(slot);
   }
 
   function getSlotLabel(slotId: string): string {
@@ -208,7 +195,7 @@
                 <span class="ml-2 text-gray-800 select-none peer-disabled:text-gray-300">
                   {slot.label}
                 </span>
-                {#if slot.available_reservations! <= 0}
+                {#if isTimeSlotFull(slot)}
                   <span class="ml-2 text-sm text-sun-400">ausgebucht</span>
                 {/if}
               </label>

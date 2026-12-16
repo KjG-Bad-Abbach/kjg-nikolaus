@@ -32,6 +32,7 @@
 - One source of truth; consolidate repeated commands/patterns and reference them elsewhere.
 - Keep README guides user-focused: simple steps for using the tool, not technical explanations of its implementation.
 - Put implementation details in the repository's technical documentation; if no dedicated location exists, use the corresponding task file.
+- Before changing booking limits, read the [distinction between preference limits and simultaneous visit capacity](docs/admin-booking-management.md#preference-limits-and-simultaneous-visit-capacity-are-different); do not conflate these with the current admin assignment cap.
 - Prefer actionable failure and recovery instructions in the tool's error output; add README troubleshooting hints only when the tool does not provide enough guidance itself.
 
 ## Security

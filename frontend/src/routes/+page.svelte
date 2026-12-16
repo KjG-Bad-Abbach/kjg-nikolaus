@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { PageData } from './$types';
   import { SvelteDate } from 'svelte/reactivity';
+  import { normalizePublicHttpUrl } from '@kjg/booking-completion/booking-link';
   import DeadlineBanner from '$lib/components/DeadlineBanner.svelte';
+  import TimeZoneNotice from '$lib/components/TimeZoneNotice.svelte';
   import IntroSection from '$lib/components/IntroSection.svelte';
   import StepContainer from '$lib/components/StepContainer.svelte';
   import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
@@ -17,6 +20,7 @@
   import ChildrenSummary from '$lib/components/summary/ChildrenSummary.svelte';
   import { uiStore, optionsStore, bookingStore, validationStore, derivedStores } from '$lib/stores';
   import { getValidationMessagesForSteps } from '$lib/utils/bookingValidation';
+  import { formatDateTime } from '$lib/utils/dateFormat';
   import { initializeBooking } from '$lib/utils/bookingInit';
   import type { ContactPerson, Location, Child } from '$lib/types/booking';
   import {
@@ -48,6 +52,27 @@
    * Business logic extracted to utility and handler modules for better testability
    */
 
+  let { data }: { data: PageData } = $props();
+  const configLoaded = $derived(optionsStore.id !== null);
+  const upcomingRegistrationStart = $derived(
+    derivedStores.canEditRoutePlanning ? derivedStores.upcomingRegistrationStart : null,
+  );
+  const canRegister = $derived(
+    configLoaded && derivedStores.canEditRoutePlanning && !upcomingRegistrationStart,
+  );
+  const showBookingWizard = $derived(Boolean(uiStore.bookingId) || canRegister);
+  const registrationClosed = $derived(configLoaded && !showBookingWizard);
+  const organizerContactLink = $derived(
+    normalizePublicHttpUrl(optionsStore.organizer_contact_link),
+  );
+  const organizerEmailLink = $derived.by(() => {
+    const address = optionsStore.organizer_contact_email?.trim();
+    if (!address || !/^[\w.+-]+@[a-z\d.-]+\.[a-z\d-]+$/i.test(address)) return null;
+
+    const subject = optionsStore.organizer_contact_subject?.replace(/[\r\n]+/g, ' ').trim();
+    return `mailto:${address}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
+  });
+
   // Create store context for handlers
   const storeContext = {
     uiStore,
@@ -56,16 +81,26 @@
     optionsStore,
   };
 
+  // Align the clock with the registration boundary even between regular ticks.
+  $effect(() => {
+    const registrationStart_ms = optionsStore.registration_start?.getTime() ?? 0;
+    const clockInterval_ms = 1000;
+    let timer: ReturnType<typeof setTimeout>;
+    function tick(): void {
+      const now_ms = Date.now();
+      derivedStores.setCurrentTime(now_ms);
+      const untilStart_ms = registrationStart_ms - now_ms;
+      const nextTick_ms =
+        untilStart_ms > 0 ? Math.min(clockInterval_ms, untilStart_ms) : clockInterval_ms;
+      timer = setTimeout(tick, nextTick_ms);
+    }
+    tick();
+    return () => clearTimeout(timer);
+  });
+
   // Initialize on mount
   onMount(() => {
-    derivedStores.setCurrentTime(Date.now());
-    const clockInterval_ms = 1000;
-    const clockInterval = setInterval(
-      () => derivedStores.setCurrentTime(Date.now()),
-      clockInterval_ms,
-    );
-    void initializeBooking(storeContext);
-    return () => clearInterval(clockInterval);
+    void initializeBooking(storeContext, data.publicConfig);
   });
 
   // Bind handlers with context
@@ -85,6 +120,11 @@
 
   // Bind submit handlers with context
   const wrappedSubmitContactDetails = (contact: ContactPerson): Promise<void> => {
+    if (!uiStore.bookingId) {
+      // The form may still be visible until the next clock tick.
+      derivedStores.setCurrentTime(Date.now());
+      if (!canRegister) return Promise.resolve();
+    }
     handleContactChange(contact, bookingStore);
     return submitContactDetails(submitContext);
   };
@@ -120,12 +160,25 @@
 <div class="mx-auto w-full max-w-3xl text-center" data-testid="qa-booking-root">
   <!-- Header -->
   <h1 class="mx-2 mb-4 text-4xl font-bold text-calypso">KjG Nikolaus Buchung</h1>
-  <p class="mx-2 text-lg text-calypso">
-    Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
-  </p>
+  {#if registrationClosed && upcomingRegistrationStart}
+    <p class="mx-2 text-lg text-calypso" role="status">
+      Anmeldung ab {formatDateTime(upcomingRegistrationStart)}.
+    </p>
+  {:else if registrationClosed}
+    <p class="mx-2 text-lg text-calypso" role="status">
+      Neue Anmeldungen sind geschlossen. Für deine bestehende Anmeldung nutze den Link aus deiner
+      E-Mail.
+    </p>
+  {:else}
+    <p class="mx-2 text-lg text-calypso">
+      Buche deinen persönlichen Nikolausbesuch mit der KjG Bad Abbach!
+    </p>
+  {/if}
+
+  <TimeZoneNotice mailTimeZone={optionsStore.time_zone} />
 
   <!-- Introduction View -->
-  {#if uiStore.view === 'intro'}
+  {#if uiStore.view === 'intro' && showBookingWizard}
     <IntroSection introductionText={optionsStore.introduction_text} onStart={wrappedHandleStart} />
   {/if}
 
@@ -141,7 +194,7 @@
   <LoadingOverlay isLoading={uiStore.isLoading} />
 
   <!-- Steps View -->
-  {#if uiStore.view === 'steps'}
+  {#if uiStore.view === 'steps' && showBookingWizard}
     <div data-testid="qa-view-steps">
       <StepContainer
         currentStep={uiStore.step}
@@ -281,6 +334,22 @@
   <!-- Footer -->
   <footer class="mt-8 w-full p-4 text-center text-sm text-gray-700">
     <p>© {new SvelteDate().getFullYear()} KjG Bad Abbach</p>
+    {#if organizerContactLink || organizerEmailLink}
+      <p>
+        <strong>Kontakt zum Orga-Team:</strong>
+        {#if organizerContactLink}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a href={organizerContactLink} class="underline">Kontaktseite</a>
+        {/if}
+        {#if organizerContactLink && organizerEmailLink}
+          <span aria-hidden="true"> · </span>
+        {/if}
+        {#if organizerEmailLink}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a href={organizerEmailLink} class="underline">E-Mail schreiben</a>
+        {/if}
+      </p>
+    {/if}
     <div>
       {#if optionsStore.legal_notice_link}
         <!-- CMS links are external URLs, not application routes. -->
@@ -290,7 +359,7 @@
         </a>
       {/if}
       {#if optionsStore.legal_notice_link && optionsStore.privacy_policy_link}
-        <span class="mx-2">|</span>
+        <span aria-hidden="true"> · </span>
       {/if}
       {#if optionsStore.privacy_policy_link}
         <!-- CMS links are external URLs, not application routes. -->
@@ -308,6 +377,6 @@
     error={uiStore.error}
     askToReload={uiStore.askToReload}
     onClose={() => uiStore.closeError()}
-    onRetry={() => initializeBooking(storeContext)}
+    onRetry={() => initializeBooking(storeContext, data.publicConfig)}
   />
 </div>

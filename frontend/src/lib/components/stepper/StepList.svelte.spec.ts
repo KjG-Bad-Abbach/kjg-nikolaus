@@ -28,14 +28,14 @@ describe('StepList', () => {
   });
 
   it('should render as ordered list with qa-stepper testid', async () => {
-    const { container } = render(StepList, {
+    render(StepList, {
       steps: mockSteps,
       currentStep: 0,
       canJumpToAnyStep: false,
     });
 
-    const stepper = container.querySelector('[data-testid="qa-stepper"]');
-    expect(stepper?.tagName).toBe('OL');
+    const stepper = page.getByTestId('qa-stepper');
+    await expect.element(stepper).toHaveProperty('tagName', 'OL');
   });
 
   it('should call onStepClick with correct step index when Contact Details clicked', async () => {

@@ -7,17 +7,18 @@ import { sendRequest } from '$lib/api/client';
 import type { Booking, Config, TimeSlot, ContactPerson, Location, Child } from '$lib/types/booking';
 import { SvelteDate } from 'svelte/reactivity';
 import { formatDateTimeRange } from './dateFormat';
+import { collectPages } from './pagination';
+import { compareTimeSlotStarts, withDocumentIdentity } from './bookingInventory';
 
 type TimeSlotResponse = Omit<TimeSlot, 'id' | 'label'> & { id: number };
 
 function normalizeTimeSlots(timeSlots: TimeSlotResponse[]): TimeSlot[] {
   return timeSlots
     .map((slot) => ({
-      ...slot,
-      id: slot.documentId,
+      ...withDocumentIdentity(slot),
       label: formatDateTimeRange(new Date(slot.start), new Date(slot.end)),
     }))
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+    .sort(compareTimeSlotStarts);
 }
 
 function parseDeadline(deadline: string | null): SvelteDate | null {
@@ -29,7 +30,8 @@ function parseDeadline(deadline: string | null): SvelteDate | null {
  */
 export async function loadConfig(): Promise<Config> {
   const response = await sendRequest<{
-    data: Omit<Config, 'route_planning_deadline' | 'final_deadline'> & {
+    data: Omit<Config, 'registration_start' | 'route_planning_deadline' | 'final_deadline'> & {
+      registration_start?: string | null;
       route_planning_deadline: string | null;
       final_deadline: string | null;
     };
@@ -39,6 +41,7 @@ export async function loadConfig(): Promise<Config> {
 
   return {
     ...response.data,
+    registration_start: parseDeadline(response.data.registration_start ?? null),
     route_planning_deadline: parseDeadline(response.data.route_planning_deadline),
     final_deadline: parseDeadline(response.data.final_deadline),
   };
@@ -66,16 +69,11 @@ export async function loadTimeSlots(reservedTimeSlotIds: string[]): Promise<Time
     data: (TimeSlotResponse & { available_reservations: number })[];
     meta?: { pagination: { pageSize: number; pageCount: number } };
   }>({ url: '/api/time-slots' });
-  const timeSlots = [...response.data];
-  const pagination = response.meta?.pagination;
-  if (pagination) {
-    for (let page = 2; page <= pagination.pageCount; page++) {
-      const nextPage = await sendRequest<typeof response>({
-        url: `/api/time-slots?pagination[page]=${page}&pagination[pageSize]=${pagination.pageSize}`,
-      });
-      timeSlots.push(...nextPage.data);
-    }
-  }
+  const timeSlots = await collectPages(response, (page, pageSize) =>
+    sendRequest<typeof response>({
+      url: `/api/time-slots?pagination[page]=${page}&pagination[pageSize]=${pageSize}`,
+    }),
+  );
 
   // Parse dates and return
   return normalizeTimeSlots(

@@ -2,14 +2,69 @@
  * booking service
  */
 
+import { randomUUID } from "node:crypto";
 import { factories } from "@strapi/strapi";
-import { RichTextBlocksToHtmlRenderer } from "../../../utils/RichTextBlocksToHtmlRenderer";
-import { RichTextBlocksToMarkdownRenderer } from "../../../utils/RichTextBlocksToMarkdownRenderer";
-import { ParameterReplacer } from "../../../utils/ParameterReplacer";
+import { renderRichTextEmail } from "../../../utils/RichTextEmail";
+import { selectConfigTextDefaults } from "../../../utils/ConfigTextDefaults";
+// also clean soft hyphen: \u00AD
+import { trim } from "@kjg/booking-completion/string";
 
-function trim(value) {
-  // also clean soft hyphen: \u00AD
-  return (value || "").replace(/^[\s\u00AD]+|\u00AD+|[\s\u00AD]+$/g, "");
+type VerificationEmailStage =
+  "input" | "lookup" | "configuration" | "render" | "transport";
+
+const SMTP_CATEGORIES = new Map([
+  ["ECONNECTION", "smtp-connection"],
+  ["EDNS", "smtp-connection"],
+  ["ESOCKET", "smtp-connection"],
+  ["ETIMEDOUT", "smtp-timeout"],
+  ["ETLS", "smtp-tls"],
+  ["EAUTH", "smtp-authentication"],
+  ["ENOAUTH", "smtp-authentication"],
+  ["EENVELOPE", "smtp-envelope"],
+  ["EMESSAGE", "smtp-message"],
+  ["EPROTOCOL", "smtp-protocol"],
+  ["ECONFIG", "smtp-configuration"],
+]);
+const SMTP_RESPONSE_CODES = new Set([
+  421, 450, 451, 452, 454, 530, 535, 550, 551, 552, 553, 554,
+]);
+
+function getSmtpDiagnostics(error: unknown): {
+  category: string;
+  smtpCode?: string;
+  smtpResponseCode?: number;
+} {
+  const fallback = { category: "unknown-transport-error" };
+  if (typeof error !== "object" || error === null) return fallback;
+
+  try {
+    // Read only own data properties; never call getters on thrown values.
+    const code: unknown = Object.getOwnPropertyDescriptor(error, "code")?.value;
+    const category =
+      typeof code === "string" ? SMTP_CATEGORIES.get(code) : undefined;
+    if (
+      process.env.NODE_ENV !== "development" ||
+      process.env.VERIFICATION_EMAIL_DEBUG !== "true"
+    ) {
+      return category ? { category } : fallback;
+    }
+
+    const responseCode: unknown = Object.getOwnPropertyDescriptor(
+      error,
+      "responseCode"
+    )?.value;
+    return {
+      category: category ?? fallback.category,
+      ...(category && typeof code === "string" ? { smtpCode: code } : {}),
+      ...(typeof responseCode === "number" &&
+      SMTP_RESPONSE_CODES.has(responseCode)
+        ? { smtpResponseCode: responseCode }
+        : {}),
+    };
+  } catch {
+    // An exotic thrown value can also throw during property inspection.
+    return fallback;
+  }
 }
 
 export default factories.createCoreService(
@@ -67,43 +122,16 @@ export default factories.createCoreService(
       }
     },
 
-    async addHistoryEntry(bookingId: string, change?: any) {
+    async sendVerificationEmail(bookingId: string): Promise<{ success: true }> {
+      let stage: VerificationEmailStage = "input";
+      let category = "unexpected";
       try {
         if (!bookingId) {
+          category = "invalid-input";
           throw new Error("Booking ID is required");
         }
 
-        let booking = await strapi.documents("api::booking.booking").findOne({
-          documentId: bookingId,
-          populate: "*",
-        });
-
-        if (!booking) {
-          throw new Error("Booking not found");
-        }
-
-        // create new history entry
-        const historyEntry = {
-          timestamp: new Date(),
-          booking: bookingId,
-          state: JSON.stringify(booking),
-          change: JSON.stringify(change || null),
-        };
-        await strapi.documents("api::booking-history.booking-history").create({
-          data: historyEntry,
-        });
-      } catch (error) {
-        console.error("History entry failed:", error);
-        throw error;
-      }
-    },
-
-    async sendVerificationEmail(bookingId: string) {
-      try {
-        if (!bookingId) {
-          throw new Error("Booking ID is required");
-        }
-
+        stage = "lookup";
         // Fetch config data from your config content type
         const config = await strapi.documents("api::config.config").findFirst();
 
@@ -115,60 +143,22 @@ export default factories.createCoreService(
         });
 
         if (!booking) {
+          category = "booking-not-found";
           throw new Error("Booking not found");
         }
 
-        let subject =
-          config.verification_email_subject_template ||
-          "E-Mail verifiziert - Vervollständige deine Buchung";
-        const bookingUrl = strapi
-          .service("api::config.config")
-          .getBookingUrl(bookingId);
-
-        let parameters = {
-          booking_url: bookingUrl,
+        const configService = strapi.service("api::config.config");
+        stage = "configuration";
+        const bookingUrl = configService.getBookingUrl(bookingId);
+        stage = "render";
+        const parameters = {
           // contact person
           first_name: booking.contact_person.first_name,
           last_name: booking.contact_person.last_name,
           phone_number: booking.contact_person.phone_number,
           email: booking.contact_person.email,
-        } as { [key: string]: string | Function };
+        };
 
-        // replace subject string
-        subject = ParameterReplacer(subject, parameters as any);
-        parameters.subject = subject;
-
-        // render html
-        function htmlButtonReplacer(match: string, param: string): string {
-          return `
-            <div class="mt-6">
-              <a
-                class="w-full rounded-sm bg-atlantis px-4 py-2 font-bold text-white hover:bg-surfie-green focus:outline-hidden focus:ring-2 focus:ring-java/50"
-                href="${bookingUrl}"
-              >
-                ${param || "Buchung vervollständigen/bearbeiten"}
-              </a>
-            </div>
-            `;
-        }
-        parameters.button = htmlButtonReplacer;
-        const htmlBlocks = ParameterReplacer(
-          config.verification_email_body_template,
-          parameters as any
-        );
-        const htmlRenderer = new RichTextBlocksToHtmlRenderer(htmlBlocks, {
-          extend: {
-            heading1: "text-calypso",
-            heading2: "text-calypso",
-            heading3: "text-calypso",
-            heading4: "text-calypso",
-            heading5: "text-calypso",
-            heading6: "text-calypso",
-            list: "marker:text-calypso",
-            link: "text-atlantis hover:text-surfie-green",
-          },
-        });
-        const innerHtml = htmlRenderer.render();
         // currently this css is a copy of /frontend/dist/css/app.css
         const fs = require("fs");
         const path = require("path");
@@ -179,77 +169,52 @@ export default factories.createCoreService(
           ? mailCssPathLocal
           : mailCssPathFallback;
         const css = fs.readFileSync(mailCssPath, "utf8");
-        const html = `
-          <!doctype html>
-          <html lang="de">
-            <head>
-              <meta charset="UTF-8" />
+        const templates = selectConfigTextDefaults(config);
+        const { subject, html, text } = renderRichTextEmail({
+          subjectTemplate: templates.verification_email_subject_template,
+          bodyTemplate: templates.verification_email_body_template,
+          parameters,
+          bookingUrl,
+          buttonLabel: "Buchung vervollständigen/bearbeiten",
+          css,
+        });
 
-              <!-- disable dark mode: https://stackoverflow.com/a/70579292 -->
-              <meta name="color-scheme" content="light" />
-              <meta name="supported-color-schemes" content="light" />
-
-              <title>${subject}</title>
-
-              <style>
-                ${css}
-              </style>
-            </head>
-            <body
-              class="bg-java my-4 flex min-h-screen flex-col items-center justify-center"
-            >
-              <div class="mx-auto w-full max-w-3xl text-center">
-                <h1 class="text-calypso mx-2 mb-4 text-4xl font-bold">
-                  KjG Nikolaus Buchung
-                </h1>
-
-                <div
-                  class="mx-2 my-8 space-y-6 rounded-lg bg-white p-6 text-left shadow-md"
-                >
-                  ${innerHtml}
-                </div>
-              </div>
-            </body>
-          </html>
-          `;
-
-        // render markdown
-        function markdownButtonReplacer(match: string, param: string): string {
-          return `\r\n\r\n[${param || "Buchung vervollständigen/bearbeiten"}](${bookingUrl})\r\n\r\n`;
-        }
-        parameters.button = markdownButtonReplacer;
-        const markdownBlocks = ParameterReplacer(
-          config.verification_email_body_template,
-          parameters as any
-        );
-        const markdownRenderer = new RichTextBlocksToMarkdownRenderer(
-          markdownBlocks,
-          { escape: "lacy" }
-        );
-        const markdown = markdownRenderer.render();
-
+        stage = "transport";
         // Send email using Strapi's email provider
         await strapi.plugins["email"].services.email.send({
-          to: booking.contact_person.email,
+          to: parameters.email,
           subject: subject,
-          text:
-            markdown ||
-            "Du hast deine E-Mail erfolgreich verifiziert. Du kannst jetzt deine Buchung vervollständigen, indem du alle erforderlichen Informationen eingibst...",
-          html:
-            html ||
-            `
-            <h1>E-Mail erfolgreich verifiziert!</h1>
-            <p>Vielen Dank für die Verifizierung deiner E-Mail-Adresse. Du kannst jetzt deine Buchung vervollständigen, indem du alle erforderlichen Informationen eingibst.</p>
-            <p>Nutze den untenstehenden Link, um deine Buchung jederzeit aufzurufen und zu bearbeiten:</p>
-            <a href="${bookingUrl}">Buchung vervollständigen/bearbeiten</a>
-            <p>Bitte stelle sicher, dass du alle erforderlichen Felder für eine erfolgreiche Buchung ausfüllst.</p>
-            `,
+          text,
+          html,
         });
 
         return { success: true };
       } catch (error) {
-        console.error("Email sending failed:", error);
-        throw error;
+        const reference = randomUUID();
+        const diagnostics =
+          stage === "transport"
+            ? getSmtpDiagnostics(error)
+            : {
+                category:
+                  stage === "configuration"
+                    ? "invalid-configuration"
+                    : category,
+              };
+        console.error(
+          "verification_email_failed",
+          JSON.stringify({ stage, reference, ...diagnostics })
+        );
+
+        if (stage === "configuration" || category !== "unexpected") {
+          throw error;
+        }
+
+        // Strapi can log the rejection again at the HTTP boundary.
+        const failure = new Error(
+          `Verification email failed (reference: ${reference}).`
+        );
+        delete failure.stack;
+        throw failure;
       }
     },
 

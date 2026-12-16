@@ -1,4 +1,20 @@
+// Temporary early-logout workaround; restore short-lived access tokens through FU-011.
+const accessTokenLifespan_s = 86400;
+const idleRefreshTokenLifespan_s = 86400;
+const maxRefreshTokenLifespan_s = 604800;
+
 export default ({ env }) => ({
+  graphql: { enabled: false },
+  "users-permissions": {
+    config: {
+      jwtManagement: "refresh",
+      sessions: {
+        accessTokenLifespan: accessTokenLifespan_s,
+        idleRefreshTokenLifespan: idleRefreshTokenLifespan_s,
+        maxRefreshTokenLifespan: maxRefreshTokenLifespan_s,
+      },
+    },
+  },
   email: {
     config: {
       provider: "nodemailer",
@@ -18,6 +34,8 @@ export default ({ env }) => ({
       },
       settings: {
         defaultFrom: env("SMTP_DEFAULT_FROM"),
+        defaultCc: env("SMTP_DEFAULT_CC", "").trim(),
+        defaultBcc: env("SMTP_DEFAULT_BCC", "").trim(),
         defaultReplyTo: env("SMTP_DEFAULT_REPLY_TO"),
       },
     },

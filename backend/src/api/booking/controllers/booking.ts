@@ -3,11 +3,12 @@
  */
 
 import { factories, type Core } from "@strapi/strapi";
+import { withBookingHistoryChange } from "../../../utils/bookingHistory";
 
 async function requireConfiguredDeadlines(
   strapi: Core.Strapi,
   ctx: { throw(status: number, message: string): never }
-): Promise<void> {
+) {
   const config = await strapi.documents("api::config.config").findFirst();
   if (!config?.route_planning_deadline || !config?.final_deadline) {
     ctx.throw(
@@ -15,6 +16,7 @@ async function requireConfiguredDeadlines(
       "Booking and editing are closed until both deadlines are configured."
     );
   }
+  return config;
 }
 
 export default factories.createCoreController(
@@ -31,7 +33,19 @@ export default factories.createCoreController(
     },
 
     async create(ctx) {
-      await requireConfiguredDeadlines(strapi, ctx);
+      const config = await requireConfiguredDeadlines(strapi, ctx);
+      const now_ms = Date.now();
+      const deadline_ms = new Date(config.route_planning_deadline).getTime();
+      if (!Number.isFinite(deadline_ms) || now_ms >= deadline_ms) {
+        ctx.throw(403, "The registration deadline has passed or is invalid.");
+      }
+      if (
+        config.registration_start &&
+        now_ms < new Date(config.registration_start).getTime()
+      ) {
+        ctx.throw(403, "Registration has not started yet.");
+      }
+
       const data = (await this.sanitizeInput(ctx.request.body.data, ctx)) as {
         time_slots?: any[];
       };
@@ -49,10 +63,12 @@ export default factories.createCoreController(
       }
 
       ctx.request.body.data = data;
-      const response = await super.create(ctx);
-      await strapi
-        .service("api::booking.booking")
-        .addHistoryEntry(response.data.documentId, data);
+      const response = await withBookingHistoryChange(
+        strapi,
+        "api::booking.booking",
+        data,
+        (): Promise<{ meta: Record<string, unknown> }> => super.create(ctx)
+      );
 
       if (filterResult.neededToCleanUpFullyBookedTimeSlots) {
         response.meta.concurrencyTimeSlotsError = true;
@@ -80,10 +96,12 @@ export default factories.createCoreController(
       }
 
       ctx.request.body.data = data;
-      const response = await super.update(ctx);
-      await strapi
-        .service("api::booking.booking")
-        .addHistoryEntry(response.data.documentId, data);
+      const response = await withBookingHistoryChange(
+        strapi,
+        "api::booking.booking",
+        data,
+        (): Promise<{ meta: Record<string, unknown> }> => super.update(ctx)
+      );
 
       if (filterResult.neededToCleanUpFullyBookedTimeSlots) {
         response.meta.concurrencyTimeSlotsError = true;

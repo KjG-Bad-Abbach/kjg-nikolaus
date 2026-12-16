@@ -37,6 +37,7 @@ describe('bookingApi', () => {
         const mockConfig = {
           id: '1',
           documentId: 'config-1',
+          time_zone: 'Asia/Tokyo',
           route_planning_deadline: routeDeadline,
           final_deadline: finalDeadline,
           max_time_slots: 3,
@@ -44,8 +45,8 @@ describe('bookingApi', () => {
           introduction_text: [],
           privacy_policy_link: null,
           legal_notice_link: null,
-          base_url: null,
-          api_base_url: null,
+          external_frontend_url: null,
+          external_api_base_url: null,
         };
 
         vi.mocked(sendRequest).mockResolvedValue({ data: mockConfig });
@@ -69,8 +70,9 @@ describe('bookingApi', () => {
           }
         }
         expect(result.max_time_slots).toBe(3);
-        expect(result.base_url).toBeNull();
-        expect(result.api_base_url).toBeNull();
+        expect(result.time_zone).toBe('Asia/Tokyo');
+        expect(result.external_frontend_url).toBeNull();
+        expect(result.external_api_base_url).toBeNull();
       },
     );
   });

@@ -131,7 +131,7 @@ describe('StepIndicator', () => {
   });
 
   it('should have correct data-testid attribute', async () => {
-    const { container } = render(StepIndicator, {
+    render(StepIndicator, {
       index: 0,
       name: 'Contact Details',
       testId: 'contact',
@@ -140,8 +140,8 @@ describe('StepIndicator', () => {
       canJumpTo: false,
     });
 
-    const step = container.querySelector('[data-testid="qa-step-contact"]');
-    expect(step).toBeTruthy();
+    const step = page.getByTestId('qa-step-contact');
+    await expect.element(step).toBeInTheDocument();
   });
 
   it('should calculate correct step number from index (index + 1)', async () => {

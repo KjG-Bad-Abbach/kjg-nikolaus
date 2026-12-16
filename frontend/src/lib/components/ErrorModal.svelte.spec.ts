@@ -18,10 +18,10 @@ describe('ErrorModal', () => {
   });
 
   it('should not render when error is null', async () => {
-    const { container } = render(ErrorModal, { error: null, onClose: vi.fn() });
+    render(ErrorModal, { error: null, onClose: vi.fn() });
 
-    const modal = container.querySelector('[data-testid="qa-error-modal"]');
-    expect(modal).toBeFalsy();
+    const modal = page.getByTestId('qa-error-modal');
+    await expect.element(modal).not.toBeInTheDocument();
   });
 
   it('should display error message', async () => {
@@ -50,6 +50,7 @@ describe('ErrorModal', () => {
     render(ErrorModal, { error, onClose, askToReload: false });
 
     const dismissButton = page.getByTestId('qa-error-dismiss');
+    await expect.element(dismissButton).toBeInTheDocument();
     await dismissButton.click();
 
     expect(onClose).toHaveBeenCalledOnce();
@@ -60,6 +61,7 @@ describe('ErrorModal', () => {
     render(ErrorModal, { error, onClose: vi.fn(), onRetry, askToReload: true });
 
     const retryButton = page.getByTestId('qa-error-retry');
+    await expect.element(retryButton).toBeInTheDocument();
     await retryButton.click();
 
     expect(onRetry).toHaveBeenCalledOnce();
@@ -83,15 +85,16 @@ describe('ErrorModal', () => {
     const onClose = vi.fn();
     const { container } = render(ErrorModal, { error, onClose, askToReload: false });
 
-    const modal = container.querySelector('[data-testid="qa-error-modal"]');
+    const modal = page.getByTestId('qa-error-modal');
+    await expect.element(modal).toBeInTheDocument();
     // Simulate click on modal content (target !== currentTarget)
     const clickEvent = new MouseEvent('click', { bubbles: true });
-    Object.defineProperty(clickEvent, 'target', { value: modal, configurable: true });
+    Object.defineProperty(clickEvent, 'target', { value: modal?.element(), configurable: true });
     Object.defineProperty(clickEvent, 'currentTarget', {
       value: container.querySelector('.fixed.inset-0'),
       configurable: true,
     });
-    await modal?.dispatchEvent(clickEvent);
+    modal?.element()?.dispatchEvent(clickEvent);
 
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -119,27 +122,28 @@ describe('ErrorModal', () => {
 
   it('should not show details toggle when no status or body', async () => {
     const simpleError = { message: 'Simple error' };
-    const { container } = render(ErrorModal, { error: simpleError, onClose: vi.fn() });
+    render(ErrorModal, { error: simpleError, onClose: vi.fn() });
 
-    const detailsToggle = container.querySelector('[data-testid="qa-error-details-toggle"]');
-    expect(detailsToggle).toBeFalsy();
+    const detailsToggle = page.getByTestId('qa-error-details-toggle');
+    await expect.element(detailsToggle).not.toBeInTheDocument();
   });
 
   it('should toggle details open when clicking details button', async () => {
     render(ErrorModal, { error, onClose: vi.fn() });
 
     const detailsToggle = page.getByTestId('qa-error-details-toggle');
+    await expect.element(detailsToggle).toBeInTheDocument();
 
     // Initially details should not be visible
-    let statusText = page.getByText('Status:', { exact: false });
-    await expect.element(statusText).not.toBeInTheDocument();
+    const statusTextBefore = page.getByText('Status:', { exact: false });
+    await expect.element(statusTextBefore).not.toBeInTheDocument();
 
     // Click to open details
     await detailsToggle.click();
 
     // Now details should be visible
-    statusText = page.getByText('Status:', { exact: false });
-    await expect.element(statusText).toBeInTheDocument();
+    const statusTextAfter = page.getByText('Status:', { exact: false });
+    await expect.element(statusTextAfter).toBeInTheDocument();
   });
 
   it('should display status code when details are open', async () => {
@@ -182,19 +186,19 @@ describe('ErrorModal', () => {
   });
 
   it('should apply font-bold class when details are open', async () => {
-    const { container } = render(ErrorModal, { error, onClose: vi.fn() });
+    render(ErrorModal, { error, onClose: vi.fn() });
 
-    const detailsToggle = container.querySelector('[data-testid="qa-error-details-toggle"]');
+    const detailsToggle = page.getByTestId('qa-error-details-toggle');
 
     // Initially not bold
-    expect(detailsToggle?.classList.contains('font-bold')).toBe(false);
+    await expect.element(detailsToggle).not.toHaveClass('font-bold');
 
     // Click to open
     const toggleButton = page.getByTestId('qa-error-details-toggle');
     await toggleButton.click();
 
     // Should now be bold
-    expect(detailsToggle?.classList.contains('font-bold')).toBe(true);
+    await expect.element(detailsToggle).toHaveClass('font-bold');
   });
 
   it('should show only status when body is not present', async () => {
@@ -226,9 +230,9 @@ describe('ErrorModal', () => {
   });
 
   it('should transition from null to error state', async () => {
-    const { container, rerender } = render(ErrorModal, { error: null, onClose: vi.fn() });
+    const { rerender } = render(ErrorModal, { error: null, onClose: vi.fn() });
 
-    expect(container.querySelector('[data-testid="qa-error-modal"]')).toBeFalsy();
+    await expect.element(page.getByTestId('qa-error-modal')).not.toBeInTheDocument();
 
     // Simulate error occurring
     await rerender({ error, onClose: vi.fn() });
