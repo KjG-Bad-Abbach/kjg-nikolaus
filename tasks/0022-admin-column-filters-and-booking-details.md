@@ -180,6 +180,11 @@ Do not add editor-draft recovery.
 Extend the existing overview route/component tests against the Phase 3 AC.
 Cover typing before navigation while debounce is pending; extend the Phase 1 reset-before-debounce case with navigation away/back.
 
+#### Immediate navigation regression
+
+- [x] After invalid stored filters fall back to defaults, a newly typed filter survives immediate navigation even before the matching debounce expires.
+- [x] Verify the actual write and remount without adding a delay or a forced update before unmount.
+
 ### Follow-up: Restore sorting within the browser tab
 
 Goal: Restore the overview’s full sort order alongside its filters.

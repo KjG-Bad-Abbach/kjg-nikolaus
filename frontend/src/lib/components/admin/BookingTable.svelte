@@ -213,6 +213,14 @@
     return getEmailDelivery(booking) !== 'sent';
   }
 
+  function updateFilter<Field extends keyof BookingFilters>(
+    field: Field,
+    value: BookingFilters[Field],
+  ): void {
+    // Replace the object so the owning page can save the raw edit in this event.
+    filters = { ...filters, [field]: value };
+  }
+
   /**
    * Handle column header click to toggle sort
    */
@@ -325,7 +333,7 @@
     <input
       type="search"
       placeholder="Suchen …"
-      bind:value={filters[field]}
+      bind:value={() => filters[field], (value) => updateFilter(field, value)}
       class="w-full min-w-0 rounded border-0 bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700"
     />
   </label>
@@ -415,14 +423,14 @@
             <BookingFilterGroup
               label="Adresse"
               choices={COMPLETION_CHOICES}
-              bind:selected={filters.address}
+              bind:selected={() => filters.address, (value) => updateFilter('address', value)}
             />
           {/snippet}
           {#snippet timeSlotsFilter()}
             <BookingFilterGroup
               label="Gewählte Zeitfenster"
               choices={COMPLETION_CHOICES}
-              bind:selected={filters.timeSlots}
+              bind:selected={() => filters.timeSlots, (value) => updateFilter('timeSlots', value)}
             />
           {/snippet}
           {#snippet nameFilter()}{@render textFilter('name', 'Name')}{/snippet}
@@ -431,21 +439,21 @@
             <BookingFilterGroup
               label="Kontakt"
               choices={COMPLETION_CHOICES}
-              bind:selected={filters.contact}
+              bind:selected={() => filters.contact, (value) => updateFilter('contact', value)}
             />
           {/snippet}
           {#snippet giftFilter()}
             <BookingFilterGroup
               label="Geschenkablage"
               choices={GIFT_CHOICES}
-              bind:selected={filters.gift}
+              bind:selected={() => filters.gift, (value) => updateFilter('gift', value)}
             />
           {/snippet}
           {#snippet childrenFilter()}
             <BookingFilterGroup
               label="Kinder"
               choices={COMPLETION_CHOICES}
-              bind:selected={filters.children}
+              bind:selected={() => filters.children, (value) => updateFilter('children', value)}
             />
           {/snippet}
           {#snippet overallFilter()}
@@ -454,13 +462,13 @@
                 label="Planung"
                 showLabel
                 choices={COMPLETION_CHOICES}
-                bind:selected={filters.planning}
+                bind:selected={() => filters.planning, (value) => updateFilter('planning', value)}
               />
               <BookingFilterGroup
                 label="Details"
                 showLabel
                 choices={COMPLETION_CHOICES}
-                bind:selected={filters.details}
+                bind:selected={() => filters.details, (value) => updateFilter('details', value)}
               />
             </div>
           {/snippet}
@@ -468,7 +476,7 @@
             <BookingFilterGroup
               label={emailDelivery ? 'Besuchstermin' : 'Zugewiesener Zeitslot'}
               choices={ASSIGNMENT_CHOICES}
-              bind:selected={filters.assignment}
+              bind:selected={() => filters.assignment, (value) => updateFilter('assignment', value)}
             />
           {/snippet}
           {#snippet deliveryFilter()}
@@ -482,7 +490,7 @@
               <BookingFilterGroup
                 label="Versandstatus"
                 choices={DELIVERY_CHOICES}
-                bind:selected={filters.delivery}
+                bind:selected={() => filters.delivery, (value) => updateFilter('delivery', value)}
               />
             {/if}
           {/snippet}
@@ -492,7 +500,9 @@
               <BookingFilterGroup
                 label="Bestätigungshinweis"
                 choices={HINT_PRESENCE_CHOICES}
-                bind:selected={filters.hintPresence}
+                bind:selected={
+                  () => filters.hintPresence, (value) => updateFilter('hintPresence', value)
+                }
               />
             </div>
           {/snippet}

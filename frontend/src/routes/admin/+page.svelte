@@ -30,11 +30,15 @@
     data.bookings.map((booking) => visitDrafts?.acknowledged(booking) ?? booking),
   );
 
-  let filters = $state(createBookingFilters());
+  let filters = $state.raw(createBookingFilters());
   let sortOrder = $state.raw(createBookingSortOrder());
-  const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.name));
-  const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(filters.email));
-  const hintSearch = useDebouncedSearchQuery(() => normalizeHintSearch(filters.hint));
+  // Only edits to the corresponding text should restart its matching timer.
+  const typedName = $derived(filters.name);
+  const typedEmail = $derived(filters.email);
+  const typedHint = $derived(filters.hint);
+  const nameSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(typedName));
+  const emailSearch = useDebouncedSearchQuery(() => normalizeBookingSearch(typedEmail));
+  const hintSearch = useDebouncedSearchQuery(() => normalizeHintSearch(typedHint));
   const searches = $derived({
     name: nameSearch.value,
     email: emailSearch.value,
@@ -58,6 +62,17 @@
 
   function resetFilters(): void {
     applyFilters(createBookingFilters());
+    writeOverviewControls(accountId);
+  }
+
+  function updateFilters(next: BookingFilters): void {
+    filters = next;
+    writeOverviewControls(accountId);
+  }
+
+  function updateSortOrder(next: BookingSortOrder): void {
+    sortOrder = next;
+    writeOverviewControls(accountId);
   }
 
   function overviewStorageKey(kind: 'filters' | 'sort', accountId: number): string {
@@ -96,7 +111,7 @@
   }
 
   function writeOverviewControls(accountId: number): void {
-    if (!overviewStorage) return;
+    if (!overviewStorage || restoredAccountId !== accountId) return;
     const filtersSaved = writeOverviewEntry(
       overviewStorage,
       overviewStorageKey('filters', accountId),
@@ -130,12 +145,13 @@
   });
 
   $effect(() => {
-    // Restore the current account before tracking raw edits for writes, independently of debounce.
-    if (restoredAccountId !== accountId) {
-      untrack(() => restoreOverviewControls(accountId));
-      restoredAccountId = accountId;
-    }
-    writeOverviewControls(accountId);
+    const currentAccountId = accountId;
+    if (restoredAccountId === currentAccountId) return;
+    untrack(() => {
+      restoreOverviewControls(currentAccountId);
+      restoredAccountId = currentAccountId;
+      writeOverviewControls(currentAccountId);
+    });
   });
 </script>
 
@@ -278,9 +294,9 @@
         <!-- Determine max_time_slots from config -->
         <BookingTable
           {bookings}
-          bind:filters
+          bind:filters={() => filters, updateFilters}
           {searches}
-          bind:sortOrder
+          bind:sortOrder={() => sortOrder, updateSortOrder}
           {resetFilters}
           onOpenDetails={(documentId, origin) => detailsDialog.openDetails(documentId, origin)}
           maxTimeSlots={data.config.max_time_slots}

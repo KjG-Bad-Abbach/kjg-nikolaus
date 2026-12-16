@@ -1,7 +1,7 @@
 import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { flushSync } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import type { AdminBooking } from '$lib/types/admin';
 import { formatPlanningAppointment, formatPlanningSlot } from '$lib/utils/bookingPlanning';
 import { createBookingFilters } from '$lib/utils/adminOverview';
@@ -1135,22 +1135,38 @@ describe('AdminPage bookings', () => {
 
   it('AdminPage_MalformedStoredFilters_Expect_DefaultsAndWorkingPersistence', async () => {
     // Arrange
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     sessionStorage.setItem(
       firstAccountStorageKey,
       JSON.stringify({ ...createBookingFilters(), name: 'Robin', delivery: ['complete'] }),
     );
 
     // Act
-    const view = render(AdminPage, { data: requestData });
+    const view = mount(AdminPage, { target: document.body, props: { data: requestData } });
     const search = page.getByRole('searchbox', { name: 'Nach Name suchen' });
+    const count = page.getByTestId('booking-count');
 
-    // Assert
-    await expect.element(search).toHaveValue('');
-    await expect.element(page.getByTestId('booking-count')).toHaveTextContent('2 von 2 Buchungen');
+    try {
+      // Assert
+      await expect.element(search).toHaveValue('');
+      await expect.element(count).toHaveTextContent('2 von 2 Buchungen');
 
+      // Act
+      const input = search.element() as HTMLInputElement;
+      input.value = 'Alex';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Assert
+      expect(count.element().textContent).toContain('2 von 2 Buchungen');
+      expect(JSON.parse(sessionStorage.getItem(firstAccountStorageKey) ?? 'null')).toEqual({
+        ...createBookingFilters(),
+        name: 'Alex',
+      });
+    } finally {
+      // Act: Tear down in the input event's turn without the render helper's flush.
+      await unmount(view);
+    }
     // Act
-    await search.fill('Alex');
-    await view.unmount();
     render(AdminPage, { data: requestData });
 
     // Assert
