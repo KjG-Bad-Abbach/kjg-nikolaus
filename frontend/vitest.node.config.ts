@@ -15,6 +15,8 @@ export default defineConfig({
       exclude: [
         ...baseConfig.test.coverage.exclude,
         'src/lib/stores/{derivedStores,optionsStore}.svelte.ts',
+        // The browser instruments the worker; Node's unexecuted map adds uncovered branches.
+        'src/routes/admin/history/comparison.worker.ts',
       ],
       reportsDirectory: './node_modules/.cache/unit-coverage/node',
       reporter: [],

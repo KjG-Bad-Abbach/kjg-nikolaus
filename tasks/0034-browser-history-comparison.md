@@ -23,6 +23,12 @@ Authorized selected fields → one response containing both versions → plain p
 - Fix defects exposed by verification, without expanding into deferred history-write gaps.
 - Run repository-wide verification and commit the hardening separately from the prototype.
 
+## Worker coverage
+
+- [x] Assert that the worker highlights additions and removals without rendering text on the missing side.
+- [x] Count this browser-only worker in the browser collector, not the Node collector.
+      Keep its merged-report entry and coverage thresholds.
+
 ## Test changes
 
 - Added synthetic domain, bounded-read, request, UI and cross-browser workflow coverage.

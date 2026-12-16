@@ -204,10 +204,11 @@ it('worker_AfterSideHasFewerChildren_Expect_CorrectDirectionAndRemovedUnpairedCh
 });
 
 it.each(['before', 'after'] as const)(
-  'worker_NoChildrenOnSide%s_Expect_AllUnpairedAndChangedNotes',
+  'worker_NoChildrenOnSide%s_Expect_OneSidedChildHighlightAndChangedNotes',
   async (emptySide) => {
     // Arrange
-    const full = { children: [child('Nova')], notes: 'Ring twice' };
+    const name = 'Nova';
+    const full = { children: [child(name)], notes: 'Ring twice' };
     const empty = { children: [], notes: '' };
     const field: ComparisonField = {
       field: 'Kinder',
@@ -220,8 +221,18 @@ it.each(['before', 'after'] as const)(
 
     // Assert
     const [unpaired, notes] = table.groups;
+    const [row] = unpaired.rows;
+    const populatedSide = emptySide === 'before' ? 'after' : 'before';
     expect(unpaired.status).toBe(emptySide === 'before' ? 'Hinzugefügt' : 'Entfernt');
-    expect(unpaired.rows[0].values[emptySide]).toBeNull();
+    expect(row.values[emptySide]).toBeNull();
+    expect(row.parts).toEqual([
+      expect.objectContaining({
+        value: name,
+        [emptySide === 'before' ? 'added' : 'removed']: true,
+      }),
+    ]);
+    expect(comparisonText(row, emptySide)).toBe('');
+    expect(comparisonText(row, populatedSide)).toBe(name);
     expect(notes.heading).toBe('Weitere Hinweise');
     expect(notes.rows[0].values[emptySide]).toBe('');
   },
