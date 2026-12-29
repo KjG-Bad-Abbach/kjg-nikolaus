@@ -24,7 +24,7 @@ COPY frontend/ .
 RUN pnpm build
 
 # Runtime stage
-FROM node:22.22.2-slim
+FROM node:22.24.0-slim
 
 WORKDIR /app
 
